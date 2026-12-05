@@ -581,7 +581,7 @@ impl App {
             let trimmed = docs_path.trim_end_matches('/');
             let ui_path = if trimmed.is_empty() { "/docs" } else { trimmed };
             let spec_path = format!("{ui_path}.json");
-            router = mount_openapi_routes(router, ui_path, &spec_path, spec.clone());
+            router = mount_openapi_routes(router, ui_path, &spec_path, &spec);
         }
 
         #[cfg(feature = "redoc")]
@@ -607,6 +607,7 @@ impl App {
         }
         #[cfg(not(feature = "redoc"))]
         {
+            let _ = self;
             false
         }
     }
@@ -619,6 +620,7 @@ impl App {
         }
         #[cfg(not(feature = "scalar"))]
         {
+            let _ = self;
             false
         }
     }
@@ -824,20 +826,21 @@ fn mount_openapi_routes(
     router: Router,
     ui_path: &str,
     spec_path: &str,
-    spec: veyrheim_openapi::utoipa::openapi::OpenApi,
+    spec: &veyrheim_openapi::utoipa::openapi::OpenApi,
 ) -> Router {
     #[cfg(feature = "swagger-ui")]
     {
         // `SwaggerUi::url` serves BOTH the OpenAPI JSON at `spec_path` AND Swagger UI at `ui_path`.
         router.merge(
-            utoipa_swagger_ui::SwaggerUi::new(ui_path.to_owned()).url(spec_path.to_owned(), spec),
+            utoipa_swagger_ui::SwaggerUi::new(ui_path.to_owned())
+                .url(spec_path.to_owned(), spec.clone()),
         )
     }
 
     #[cfg(not(feature = "swagger-ui"))]
     {
         let _ = ui_path;
-        let json_bytes = serde_json::to_vec(&spec).unwrap_or_else(|_| b"{}".to_vec());
+        let json_bytes = serde_json::to_vec(spec).unwrap_or_else(|_| b"{}".to_vec());
         router.route(
             spec_path,
             get(move || {
