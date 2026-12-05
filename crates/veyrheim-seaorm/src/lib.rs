@@ -2,21 +2,23 @@
 //!
 //! By design, Veyrheim resources never carry persistence or object-mapper attributes. All data
 //! access and model-to-resource mapping lives explicitly in user-written providers and
-//! processors. This crate provides ergonomic, zero-magic helpers to eliminate repetitive SeaORM
-//! boilerplate:
+//! processors. This crate provides ergonomic, zero-magic helpers:
 //!
-//! - `apply_filters`: translates typed resource filters using an exhaustive
-//!   `Fn(R::Filterable) -> Entity::Column` closure.
-//! - `apply_order`: translates typed resource ordering using the same exhaustive mapper.
-//! - `paginate`: executes page-based, partial, or cursor queries and produces a `Page<R>` via an
-//!   explicit mapping closure.
-//! - `find_by_uri_variables` and IRI existence/resolution helpers.
-//! - `sea_orm::DbErr` to `veyrheim_core::ApiError` conversions.
+//! - [`paginate()`]: executes a paginated SeaORM `Select` query and produces a [`veyrheim_core::Page`]
+//!   given an explicit model-to-resource mapping closure.
+//! - [`db_err_to_api_error`] & [`SeaOrmResultExt`]: maps [`sea_orm::DbErr`] to
+//!   [`veyrheim_core::ApiError`].
 //!
 //! # Layer boundaries
 //!
 //! This crate depends only on `veyrheim-core` and `sea-orm`; it never pulls in `axum` or JSON-LD
 //! concerns.
+
+pub mod error;
+pub mod paginate;
+
+pub use error::{SeaOrmResultExt, db_err_to_api_error};
+pub use paginate::paginate;
 
 /// The crate version string from `Cargo.toml`.
 ///
