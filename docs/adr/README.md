@@ -12,3 +12,4 @@ Every non-obvious architectural decision in **Veyrheim** is recorded here.
 | [0004](0004-data-layer.md) | Data Layer: Filters, `{Resource}Filterable`, Relations, Validation, Subresources, and `PUT` | Accepted |
 | [0005](0005-extensibility-and-security.md) | Extensibility and Security Architecture | Accepted |
 | [0006](0006-http-caching.md) | HTTP Caching and IRI Cache Invalidation Architecture | Accepted |
+| [0007](0007-cli-console-and-migrations.md) | CLI console, `AppManifest` introspection, SQL migrations, and interactive makers | Accepted |

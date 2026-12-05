@@ -1,0 +1,86 @@
+# ADR 0007: CLI console, `AppManifest` introspection, SQL migrations, and interactive makers
+
+- **Status:** Accepted
+- **Date:** 2026-12-05
+
+## Context
+
+Veyrheim computes resource metadata at compile time and validates provider bindings during `App::build()`. Teams also need a command-line console for daily development and deployment work. That console must inspect mounted routes, resources, security rules, and container state. It must also run a local server with hot reload, manage SQL schemas across SQLite, PostgreSQL, and MySQL, and generate project code.
+
+Four constraints guide the design of `veyrheim-cli` and its framework hooks:
+
+1. Normal HTTP server startup must not allocate introspection data or run CLI logic when no hook flag is active.
+2. Application introspection must reflect real compiled bindings when possible, and still work against a running server or a crate that fails to compile.
+3. Database migrations must remain plain SQL files so teams can review and run them with standard database tools, while `#[derive(ApiResource)]` structs stay free of persistence attributes.
+4. Interactive file generation and `.env` loading must stay deterministic, idempotent, and free of `unsafe` process environment mutation.
+
+## Decisions
+
+### 1. Shared `AppManifest` contract, lazy CLI hooks, and three-tier inspection
+
+`veyrheim-core` owns the serialized introspection contract in `crates/veyrheim-core/src/manifest.rs` (`veyrheim_core::manifest`). Compiled applications and CLI commands share one schema while keeping `veyrheim-core` independent of HTTP and CLI crates.
+
+- `AppManifest` carries `MANIFEST_SCHEMA_VERSION` (`1`), `ManifestSource` (`AppHook`, `LiveOpenApi`, or `StaticSource`), framework endpoints (`EndpointsManifest`), security setup (`SecurityManifest`), container registrations (`ContainerManifest`), resources (`ResourceManifest`), mounted routes (`RouteManifest` and `RouteKind`), and optional Hydra and OpenAPI JSON documents.
+- `BuiltApp::manifest()` in `crates/veyrheim-http/src/app.rs` builds `AppManifest` lazily on demand from lightweight static type names and paths held on `BuiltApp`. Normal HTTP server startup performs zero manifest allocation.
+- `BuiltApp::handle_inspect_cli()` checks for `--veyrheim-inspect` (`MANIFEST_ARG`) or `VEYRHEIM_INSPECT=1` (`MANIFEST_ENV_VAR`). When active, it writes `AppManifest` JSON to stdout and returns `Ok(true)` before the server binds a socket. When `VEYRHEIM_INSPECT_FRAMED=1` (`MANIFEST_FRAMED_ENV_VAR`) is also set, output wraps the JSON between `MANIFEST_BEGIN_MARKER` (`___VEYRHEIM_MANIFEST_BEGIN___`) and `MANIFEST_END_MARKER` (`___VEYRHEIM_MANIFEST_END___`). `AppManifest::extract_from_output()` reads only the framed slice so stray startup logs on stdout do not break parsing.
+- `BuiltApp::handle_cli_hook()` runs `BuiltApp::handle_inspect_cli()` first. It then checks for `--veyrheim-purge-iris` (`PURGE_IRIS_ARG`) or `VEYRHEIM_PURGE_IRIS` (`PURGE_IRIS_ENV_VAR`). When an IRI purge is requested and the `cache` feature is enabled, it calls the registered `CachePurger`, prints a JSON summary, and returns `Ok(true)`. Generated projects and `examples/bookstore/src/main.rs` invoke `app.handle_cli_hook().await?` before listening.
+- `inspect_project()` in `crates/veyrheim-cli/src/inspect.rs` resolves an `AppManifest` through a three-tier fallback chain configured by `InspectOptions`:
+  1. When `--url` is passed, `inspect_project()` fetches OpenAPI 3.1 JSON and optional Hydra `ApiDocumentation` over HTTP. It constructs a `ManifestSource::LiveOpenApi` manifest with `manifest_from_openapi()`.
+  2. Otherwise, unless `--static-only` is set, `inspect_project()` runs the project binary with `--veyrheim-inspect`, `VEYRHEIM_INSPECT=1`, `VEYRHEIM_INSPECT_FRAMED=1`, and `RUST_LOG=off`. Passing `--no-build` runs an already-built binary in `target/` instead of `cargo run --quiet`. Parsing stdout with `AppManifest::extract_from_output()` produces a `ManifestSource::AppHook` manifest.
+  3. When `--static-only` is set or the compiled hook fails, `inspect_static()` scans `.rs` files under `src/` with `syn`. It builds a `ManifestSource::StaticSource` manifest from `#[derive(ApiResource)]` structs and appends a fallback warning to `InspectResult::warnings`.
+
+### 2. Colon-namespaced command taxonomy and global flags
+
+`Cli` and `Command` in `crates/veyrheim-cli/src/cli.rs` expose 41 commands across 7 groups. `run_list()` in `crates/veyrheim-cli/src/inspect_cmds.rs` renders the same grouped command catalog:
+
+- General (4): `list`, `about`, `doctor`, `completions`.
+- Lifecycle (4): `new`, `serve`, `build`, `start`.
+- Inspection and Debug (8): `route:list`, `route:match`, `debug:resource`, `debug:security`, `debug:state`, `openapi:export`, `hydra:export`, `cache:purge`.
+- Make (13): `make:resource`, `make:entity`, `make:mapper`, `make:provider`, `make:processor`, `make:dto`, `make:voter`, `make:authenticator`, `make:hook`, `make:filter`, `make:test`, `make:seeder`, `make:migration`.
+- Database (5): `db:create`, `db:drop`, `db:query`, `db:seed`, `db:schema:validate`.
+- Migrations (6): `migrations:generate`, `migrations:diff`, `migrations:migrate`, `migrations:rollback`, `migrations:status`, `migrations:fresh`.
+- Codegen (1): `generate:ts`.
+
+Command parsing follows three shared rules:
+
+- Every colon-namespaced command defines a kebab-case alias (such as `route-list`, `make-resource`, `db-schema-validate`, `migrations-migrate`, and `generate-ts`). Additional aliases support common short names and alternate namespaces (`dev`, `check`, `completion`, `debug:router`, `router:match`, `debug:container`, `api:openapi:export`, `api:hydra:export`, `cache:clear`, `schema:validate`, `migration:generate`, `migration:diff`, `migration:up`, `migration:down`, `migration:status`, and `migration:fresh`).
+- The global `-n` and `--no-interaction` flag (`Cli::no_interaction`) disables prompts across all interactive commands. Automated runs either use defaults or fail with an error when a required value is absent.
+- Shared option structs (`InspectArgs` and `DbArgs`) and `OutputFormat` (`table` or `json`) keep flags and structured output consistent across commands.
+
+### 3. Built-in hot reload in `veyrheim serve` and safe `.env` parsing
+
+`run_serve()` in `crates/veyrheim-cli/src/lifecycle.rs` embeds filesystem watching through `notify::recommended_watcher` with no external watcher binary required.
+
+- `run_serve()` watches `src/`, `Cargo.toml`, `.env`, `.env.local`, and any `--watch-path` entries. `should_trigger_reload()` accepts `.rs`, `Cargo.toml`, `Cargo.lock`, `.env`, `.env.local`, `.sql`, and `.html` changes. It ignores `target/`, `.git/`, SQLite database files, editor swap and backup files, and `.DS_Store`.
+- File events are debounced using `--debounce-ms` (default 300 ms, minimum 50 ms). On each accepted change, `run_serve()` runs `cargo build` and then spawns the compiled binary directly via `resolve_binary_path()`.
+- Spawning the compiled binary directly avoids running `cargo run` as a long-lived child process. On restarts and `Ctrl-C`, `veyrheim serve` terminates and awaits the binary process directly so the listening port closes with no orphan process left behind. When a rebuild fails, the previous server process keeps running until a valid build succeeds. `run_build()` and `run_start()` share `resolve_binary_path()` so production launches also spawn the binary directly.
+- `ProjectContext::discover()` in `crates/veyrheim-cli/src/project.rs` parses `.env` and `.env.local` files with `dotenvy::from_path_iter()` into `ProjectContext::env_vars` (`BTreeMap<String, String>`). Because `ProjectContext` stores parsed values in a map, the CLI never mutates its own process environment with `unsafe` code. Process environment variables override `.env.local`, `.env.local` overrides `.env`, and package files override workspace files. `ProjectContext::apply_env_to_command()` and `ProjectContext::apply_env_to_tokio_command()` pass parsed variables to spawned child processes.
+
+### 4. SQL-first migrations, `SeaORM` entity diffing, and live schema validation
+
+Database operations, migrations, and schema checks live in `crates/veyrheim-cli/src/db/` and support SQLite, PostgreSQL, and MySQL through `DbBackendKind`.
+
+- Migrations live as plain SQL scripts in `migrations/`. `generate_migration()` in `crates/veyrheim-cli/src/db/migrations.rs` writes timestamped `<YYYYMMDDHHMMSS>_<snake_name>.sql` files with `-- migrate:up` and `-- migrate:down` markers. `load_migrations()` also reads paired `<version>_<name>.up.sql` and `<version>_<name>.down.sql` files and rejects duplicate version prefixes.
+- Applied versions are stored in `_veyrheim_migrations` (`version`, `name`, `checksum`, `applied_at`). `compute_checksum()` computes a deterministic 64-bit FNV-1a hexadecimal digest of `up_sql`. `migration_status()` classifies each version as `MigrationState::Applied`, `MigrationState::Pending`, `MigrationState::ChecksumMismatch`, or `MigrationState::MissingFile`. Outside `--dry-run`, `migrate_up()` refuses to run if an applied migration has a checksum mismatch.
+- `migrate_up()` and `migrate_down()` split multi-statement scripts with `split_sql_statements()` and run each migration inside its own database transaction. The splitter handles single-quoted strings, double-quoted identifiers, SQL comments, and PostgreSQL dollar-quoted blocks. Destructive commands (`db:drop` via `drop_database()` and `migrations:fresh` via `migrate_fresh()`) require `--force`.
+- `scan_sea_orm_entities()` in `crates/veyrheim-cli/src/db/schema_diff.rs` parses `#[derive(DeriveEntityModel)]` structs under `src/` with `syn` into `EntityTableSpec` and `EntityColumnSpec` definitions mapped to backend-specific SQL types.
+- `introspect_database_schema()` queries live table and column metadata across SQLite (`sqlite_master` and `PRAGMA table_info`), PostgreSQL (`information_schema.columns` in `public`), and MySQL (`information_schema.columns` for `DATABASE()`). It skips internal `sqlite_*` tables and `_veyrheim_migrations`.
+- `compute_schema_diff()` builds a `SchemaDiff` from scanned entities and live tables. `migrations:diff` (`generate_diff_migration()` and `render_diff_sql()`) writes additive `CREATE TABLE` and `ALTER TABLE ... ADD COLUMN` statements with matching `-- migrate:down` rollbacks and never generates destructive drops automatically. `db:schema:validate` (`validate_schema()`) checks `SchemaDiff::is_empty()` and exits non-zero when missing or extra tables or columns exist.
+
+### 5. Interactive makers, `Prompter`, and idempotent `src/lib.rs` wiring
+
+Code generators in `crates/veyrheim-cli/src/makers/`, `crates/veyrheim-cli/src/scaffold_project.rs`, and `crates/veyrheim-cli/src/scaffold_resource.rs` share a stream-backed prompt trait and deterministic `src/lib.rs` wiring.
+
+- `Prompter` in `crates/veyrheim-cli/src/prompt.rs` defines `is_interactive()`, `text()`, `confirm()`, `select()`, and `multi_select()` over standard `std::io` streams with zero external terminal-UI dependencies.
+- `IoPrompter<R, W>` reads and writes any `BufRead` and `Write` pair for deterministic scripted tests. `TerminalPrompter::detect(no_interaction)` checks `IsTerminal` on stdin and stdout alongside `-n` and `--no-interaction`. `NonInteractivePrompter` returns defaults without reading stdin and fails when a required `text()` prompt has no default.
+- Interactive resolvers in `new`, `make:resource`, `make:entity`, `make:provider`, `make:processor`, and `make:authenticator` prompt only for arguments omitted on the command line. Code makers refuse to overwrite existing files unless `--force` is passed, while `make:migration` generates unique timestamped filenames. Makers under `crates/veyrheim-cli/src/makers/` return a `MakerOutput` containing written paths, an optional `WireReport`, and a summary.
+- `apply_wiring_to_source()` and `wire_into_lib_rs()` in `crates/veyrheim-cli/src/wiring.rs` wire `WireItem` variants (`Module`, `Resource`, `Voter`, `Hook`, and `Authenticator`) into `src/lib.rs`. `make:resource`, `make:voter`, `make:hook`, and `make:authenticator` call `maybe_wire()` unless `--no-wire` is set.
+- Wiring inserts missing `pub mod`, `use`, and `App::new()` builder lines (`.state(...)`, `.resource::<T>()`, `.voter(...)`, `.hook(...)`, and `.authenticator(...)`) before `.build()`. Running the same wiring twice makes no changes. When `src/lib.rs` has no `App::new()` and `.build()` chain, `WireReport::manual_hints` outputs the exact lines to add manually.
+
+## Consequences
+
+- `veyrheim-core` stays independent of `axum`, `clap`, `notify`, `syn`, and `sea-orm` while defining the single `AppManifest` contract shared by `veyrheim-http` and `veyrheim-cli`.
+- Inspection commands return exact compiled routes, handlers, security expressions, and OpenAPI or Hydra documents, and fall back to static source scanning when a crate does not compile.
+- `veyrheim serve` runs with no external watcher binary, releases listening ports on restarts and `Ctrl-C`, and loads `.env` files without `unsafe` code.
+- SQL migrations stay portable across SQLite, PostgreSQL, and MySQL, while `migrations:diff` and `db:schema:validate` detect schema drift without adding persistence attributes to `#[derive(ApiResource)]` structs.
+- Interactive makers and `src/lib.rs` auto-wiring remain deterministic and unit-testable in CI without pseudo-terminals.
