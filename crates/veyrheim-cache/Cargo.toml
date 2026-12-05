@@ -10,5 +10,18 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[dependencies]
+chrono.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+veyrheim-core.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tokio.workspace = true
+veyrheim-macros.workspace = true
+
 [lints]
 workspace = true

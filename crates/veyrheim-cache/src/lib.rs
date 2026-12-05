@@ -1,9 +1,22 @@
-//! HTTP caching and IRI-based cache invalidation for **Veyrheim**.
+//! HTTP caching (`ETag`, `Last-Modified`, `Cache-Control`, `Vary`, `Cache-Tags`) and IRI-based
+//! cache invalidation (`CachePurger`, `VarnishBanPurger`, `InMemoryCachePurger`) for **Veyrheim**.
 //!
-//! Provides `ETag`, `Last-Modified`, `Cache-Control`, and `Vary` header generation together with
-//! invalidation hooks keyed by canonical resource IRI and tag.
-//!
-//! Planned for Phase 5; see `PARITY.md` and `docs/adr/0001-architecture.md`.
+//! See ADR 0006 for architectural rationale.
+
+pub mod headers;
+pub mod purger;
+mod sha256;
+
+pub use headers::{
+    CACHE_TAGS_HEADER, compute_strong_etag, compute_weak_etag, extract_cache_tags,
+    format_cache_control, format_cache_tags, format_http_date, format_vary, is_not_modified_since,
+    matches_if_none_match,
+};
+pub use purger::{
+    CacheError, CachePurger, DEFAULT_BAN_HEADER, ErasedCachePurger, ErasedInvalidatingDecorator,
+    InMemoryCachePurger, InvalidatingProcessorDecorator, SharedErasedProcessor, VarnishBanPurger,
+    cache_invalidation_decorator, collect_invalidation_iris,
+};
 
 /// The crate version string from `Cargo.toml`.
 ///
