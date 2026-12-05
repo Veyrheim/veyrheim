@@ -21,7 +21,7 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 | Subresources / links (e.g. `/authors/{id}/books`) | `#[ApiResource(uriTemplate: ..., uriVariables: [new Link(...)])]` | done | `veyrheim-core`, `veyrheim-macros`, `veyrheim-axum`, `veyrheim-openapi` | [phase2_pipeline.rs](crates/veyrheim-axum/tests/phase2_pipeline.rs), [books_http.rs](examples/bookstore/tests/books_http.rs), [pass_phase2_full.rs](crates/veyrheim/tests/ui/pass_phase2_full.rs) | Phase 2; typed URI variables generated & passed to `CollectionProvider<R, Vars>` |
 | Per-operation input/output DTOs (`input = ...`, `output = ...`) | `input: CreateBookDto::class`, `output: ...` | todo | `veyrheim-core`, `veyrheim-macros`, `veyrheim-axum` | — | Phase 4; `Processor<R, Input, Output>` trait already prepared |
 | Enum resources & read-only resources | Enum `#[ApiResource]` / GET-only operations | partial | `veyrheim-macros`, `veyrheim-jsonld` | [phase2_pipeline.rs](crates/veyrheim-axum/tests/phase2_pipeline.rs) | Read-only (GET-only) resources work today; enum resources in Phase 4 |
-| Operation-level overrides (status codes, deprecation, `Sunset` header) | `status`, `deprecationReason`, `sunset` | todo | `veyrheim-core`, `veyrheim-macros`, `veyrheim-axum` | — | Phase 3 |
+| Operation-level overrides (status codes, deprecation, `Sunset` header) | `status`, `deprecationReason`, `sunset` | done | `veyrheim-core`, `veyrheim-macros`, `veyrheim-axum`, `veyrheim-jsonld`, `veyrheim-openapi` | [phase3_hydra_docs.rs](crates/veyrheim-axum/tests/phase3_hydra_docs.rs), [pass_phase3_overrides.rs](crates/veyrheim/tests/ui/pass_phase3_overrides.rs), [fail_invalid_status_code.rs](crates/veyrheim/tests/ui/fail_invalid_status_code.rs), [openapi_snapshot.rs](crates/veyrheim-openapi/tests/openapi_snapshot.rs) | Phase 3; emits custom HTTP status, `Deprecation: true`, `Sunset`, `owl:deprecated`, and OpenAPI `deprecated` |
 
 ## State Providers & Processors
 
@@ -42,8 +42,8 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 | Feature | API Platform equivalent | Status | Crate | Tests | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Normalization / denormalization groups as typed generated DTOs | `normalizationContext` / `denormalizationContext` groups | done | `veyrheim-macros`, `veyrheim-core`, `veyrheim-axum` | [phase2_pipeline.rs](crates/veyrheim-axum/tests/phase2_pipeline.rs), [pass_basic.rs](crates/veyrheim/tests/ui/pass_basic.rs) | Default `read`/`write` DTOs + named `groups(read = [...], write = [...])` with per-operation typed DTOs |
-| `@context` generation (inline or `/contexts/{ShortName}`), `@id`, `@type` | JSON-LD `ItemNormalizer` + `ContextBuilder` | partial | `veyrheim-jsonld` | [snapshots.rs](crates/veyrheim-jsonld/tests/snapshots.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Item/collection envelopes + external/inline `@context` done; `/contexts/{ShortName}` endpoint in Phase 3 |
-| Custom JSON-LD types & property IRIs (e.g. `https://schema.org/...`) | `types: [...]`, `#[ApiProperty(iris: [...])]` | partial | `veyrheim-macros`, `veyrheim-jsonld` | [snapshots.rs](crates/veyrheim-jsonld/tests/snapshots.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | `types = [...]` and `iri = "..."` parsed & emitted; `/contexts/{ShortName}` & Hydra docs in Phase 3 |
+| `@context` generation (inline or `/contexts/{ShortName}`), `@id`, `@type` | JSON-LD `ItemNormalizer` + `ContextBuilder` | done | `veyrheim-jsonld`, `veyrheim-axum` | [snapshots.rs](crates/veyrheim-jsonld/tests/snapshots.rs), [hydra_docs_snapshots.rs](crates/veyrheim-jsonld/tests/hydra_docs_snapshots.rs), [phase3_hydra_docs.rs](crates/veyrheim-axum/tests/phase3_hydra_docs.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 1–3; serves `/contexts/{ShortName}`, `/contexts/Entrypoint`, `/contexts/Error`, and `/contexts/ConstraintViolation` |
+| Custom JSON-LD types & property IRIs (e.g. `https://schema.org/...`) | `types: [...]`, `#[ApiProperty(iris: [...])]` | done | `veyrheim-macros`, `veyrheim-jsonld`, `veyrheim-axum` | [snapshots.rs](crates/veyrheim-jsonld/tests/snapshots.rs), [hydra_docs_snapshots.rs](crates/veyrheim-jsonld/tests/hydra_docs_snapshots.rs), [phase3_hydra_docs.rs](crates/veyrheim-axum/tests/phase3_hydra_docs.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 1–3; reflected in item envelopes, `/contexts/{ShortName}` (with `@type: @id` on `Iri<T>`), `/docs.jsonld`, and JSON Schema |
 | Relations as IRIs (`Iri<T>`) | IRI relation normalization | done | `veyrheim-core`, `veyrheim-jsonld`, `veyrheim-openapi` | [relation.rs](crates/veyrheim-core/src/relation.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 2 |
 | Relations as embedded resources (`Embedded<T>`) with max-depth control | Nested normalization + `#[MaxDepth]` | done | `veyrheim-core`, `veyrheim-jsonld` | [relation.rs](crates/veyrheim-core/src/relation.rs), [snapshots.rs](crates/veyrheim-jsonld/tests/snapshots.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 2; loading stays in providers; deeper objects compact to `@id` |
 | IRIs in write payloads parsed & route-validated (`400` on malformed/foreign IRI) | `IriConverterInterface` denormalization | done | `veyrheim-core`, `veyrheim-axum`, `veyrheim-seaorm` | [relation.rs](crates/veyrheim-core/src/relation.rs), [phase2_pipeline.rs](crates/veyrheim-axum/tests/phase2_pipeline.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 2; existence checked explicitly via `ensure_iri_exists` in processors (`422`) |
@@ -63,12 +63,12 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 
 | Feature | API Platform equivalent | Status | Crate | Tests | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Entrypoint at `/` | `EntrypointAction` | todo | `veyrheim-jsonld`, `veyrheim-axum` | — | Phase 3 |
+| Entrypoint at `/` | `EntrypointAction` | done | `veyrheim-jsonld`, `veyrheim-axum` | [hydra_docs_snapshots.rs](crates/veyrheim-jsonld/tests/hydra_docs_snapshots.rs), [phase3_hydra_docs.rs](crates/veyrheim-axum/tests/phase3_hydra_docs.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 3; configurable via `App::entrypoint_path` / `App::disable_entrypoint` |
 | `hydra:Collection` (`hydra:member`, `hydra:totalItems`) | `CollectionNormalizer` | done | `veyrheim-jsonld` | [snapshots.rs](crates/veyrheim-jsonld/tests/snapshots.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 1 |
 | `hydra:view` (`first`, `last`, `previous`, `next`) | `PartialCollectionViewNormalizer` | done | `veyrheim-jsonld` | [snapshots.rs](crates/veyrheim-jsonld/tests/snapshots.rs), [phase2_pipeline.rs](crates/veyrheim-axum/tests/phase2_pipeline.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 2; preserves active filters, order, and `itemsPerPage` across numbered, partial, and cursor views |
 | `hydra:search` (`hydra:IriTemplate` built from declared filters) | `CollectionFiltersNormalizer` | done | `veyrheim-jsonld` | [snapshots.rs](crates/veyrheim-jsonld/tests/snapshots.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 2 |
-| Hydra API documentation at `/docs.jsonld` (`hydra:ApiDocumentation`) | `DocumentationAction` (`Hydra`) | todo | `veyrheim-jsonld`, `veyrheim-axum` | — | Phase 3 |
-| `Link` header (`rel="http://www.w3.org/ns/hydra/core#apiDocumentation"`) | `AddLinkHeaderListener` | todo | `veyrheim-axum` | — | Phase 3 |
+| Hydra API documentation at `/docs.jsonld` (`hydra:ApiDocumentation`) | `DocumentationAction` (`Hydra`) | done | `veyrheim-jsonld`, `veyrheim-axum` | [hydra_docs_snapshots.rs](crates/veyrheim-jsonld/tests/hydra_docs_snapshots.rs), [phase3_hydra_docs.rs](crates/veyrheim-axum/tests/phase3_hydra_docs.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 3; configurable via `App::hydra_docs_path` / `App::hydra_docs_info` |
+| `Link` header (`rel="http://www.w3.org/ns/hydra/core#apiDocumentation"`) | `AddLinkHeaderListener` | done | `veyrheim-jsonld`, `veyrheim-axum` | [phase3_hydra_docs.rs](crates/veyrheim-axum/tests/phase3_hydra_docs.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 3; appended on all API, entrypoint, context, schema, and error responses |
 
 ## Filters, Sorting & Pagination
 
@@ -113,10 +113,10 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 
 | Feature | API Platform equivalent | Status | Crate | Tests | Notes |
 | --- | --- | --- | --- | --- | --- |
-| OpenAPI 3.1 generation from compile-time metadata | `OpenApiFactory` | partial | `veyrheim-openapi` | [openapi_snapshot.rs](crates/veyrheim-openapi/tests/openapi_snapshot.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Paths, `PUT`, subresources, filters, `Iri` schemas, and `422` done; JSON Schema export, security schemes & examples in Phase 3 |
-| JSON Schema output | `SchemaFactory` | todo | `veyrheim-openapi` | — | Phase 3 |
+| OpenAPI 3.1 generation from compile-time metadata | `OpenApiFactory` | done | `veyrheim-openapi` | [openapi_snapshot.rs](crates/veyrheim-openapi/tests/openapi_snapshot.rs), [phase3_hydra_docs.rs](crates/veyrheim-axum/tests/phase3_hydra_docs.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 1–3; Entrypoint, Hydra view/search/violation schemas, examples, `Deprecation`/`Sunset`, and security schemes |
+| JSON Schema output | `SchemaFactory` | done | `veyrheim-openapi`, `veyrheim-axum` | [json_schema_snapshots.rs](crates/veyrheim-openapi/tests/json_schema_snapshots.rs), [phase3_hydra_docs.rs](crates/veyrheim-axum/tests/phase3_hydra_docs.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 3; Draft 2020-12 (`Item`, `Collection`, `Write`, `Patch`, errors) + `GET /schemas/{ShortName}.json` |
 | Swagger UI served by framework | Built-in Swagger UI | done | `veyrheim-openapi`, `veyrheim-axum` | [pipeline.rs](crates/veyrheim-axum/tests/pipeline.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 1 (`utoipa-swagger-ui` vendored) |
-| ReDoc & Scalar served by framework | Built-in ReDoc / Scalar UI | todo | `veyrheim-openapi`, `veyrheim-axum` | — | Phase 3 |
+| ReDoc & Scalar served by framework | Built-in ReDoc / Scalar UI | done | `veyrheim-openapi`, `veyrheim-axum` | [phase3_hydra_docs.rs](crates/veyrheim-axum/tests/phase3_hydra_docs.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 3 (`utoipa-redoc` 7.0 + `utoipa-scalar` 0.4) via `App::redoc` / `App::scalar` |
 
 ## Real-Time & Caching
 
@@ -141,7 +141,7 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 | CLI project scaffolding (`veyrheim new`) | API Platform distribution installer | todo | `veyrheim-cli` | — | Phase 6 |
 | CLI resource + provider/processor generator (`veyrheim make:resource`) | MakerBundle | todo | `veyrheim-cli` | — | Phase 6; optional SeaORM skeleton mode |
 | TypeScript type & client generation from OpenAPI | API Platform Client Generator | todo | `veyrheim-cli` | — | Phase 6 |
-| mdBook user guide & benchmark suite vs hand-written Axum | API Platform docs | partial | `docs/guide` | — | Quickstart + Data Layer chapters written; expanded each phase; benchmarks in Phase 6 |
+| mdBook user guide & benchmark suite vs hand-written Axum | API Platform docs | partial | `docs/guide` | — | Quickstart, Data Layer, and Hydra & Docs chapters written; benchmarks in Phase 6 |
 
 ---
 

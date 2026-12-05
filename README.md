@@ -73,6 +73,7 @@ veyrheim/
   - [ADR 0001 — Core Architecture](docs/adr/0001-architecture.md)
   - [ADR 0002 — Content Negotiation & JSON-LD `@context`](docs/adr/0002-content-negotiation-and-jsonld.md)
   - [ADR 0003 — Validation Engine (`garde` vs `validator`)](docs/adr/0003-validation-crate.md)
+  - [ADR 0004 — Phase 2 Data Layer Design](docs/adr/0004-phase2-data-layer.md)
 - [Feature Parity Matrix (`PARITY.md`)](PARITY.md)
 - [User Guide (`docs/guide/`)](docs/guide/src/SUMMARY.md)
 
@@ -81,8 +82,8 @@ veyrheim/
 - **Phase 0 (done):** Architecture ADRs, `PARITY.md`, workspace skeleton, Makefile, CI, guide skeleton, README.
 - **Phase 1 (done):** MVP (`#[derive(ApiResource)]`, traits & contexts, registry with fail-fast `build()`, GET/GetCollection/POST/PATCH/DELETE, JSON-LD + `hydra:Collection`, Hydra errors, strict content negotiation, OpenAPI 3.1 + Swagger UI, initial `veyrheim-seaorm`, `bookstore` Book example with UUID v7 primary keys & real HTTP + SQLite integration tests, `trybuild` tests).
 - **Phase 2 (done):** All filters & `{Resource}Filterable` exhaustive mapping, `apply_filters`/`apply_order`, numbered/partial/cursor pagination, `hydra:search` & query-preserving `hydra:view`, `garde` validation & validation groups, `Iri<T>`/`Embedded<T>` (with `max_depth`), subresources, name converters (`camelCase`/`snake_case`), named serialization groups, `PUT`, and expanded `bookstore` (`Author`, `Book`, `Review`).
-- **Phase 3 (next):** Entrypoint `/`, `/contexts/{ShortName}`, `/docs.jsonld`, `Link` header, custom JSON-LD types/IRIs, JSON-LD-flavored OpenAPI schemas, ReDoc/Scalar.
-- **Phase 4:** Decoration, resource-level shorthand, custom operations, input/output DTOs, non-SQL provider, lifecycle hooks, security expressions, `security_post_denormalize`, property security, JWT example.
+- **Phase 3 (done):** Hydra Entrypoint (`/`), standalone `/contexts/{ShortName}` + `/contexts/{Entrypoint,Error,ConstraintViolation}`, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, operation overrides (`status`, `deprecated`, `sunset`), enriched OpenAPI 3.1 (Hydra view/search/violation schemas, examples, security schemes), JSON Schema Draft 2020-12 export (`/schemas/{ShortName}.json`), and built-in ReDoc & Scalar UIs.
+- **Phase 4 (next):** Decoration, resource-level shorthand, custom operations, input/output DTOs, non-SQL provider, lifecycle hooks, security expressions, `security_post_denormalize`, property security, JWT example.
 - **Phase 5:** Mercure publishing decorator, HTTP caching & IRI invalidation.
 - **Phase 6:** `veyrheim-test`, `veyrheim-cli`, TypeScript client generation, full mdBook guide, Axum baseline benchmarks.
 

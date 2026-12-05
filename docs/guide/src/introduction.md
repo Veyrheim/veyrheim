@@ -20,8 +20,8 @@ providers and processors for your data sources, and Veyrheim handles:
 3. **Data access is explicit, per operation.** State providers and processors own all persistence
    and mapping between storage models and API resources.
 
-> **Project status:** Phase 2 (Data Layer) complete — filters & `{Resource}Filterable`, SeaORM
-> `apply_filters`/`apply_order`/partial/cursor pagination, `Iri<T>`/`Embedded<T>`, subresources,
-> `garde` validation & groups, name converters, named serialization groups, `hydra:search`,
-> query-preserving `hydra:view`, and `PUT`.
+> **Project status:** Phase 3 (Hydra & Docs) complete — Hydra Entrypoint (`/`), external
+> `@context` endpoints (`/contexts/*`), `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 `Link`
+> headers, operation overrides (`status`, `deprecated`, `sunset`), enriched OpenAPI 3.1, standalone
+> JSON Schema Draft 2020-12 (`/schemas/*.json`), and built-in Swagger UI, ReDoc, and Scalar.
 > See [`PARITY.md`](../../PARITY.md) for current milestone progress.
