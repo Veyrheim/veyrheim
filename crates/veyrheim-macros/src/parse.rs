@@ -66,6 +66,10 @@ pub struct ParsedOperation {
     pub provider: Option<SpannedType>,
     pub processor: Option<SpannedType>,
     pub summary: Option<String>,
+    pub status_code: Option<(u16, Span)>,
+    pub deprecated: bool,
+    pub deprecation_reason: Option<String>,
+    pub sunset: Option<String>,
     pub validation_groups: Vec<String>,
     pub normalization_groups: Vec<String>,
     pub denormalization_groups: Vec<String>,
@@ -674,6 +678,10 @@ fn parse_operation(op_meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<Pars
         provider: None,
         processor: None,
         summary: None,
+        status_code: None,
+        deprecated: false,
+        deprecation_reason: None,
+        sunset: None,
         validation_groups: Vec::new(),
         normalization_groups: Vec::new(),
         denormalization_groups: Vec::new(),
@@ -721,6 +729,30 @@ fn parse_operation_args(
             }
             "summary" => {
                 op.summary = Some(arg.value()?.parse::<LitStr>()?.value());
+                Ok(())
+            }
+            "status" => {
+                let lit: LitInt = arg.value()?.parse()?;
+                let code: u16 = lit.base10_parse()?;
+                op.status_code = Some((code, lit.span()));
+                Ok(())
+            }
+            "deprecated" => {
+                if arg.input.peek(Token![=]) {
+                    let val = arg.value()?;
+                    if val.peek(LitBool) {
+                        op.deprecated = val.parse::<LitBool>()?.value();
+                    } else {
+                        op.deprecated = true;
+                        op.deprecation_reason = Some(val.parse::<LitStr>()?.value());
+                    }
+                } else {
+                    op.deprecated = true;
+                }
+                Ok(())
+            }
+            "sunset" => {
+                op.sunset = Some(arg.value()?.parse::<LitStr>()?.value());
                 Ok(())
             }
             "validation_groups" => {

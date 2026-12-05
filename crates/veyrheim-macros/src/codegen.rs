@@ -386,16 +386,13 @@ fn generate_property_metadata(
     }
 }
 
-fn generate_operation_metadata(
-    parsed: &ParsedResource,
-    op: &ParsedOperation,
-    idx: usize,
-    base_path: &str,
-    item_uri_template: &str,
-) -> TokenStream {
-    let core = &parsed.core_crate;
-    let op_name = operation_name(parsed, op, idx);
-    let (kind_tok, method_tok, uri_template, status_tok, is_subresource) = match op.kind {
+fn operation_defaults<'a>(
+    op: &'a ParsedOperation,
+    core: &Path,
+    base_path: &'a str,
+    item_uri_template: &'a str,
+) -> (TokenStream, TokenStream, &'a str, TokenStream, bool) {
+    match op.kind {
         OpKind::Get => (
             quote!(#core::OperationKind::Get),
             quote!(#core::HttpMethod::Get),
@@ -447,7 +444,20 @@ fn generate_operation_metadata(
             quote!(#core::StatusCode::OK),
             true,
         ),
-    };
+    }
+}
+
+fn generate_operation_metadata(
+    parsed: &ParsedResource,
+    op: &ParsedOperation,
+    idx: usize,
+    base_path: &str,
+    item_uri_template: &str,
+) -> TokenStream {
+    let core = &parsed.core_crate;
+    let op_name = operation_name(parsed, op, idx);
+    let (kind_tok, method_tok, uri_template, default_status_tok, is_subresource) =
+        operation_defaults(op, core, base_path, item_uri_template);
 
     let provider_type = op
         .provider
@@ -482,6 +492,15 @@ fn generate_operation_metadata(
         })
         .collect();
 
+    let status_tok = if let Some((code, _)) = op.status_code {
+        quote!(#core::StatusCode::from_u16(#code))
+    } else {
+        default_status_tok
+    };
+    let deprecated = op.deprecated;
+    let deprecation_reason_tok = option_str_tokens(op.deprecation_reason.as_deref());
+    let sunset_tok = option_str_tokens(op.sunset.as_deref());
+
     quote! {
         #core::OperationMetadata {
             name: #op_name,
@@ -492,6 +511,9 @@ fn generate_operation_metadata(
             provider_type: #provider_type_tok,
             processor_type: #processor_type_tok,
             summary: #summary_tok,
+            deprecated: #deprecated,
+            deprecation_reason: #deprecation_reason_tok,
+            sunset: #sunset_tok,
             validation_groups: &[#(#val_groups),*],
             uri_variables: &[#(#uri_var_entries),*],
             is_subresource: #is_subresource,

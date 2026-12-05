@@ -192,6 +192,15 @@ fn validate_operation(op: &ParsedOperation, errors: &mut Vec<syn::Error>) {
         }
     }
 
+    if let Some((code, span)) = op.status_code
+        && !(100..=599).contains(&code)
+    {
+        errors.push(syn::Error::new(
+            span,
+            format!("invalid HTTP status code `{code}`; expected a value between 100 and 599"),
+        ));
+    }
+
     if let Some(prov) = &op.provider
         && matches!(prov.ty, syn::Type::Tuple(ref t) if t.elems.is_empty())
     {

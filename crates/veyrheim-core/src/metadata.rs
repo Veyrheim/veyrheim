@@ -285,6 +285,12 @@ pub struct OperationMetadata {
     pub processor_type: Option<&'static str>,
     /// Optional human-readable summary for OpenAPI / Hydra docs.
     pub summary: Option<&'static str>,
+    /// Marks the operation as deprecated (emits `Deprecation: true` header and OpenAPI flag).
+    pub deprecated: bool,
+    /// Optional human-readable deprecation reason.
+    pub deprecation_reason: Option<&'static str>,
+    /// Optional RFC 8594 `Sunset` HTTP-date header value (for example `"Sat, 31 Dec 2026 23:59:59 GMT"`).
+    pub sunset: Option<&'static str>,
     /// Validation groups active for write operations (defaults to `&["Default"]`).
     pub validation_groups: &'static [&'static str],
     /// Explicit URI path variables for subresources or custom templates.
