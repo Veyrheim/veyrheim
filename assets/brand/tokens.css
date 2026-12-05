@@ -1,0 +1,193 @@
+/*
+ * Veyrheim Design System — Canonical Tokens
+ * Theme: Nordic Fjord & Forged Bronze
+ * Mark: Bindrune Shield
+ */
+
+:root {
+  /* ------------------------------------------------------------------------
+   * 1. Primitive Palette — Nordic Fjord, Basalt, Stone & Frost
+   * ------------------------------------------------------------------------ */
+  --vh-fjord-950: #090F16;
+  --vh-fjord-900: #0E161E;
+  --vh-basalt-800: #15202B;
+  --vh-basalt-700: #1C2A38;
+  --vh-basalt-600: #273849;
+  --vh-slate-500: #4B5F73;
+  --vh-slate-400: #7C92A8;
+  --vh-ice-300: #A3B6C9;
+  --vh-stone-200: #D5DEE7;
+  --vh-stone-100: #E8EEF4;
+  --vh-frost-50: #F4F6F9;
+  --vh-birch-0: #FFFFFF;
+  --vh-iron-900: #131E29;
+
+  /* Forged Bronze Accent Scale */
+  --vh-bronze-950: #2A2012;
+  --vh-bronze-700: #8A5E18;
+  --vh-bronze-600: #A67424;
+  --vh-bronze-500: #C8923E;
+  --vh-bronze-400: #DFA852;
+  --vh-bronze-300: #ECC27A;
+  --vh-bronze-100: #FAF2E3;
+
+  /* Semantic Status Primitives */
+  --vh-pine-700: #1E6B4B;
+  --vh-pine-400: #6AD1A3;
+  --vh-pine-100: #E8F5EE;
+  --vh-pine-950: #122720;
+
+  --vh-glacier-700: #245B8A;
+  --vh-glacier-400: #7AC0F8;
+  --vh-glacier-100: #EAF3FB;
+  --vh-glacier-950: #132333;
+
+  --vh-amber-700: #9A5B13;
+  --vh-amber-400: #E8B154;
+  --vh-amber-100: #FDF3E3;
+  --vh-amber-950: #2B2011;
+
+  --vh-ember-700: #B03030;
+  --vh-ember-400: #F07878;
+  --vh-ember-100: #FBECEC;
+  --vh-ember-950: #2E1619;
+
+  /* ------------------------------------------------------------------------
+   * 2. Semantic Roles — Light Mode (Default)
+   * ------------------------------------------------------------------------ */
+  --vh-bg: var(--vh-frost-50);
+  --vh-surface: var(--vh-birch-0);
+  --vh-surface-subtle: var(--vh-stone-100);
+  --vh-surface-code: var(--vh-basalt-800);
+  --vh-border: var(--vh-stone-200);
+  --vh-border-strong: var(--vh-slate-400);
+
+  --vh-ink: var(--vh-iron-900);
+  --vh-ink-muted: var(--vh-slate-500);
+  --vh-ink-subtle: var(--vh-slate-400);
+
+  --vh-accent: var(--vh-bronze-500);
+  --vh-accent-hover: var(--vh-bronze-600);
+  --vh-accent-ink: var(--vh-iron-900);
+  --vh-accent-text: var(--vh-bronze-700);
+  --vh-accent-surface: var(--vh-bronze-100);
+  --vh-ring: var(--vh-bronze-500);
+
+  /* Brand Mark Semantic Fills */
+  --vh-mark-shield: var(--vh-iron-900);
+  --vh-mark-spire: var(--vh-bronze-500);
+
+  /* Semantic Status Roles (Light) */
+  --vh-success: var(--vh-pine-700);
+  --vh-success-surface: var(--vh-pine-100);
+  --vh-info: var(--vh-glacier-700);
+  --vh-info-surface: var(--vh-glacier-100);
+  --vh-warning: var(--vh-amber-700);
+  --vh-warning-surface: var(--vh-amber-100);
+  --vh-danger: var(--vh-ember-700);
+  --vh-danger-surface: var(--vh-ember-100);
+
+  /* Code Monolith Syntax Tokens (Always on Dark Basalt) */
+  --vh-code-bg: var(--vh-basalt-800);
+  --vh-code-border: var(--vh-basalt-600);
+  --vh-code-fg: #DCE6F2;
+  --vh-code-attr: var(--vh-bronze-400);
+  --vh-code-kw: #8AC4FF;
+  --vh-code-str: #8FD4B0;
+  --vh-code-type: #F4E3C1;
+  --vh-code-comment: var(--vh-slate-400);
+
+  /* ------------------------------------------------------------------------
+   * 3. Typography
+   * ------------------------------------------------------------------------ */
+  --vh-font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --vh-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+
+  --vh-text-display: clamp(2.125rem, 4vw, 3.25rem);
+  --vh-text-h1: clamp(1.75rem, 2.8vw, 2.35rem);
+  --vh-text-h2: clamp(1.375rem, 2vw, 1.75rem);
+  --vh-text-h3: 1.125rem;
+  --vh-text-body-lg: 1.0625rem;
+  --vh-text-body: 0.9375rem;
+  --vh-text-sm: 0.875rem;
+  --vh-text-xs: 0.75rem;
+
+  --vh-tracking-display: -0.03em;
+  --vh-tracking-heading: -0.02em;
+  --vh-tracking-mono-label: 0.06em;
+
+  --vh-leading-display: 1.08;
+  --vh-leading-heading: 1.22;
+  --vh-leading-body: 1.65;
+  --vh-leading-code: 1.65;
+
+  /* ------------------------------------------------------------------------
+   * 4. Spacing, Radii, Layout & Motion
+   * ------------------------------------------------------------------------ */
+  --vh-space-1: 0.25rem;  /* 4px */
+  --vh-space-2: 0.5rem;   /* 8px */
+  --vh-space-3: 0.75rem;  /* 12px */
+  --vh-space-4: 1rem;     /* 16px */
+  --vh-space-5: 1.25rem;  /* 20px */
+  --vh-space-6: 1.5rem;   /* 24px */
+  --vh-space-8: 2rem;     /* 32px */
+  --vh-space-10: 2.5rem;  /* 40px */
+  --vh-space-12: 3rem;    /* 48px */
+  --vh-space-16: 4rem;    /* 64px */
+  --vh-space-20: 5rem;    /* 80px */
+
+  --vh-radius-xs: 3px;
+  --vh-radius-sm: 4px;
+  --vh-radius-md: 6px;
+  --vh-radius-lg: 8px;
+  --vh-radius-badge: 13px;
+
+  --vh-container-max: 1120px;
+  --vh-prose-max: 68ch;
+
+  --vh-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --vh-duration-fast: 150ms;
+  --vh-duration-base: 240ms;
+  --vh-duration-slow: 480ms;
+
+  --vh-shadow-card: 0 1px 2px rgba(14, 22, 30, 0.06);
+  --vh-shadow-monolith: 0 18px 40px -18px rgba(9, 15, 22, 0.42);
+}
+
+.dark,
+[data-theme="dark"] {
+  --vh-bg: var(--vh-fjord-900);
+  --vh-surface: var(--vh-basalt-800);
+  --vh-surface-subtle: var(--vh-basalt-700);
+  --vh-surface-code: var(--vh-fjord-950);
+  --vh-border: var(--vh-basalt-600);
+  --vh-border-strong: #394F66;
+
+  --vh-ink: var(--vh-frost-50);
+  --vh-ink-muted: var(--vh-ice-300);
+  --vh-ink-subtle: var(--vh-slate-400);
+
+  --vh-accent: var(--vh-bronze-400);
+  --vh-accent-hover: var(--vh-bronze-300);
+  --vh-accent-ink: var(--vh-fjord-900);
+  --vh-accent-text: var(--vh-bronze-400);
+  --vh-accent-surface: var(--vh-bronze-950);
+  --vh-ring: var(--vh-bronze-400);
+
+  /* Brand Mark Semantic Fills */
+  --vh-mark-shield: var(--vh-frost-50);
+  --vh-mark-spire: var(--vh-bronze-400);
+
+  /* Semantic Status Roles (Dark) */
+  --vh-success: var(--vh-pine-400);
+  --vh-success-surface: var(--vh-pine-950);
+  --vh-info: var(--vh-glacier-400);
+  --vh-info-surface: var(--vh-glacier-950);
+  --vh-warning: var(--vh-amber-400);
+  --vh-warning-surface: var(--vh-amber-950);
+  --vh-danger: var(--vh-ember-400);
+  --vh-danger-surface: var(--vh-ember-950);
+
+  --vh-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --vh-shadow-monolith: 0 20px 44px -16px rgba(0, 0, 0, 0.6);
+}

@@ -1,26 +1,13 @@
 import type { BaseLayoutProps } from 'fumadocs-ui/layouts/shared';
+import { VeyrheimMark } from '@/components/brand-mark';
 import { appName, gitConfig } from './shared';
 
 export function baseOptions(): BaseLayoutProps {
   return {
     nav: {
       title: (
-        <span className="inline-flex items-center gap-2 font-semibold tracking-tight">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="text-fd-primary"
-            aria-hidden="true"
-          >
-            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v18H6.5A2.5 2.5 0 0 1 4 18.5z" />
-            <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v18h5.5a2.5 2.5 0 0 0 2.5-2.5z" />
-          </svg>
+        <span className="inline-flex items-center gap-2.5 text-[15px] font-bold tracking-[-0.028em] text-fd-foreground">
+          <VeyrheimMark size={22} />
           <span>{appName}</span>
         </span>
       ),

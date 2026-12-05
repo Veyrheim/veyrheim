@@ -1,21 +1,18 @@
 import type { Metadata } from 'next';
-import { JetBrains_Mono, Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
+import { JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import { Provider } from '@/components/provider';
 import './global.css';
 
-const sans = Plus_Jakarta_Sans({
+const jakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],
-  variable: '--font-sans',
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-jakarta',
 });
 
-const serif = Newsreader({
+const jetbrains = JetBrains_Mono({
   subsets: ['latin'],
-  variable: '--font-serif',
-});
-
-const mono = JetBrains_Mono({
-  subsets: ['latin'],
-  variable: '--font-mono',
+  weight: ['400', '500'],
+  variable: '--font-jetbrains',
 });
 
 export const metadata: Metadata = {
@@ -32,10 +29,10 @@ export default function Layout({ children }: LayoutProps<'/'>) {
   return (
     <html
       lang="en"
-      className={`${sans.variable} ${serif.variable} ${mono.variable} font-sans`}
+      className={`${jakarta.variable} ${jetbrains.variable} font-sans`}
       suppressHydrationWarning
     >
-      <body className="flex flex-col min-h-screen">
+      <body className="flex flex-col min-h-screen antialiased">
         <Provider>{children}</Provider>
       </body>
     </html>

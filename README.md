@@ -1,6 +1,14 @@
-# Veyrheim
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/svg/veyrheim-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/svg/veyrheim-logo-light.svg" />
+    <img alt="Veyrheim" src="assets/brand/svg/veyrheim-logo-light.svg" width="272" />
+  </picture>
+</p>
 
-A compile-time **JSON-LD / Hydra** REST API framework for Rust (Edition 2024) inspired by PHP **API Platform** (v4.2+).
+<p align="center">
+  A compile-time <strong>JSON-LD / Hydra</strong> REST API framework for Rust (Edition 2024) inspired by PHP <strong>API Platform</strong> (v4.2+).
+</p>
 
 Declare API resources with `#[derive(ApiResource)]` and pair each operation with an explicit state **provider** or **processor**. Veyrheim generates static metadata, typed DTOs per serialization group, exhaustive `{Resource}Filterable` enums, Axum request pipelines, Hydra hypermedia responses, OpenAPI 3.1 + JSON Schema Draft 2020-12 documentation, real-time Mercure updates, and HTTP caching — with zero runtime reflection and zero ORM coupling on your resources.
 
@@ -106,6 +114,8 @@ Measured with `make bench-quick` (`crates/veyrheim-axum/benches/vs_raw_axum.rs`,
 
 ```text
 veyrheim/
+├── assets/
+│   └── brand/              # Bindrune Shield SVG/PNG logo kit, design tokens (CSS/JSON), and Design System spec
 ├── crates/
 │   ├── veyrheim/           # Facade crate, re-exports, feature flags
 │   ├── veyrheim-core/      # Metadata, provider/processor traits, contexts, Page<R>, Iri<T>/Embedded<T>, security, hooks, filters (no HTTP, no DB)
@@ -137,6 +147,7 @@ veyrheim/
   - [ADR 0006 — Phase 5 Real-Time Mercure Publishing & HTTP Caching Architecture](docs/adr/0006-phase5-mercure-and-caching.md)
 - [Feature Parity Matrix (`PARITY.md`)](PARITY.md)
 - [Framework Documentation (`docs/site/`, Fumadocs)](docs/site/content/docs/index.mdx)
+- [Brand & Design System (`assets/brand/DESIGN_SYSTEM.md`)](assets/brand/DESIGN_SYSTEM.md)
 
 ## Delivery Roadmap
 

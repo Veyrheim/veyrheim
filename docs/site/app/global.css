@@ -2,46 +2,87 @@
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 
-@theme {
-  --font-sans: var(--font-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-serif: var(--font-serif), 'Iowan Old Style', Georgia, serif;
-  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+/*
+ * Veyrheim Design System — Nordic Fjord & Forged Bronze
+ * Canonical token source: assets/brand/tokens.css
+ */
+:root {
+  --vh-fjord-950: #090F16;
+  --vh-fjord-900: #0E161E;
+  --vh-basalt-800: #15202B;
+  --vh-basalt-700: #1C2A38;
+  --vh-basalt-600: #273849;
+  --vh-iron-900: #131E29;
+  --vh-slate-500: #4B5F73;
+  --vh-slate-400: #7C92A8;
+  --vh-ice-300: #A3B6C9;
+  --vh-stone-200: #D5DEE7;
+  --vh-stone-100: #E8EEF4;
+  --vh-frost-50: #F4F6F9;
+  --vh-birch-0: #FFFFFF;
 
-  --color-fd-background: #F9FAFC;
-  --color-fd-foreground: #121B2E;
-  --color-fd-muted: #EFF3FA;
-  --color-fd-muted-foreground: #52607A;
+  --vh-bronze-950: #2A2012;
+  --vh-bronze-700: #8A5E18;
+  --vh-bronze-600: #A67424;
+  --vh-bronze-500: #C8923E;
+  --vh-bronze-400: #DFA852;
+  --vh-bronze-300: #ECC27A;
+  --vh-bronze-100: #FAF2E3;
+
+  --vh-mark-shield: var(--vh-iron-900);
+  --vh-mark-spire: var(--vh-bronze-500);
+  --vh-cta-bg: var(--vh-bronze-500);
+  --vh-cta-hover: var(--vh-bronze-400);
+  --vh-cta-ink: var(--vh-iron-900);
+}
+
+@theme {
+  --font-sans: var(--font-jakarta), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Light Mode — Frost, Birch, Iron & Forged Bronze */
+  --color-fd-background: #F4F6F9;
+  --color-fd-foreground: #131E29;
+  --color-fd-muted: #E8EEF4;
+  --color-fd-muted-foreground: #4B5F73;
   --color-fd-popover: #FFFFFF;
-  --color-fd-popover-foreground: #121B2E;
+  --color-fd-popover-foreground: #131E29;
   --color-fd-card: #FFFFFF;
-  --color-fd-card-foreground: #121B2E;
-  --color-fd-border: #DCE2EE;
-  --color-fd-primary: #1E44D9;
+  --color-fd-card-foreground: #131E29;
+  --color-fd-border: #D5DEE7;
+  --color-fd-primary: #8A5E18;
   --color-fd-primary-foreground: #FFFFFF;
-  --color-fd-secondary: #EEF2FF;
-  --color-fd-secondary-foreground: #1531A8;
-  --color-fd-accent: #EEF2FF;
-  --color-fd-accent-foreground: #1531A8;
-  --color-fd-ring: #1E44D9;
+  --color-fd-secondary: #E8EEF4;
+  --color-fd-secondary-foreground: #131E29;
+  --color-fd-accent: #FAF2E3;
+  --color-fd-accent-foreground: #8A5E18;
+  --color-fd-ring: #C8923E;
 }
 
 .dark {
-  --color-fd-background: #0D1321;
-  --color-fd-foreground: #EEF2FA;
-  --color-fd-muted: #161F33;
-  --color-fd-muted-foreground: #9BA8C2;
-  --color-fd-popover: #11192B;
-  --color-fd-popover-foreground: #EEF2FA;
-  --color-fd-card: #11192B;
-  --color-fd-card-foreground: #EEF2FA;
-  --color-fd-border: #232F4A;
-  --color-fd-primary: #6D8EFF;
-  --color-fd-primary-foreground: #0B1224;
-  --color-fd-secondary: #1A2542;
-  --color-fd-secondary-foreground: #DCE5FF;
-  --color-fd-accent: #1A2542;
-  --color-fd-accent-foreground: #DCE5FF;
-  --color-fd-ring: #6D8EFF;
+  --vh-mark-shield: var(--vh-frost-50);
+  --vh-mark-spire: var(--vh-bronze-400);
+  --vh-cta-bg: var(--vh-bronze-400);
+  --vh-cta-hover: var(--vh-bronze-300);
+  --vh-cta-ink: var(--vh-fjord-900);
+
+  /* Dark Mode — Deep Fjord, Basalt, Frost & Bright Bronze */
+  --color-fd-background: #0E161E;
+  --color-fd-foreground: #F4F6F9;
+  --color-fd-muted: #15202B;
+  --color-fd-muted-foreground: #A3B6C9;
+  --color-fd-popover: #15202B;
+  --color-fd-popover-foreground: #F4F6F9;
+  --color-fd-card: #15202B;
+  --color-fd-card-foreground: #F4F6F9;
+  --color-fd-border: #273849;
+  --color-fd-primary: #DFA852;
+  --color-fd-primary-foreground: #0E161E;
+  --color-fd-secondary: #1C2A38;
+  --color-fd-secondary-foreground: #F4F6F9;
+  --color-fd-accent: #2A2012;
+  --color-fd-accent-foreground: #ECC27A;
+  --color-fd-ring: #DFA852;
 }
 
 html {
