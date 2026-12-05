@@ -394,32 +394,44 @@ pub fn resolve_command_name(input: &str) -> ResolveOutcome {
 
     let lower = trimmed.to_ascii_lowercase();
 
-    // 2. Colon-segment prefix matching (Symfony Console shorthand).
-    let input_segments: Vec<&str> = lower.split(':').collect();
-    if input_segments.iter().all(|seg| !seg.is_empty()) {
-        let prefix_matches: Vec<&'static CommandSpec> = COMMAND_SPECS
-            .iter()
-            .filter(|spec| {
-                let candidate_segments: Vec<&str> = spec.name.split(':').collect();
-                candidate_segments.len() == input_segments.len()
-                    && input_segments
-                        .iter()
-                        .zip(candidate_segments.iter())
-                        .all(|(in_seg, cand_seg)| cand_seg.starts_with(in_seg))
-            })
-            .collect();
+    // 2. Colon-segment prefix matching (Symfony Console shorthand), followed by namespace-prefix
+    // matching for inputs like `make`, `make:`, `db`, or `db:schema`.
+    let (normalized, trailing_colon) = lower
+        .strip_suffix(':')
+        .map_or((lower.as_str(), false), |prefix| (prefix, true));
+    let input_segments: Vec<&str> = normalized.split(':').collect();
+    if !input_segments.is_empty() && input_segments.iter().all(|seg| !seg.is_empty()) {
+        if !trailing_colon {
+            let exact_len_matches = match_segment_prefixes(&input_segments, false);
+            match exact_len_matches.len() {
+                1 => {
+                    return ResolveOutcome::Abbreviated {
+                        input: trimmed.to_owned(),
+                        resolved: exact_len_matches[0].name,
+                    };
+                }
+                n if n > 1 => {
+                    return ResolveOutcome::Ambiguous {
+                        input: trimmed.to_owned(),
+                        candidates: exact_len_matches,
+                    };
+                }
+                _ => {}
+            }
+        }
 
-        match prefix_matches.len() {
+        let namespace_matches = match_segment_prefixes(&input_segments, true);
+        match namespace_matches.len() {
             1 => {
                 return ResolveOutcome::Abbreviated {
                     input: trimmed.to_owned(),
-                    resolved: prefix_matches[0].name,
+                    resolved: namespace_matches[0].name,
                 };
             }
             n if n > 1 => {
                 return ResolveOutcome::Ambiguous {
                     input: trimmed.to_owned(),
-                    candidates: prefix_matches,
+                    candidates: namespace_matches,
                 };
             }
             _ => {}
@@ -560,6 +572,28 @@ pub fn rewrite_argv(
             }
         }
     }
+}
+
+fn match_segment_prefixes(
+    input_segments: &[&str],
+    namespace_only: bool,
+) -> Vec<&'static CommandSpec> {
+    COMMAND_SPECS
+        .iter()
+        .filter(|spec| {
+            let candidate_segments: Vec<&str> = spec.name.split(':').collect();
+            let len_matches = if namespace_only {
+                candidate_segments.len() > input_segments.len()
+            } else {
+                candidate_segments.len() == input_segments.len()
+            };
+            len_matches
+                && input_segments
+                    .iter()
+                    .zip(candidate_segments.iter())
+                    .all(|(in_seg, cand_seg)| cand_seg.starts_with(in_seg))
+        })
+        .collect()
 }
 
 fn find_command_token_index(args: &[String]) -> Option<usize> {

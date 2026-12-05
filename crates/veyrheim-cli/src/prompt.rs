@@ -784,7 +784,7 @@ impl Prompter for InquirePrompter {
         let render_cfg = self.theme.inquire_render_config();
         let prompt = Select::new(label, indexed)
             .with_starting_cursor(default_idx)
-            .with_page_size(12)
+            .with_page_size(items.len().clamp(1, 20))
             .with_render_config(render_cfg);
         let picked = map_inquire_error(prompt.prompt())?;
         Ok(picked.index)
