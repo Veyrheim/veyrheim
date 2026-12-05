@@ -13,6 +13,7 @@ categories.workspace = true
 [dependencies]
 chrono.workspace = true
 garde.workspace = true
+inventory = { workspace = true, optional = true }
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,8 +22,8 @@ uuid.workspace = true
 
 [features]
 default = []
-# Enables optional resource auto-discovery via the `inventory` crate (Phase 4).
-auto-discovery = []
+# Enables optional resource auto-discovery via the `inventory` crate.
+auto-discovery = ["dep:inventory"]
 
 [lints]
 workspace = true

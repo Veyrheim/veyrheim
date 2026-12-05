@@ -5,7 +5,7 @@
 //! The JSON-LD, Hydra, OpenAPI, validation, and HTTP routing layers all consume this single source
 //! of truth without runtime reflection.
 
-use crate::{DateNullManagement, SearchStrategy, SortDirection, StatusCode};
+use crate::{DateNullManagement, SearchStrategy, SecurityExpr, SortDirection, StatusCode};
 
 /// HTTP verb associated with an API operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -264,6 +264,8 @@ pub struct PropertyMetadata {
     pub read_groups: &'static [&'static str],
     /// Named denormalization groups including this field (empty when using default `write`).
     pub write_groups: &'static [&'static str],
+    /// Optional property-level security expression controlling read visibility.
+    pub security: Option<&'static SecurityExpr>,
 }
 
 /// Compile-time metadata for a single operation declared on an API resource.
@@ -297,6 +299,14 @@ pub struct OperationMetadata {
     pub uri_variables: &'static [UriVariableMetadata],
     /// Whether this operation is a subresource route.
     pub is_subresource: bool,
+    /// Optional pre-execution / post-read security expression.
+    pub security: Option<&'static SecurityExpr>,
+    /// Optional post-denormalization security expression (has access to new object + `previous_data`).
+    pub security_post_denormalize: Option<&'static SecurityExpr>,
+    /// Optional custom error detail emitted when a security rule denies access.
+    pub security_message: Option<&'static str>,
+    /// Marks the operation as asynchronous message-queue dispatch (`messenger`, defaults to `202 Accepted`).
+    pub messenger: bool,
 }
 
 /// Complete compile-time metadata for an API resource.
@@ -326,6 +336,8 @@ pub struct ResourceMetadata {
     pub property_filter_enabled: bool,
     /// Optional maximum embedding depth for nested [`crate::Embedded`] resources.
     pub max_depth: Option<usize>,
+    /// Optional default resource-level security expression inherited by operations.
+    pub security: Option<&'static SecurityExpr>,
 }
 
 impl ResourceMetadata {
@@ -351,6 +363,7 @@ impl ResourceMetadata {
     ///     default_order: &[],
     ///     property_filter_enabled: false,
     ///     max_depth: None,
+    ///     security: None,
     /// };
     ///
     /// assert_eq!(META.primary_type(), "https://schema.org/Book");

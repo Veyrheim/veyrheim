@@ -29,6 +29,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::None,
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
         PropertyMetadata {
             name: "title",
@@ -45,6 +46,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::None,
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
         PropertyMetadata {
             name: "author",
@@ -61,6 +63,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::Iri { target: "Author" },
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
         PropertyMetadata {
             name: "summary",
@@ -77,6 +80,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::None,
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
     ],
     operations: &[
@@ -95,6 +99,10 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             validation_groups: &["Default"],
             uri_variables: &[],
             is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            messenger: false,
         },
         OperationMetadata {
             name: "get_book_collection",
@@ -111,6 +119,10 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             validation_groups: &["Default"],
             uri_variables: &[],
             is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            messenger: false,
         },
         OperationMetadata {
             name: "get_book_author_books",
@@ -130,6 +142,10 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
                 property_type: PropertyType::Uuid,
             }],
             is_subresource: true,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            messenger: false,
         },
         OperationMetadata {
             name: "post_book",
@@ -146,6 +162,10 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             validation_groups: &["Default"],
             uri_variables: &[],
             is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            messenger: false,
         },
         OperationMetadata {
             name: "put_book",
@@ -162,6 +182,10 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             validation_groups: &["Default"],
             uri_variables: &[],
             is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            messenger: false,
         },
         OperationMetadata {
             name: "patch_book",
@@ -178,6 +202,10 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             validation_groups: &["Default"],
             uri_variables: &[],
             is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            messenger: false,
         },
         OperationMetadata {
             name: "delete_book",
@@ -194,6 +222,10 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             validation_groups: &["Default"],
             uri_variables: &[],
             is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            messenger: false,
         },
     ],
     pagination: PaginationConfig {
@@ -224,6 +256,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
     default_order: &[],
     property_filter_enabled: true,
     max_depth: None,
+    security: None,
 };
 
 #[test]

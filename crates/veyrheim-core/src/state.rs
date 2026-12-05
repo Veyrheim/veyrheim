@@ -5,10 +5,14 @@
 //! object-safe erasure traits allow runtime registry storage, subresource routing, and dynamic
 //! decoration.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{
     ApiError, ApiResource, OperationMetadata, OrderSpec, Page, PaginationInput, SingleId,
@@ -31,10 +35,12 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// assert!(user.has_role("ROLE_USER"));
 /// assert!(!user.has_role("ROLE_ADMIN"));
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Principal {
     subject: String,
     roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    claims: BTreeMap<String, Value>,
 }
 
 impl Principal {
@@ -43,7 +49,15 @@ impl Principal {
         Self {
             subject: subject.into(),
             roles,
+            claims: BTreeMap::new(),
         }
+    }
+
+    /// Attaches an extra claim value (for example `"email"` or `"tenant_id"` from a JWT).
+    #[must_use]
+    pub fn with_claim(mut self, key: impl Into<String>, value: Value) -> Self {
+        self.claims.insert(key.into(), value);
+        self
     }
 
     /// Returns the unique subject identifier (for example user ID or JWT `sub`).
@@ -59,6 +73,11 @@ impl Principal {
     /// Returns `true` if the principal holds `role`.
     pub fn has_role(&self, role: &str) -> bool {
         self.roles.iter().any(|r| r == role)
+    }
+
+    /// Returns an extra claim attached to this principal, if present.
+    pub fn claim(&self, key: &str) -> Option<&Value> {
+        self.claims.get(key)
     }
 }
 

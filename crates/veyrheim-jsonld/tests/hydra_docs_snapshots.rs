@@ -33,6 +33,7 @@ const AUTHOR_META: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::None,
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
         PropertyMetadata {
             name: "name",
@@ -49,6 +50,7 @@ const AUTHOR_META: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::None,
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
     ],
     operations: &[OperationMetadata {
@@ -66,12 +68,17 @@ const AUTHOR_META: ResourceMetadata = ResourceMetadata {
         validation_groups: &["Default"],
         uri_variables: &[],
         is_subresource: false,
+        security: None,
+        security_post_denormalize: None,
+        security_message: None,
+        messenger: false,
     }],
     pagination: PaginationConfig::DEFAULT,
     filters: &[],
     default_order: &[],
     property_filter_enabled: false,
     max_depth: None,
+    security: None,
 };
 
 const BOOK_META: ResourceMetadata = ResourceMetadata {
@@ -96,6 +103,7 @@ const BOOK_META: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::None,
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
         PropertyMetadata {
             name: "title",
@@ -112,6 +120,7 @@ const BOOK_META: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::None,
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
         PropertyMetadata {
             name: "author",
@@ -128,6 +137,7 @@ const BOOK_META: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::Iri { target: "Author" },
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
     ],
     operations: &[
@@ -146,6 +156,10 @@ const BOOK_META: ResourceMetadata = ResourceMetadata {
             validation_groups: &["Default"],
             uri_variables: &[],
             is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            messenger: false,
         },
         OperationMetadata {
             name: "post_book",
@@ -162,6 +176,10 @@ const BOOK_META: ResourceMetadata = ResourceMetadata {
             validation_groups: &["Default"],
             uri_variables: &[],
             is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            messenger: false,
         },
     ],
     pagination: PaginationConfig::DEFAULT,
@@ -169,6 +187,7 @@ const BOOK_META: ResourceMetadata = ResourceMetadata {
     default_order: &[],
     property_filter_enabled: false,
     max_depth: None,
+    security: None,
 };
 
 #[test]

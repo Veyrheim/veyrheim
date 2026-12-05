@@ -61,6 +61,7 @@ tower = { version = "0.5.3", features = ["util"] }
 anyhow = "1.0.105"
 chrono = { version = "0.4.45", features = ["serde"] }
 garde = { version = "0.23.0", features = ["derive", "email", "url", "pattern", "rust_decimal"] }
+inventory = "0.3.25"
 rust_decimal = { version = "1.43.0", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }

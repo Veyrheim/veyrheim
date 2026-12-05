@@ -30,6 +30,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::None,
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
         PropertyMetadata {
             name: "title",
@@ -46,6 +47,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::None,
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
         PropertyMetadata {
             name: "author",
@@ -62,6 +64,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::Iri { target: "Author" },
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
         PropertyMetadata {
             name: "summary",
@@ -78,6 +81,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             relation: RelationKind::None,
             read_groups: &[],
             write_groups: &[],
+            security: None,
         },
     ],
     operations: &[],
@@ -86,6 +90,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
     default_order: &[],
     property_filter_enabled: false,
     max_depth: None,
+    security: None,
 };
 
 #[test]

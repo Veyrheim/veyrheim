@@ -56,6 +56,7 @@ impl ApiResource for SampleAuthor {
         default_order: &[],
         property_filter_enabled: false,
         max_depth: Some(1),
+        security: None,
     };
 
     fn id(&self) -> &Self::Id {
@@ -142,6 +143,7 @@ impl ApiResource for SampleBook {
                 relation: RelationKind::None,
                 read_groups: &[],
                 write_groups: &[],
+                security: None,
             },
             PropertyMetadata {
                 name: "title",
@@ -158,6 +160,7 @@ impl ApiResource for SampleBook {
                 relation: RelationKind::None,
                 read_groups: &[],
                 write_groups: &[],
+                security: None,
             },
             PropertyMetadata {
                 name: "price_cents",
@@ -174,6 +177,7 @@ impl ApiResource for SampleBook {
                 relation: RelationKind::None,
                 read_groups: &[],
                 write_groups: &[],
+                security: None,
             },
         ],
         operations: &[],
@@ -182,6 +186,7 @@ impl ApiResource for SampleBook {
         default_order: &[],
         property_filter_enabled: true,
         max_depth: None,
+        security: None,
     };
 
     fn id(&self) -> &Self::Id {

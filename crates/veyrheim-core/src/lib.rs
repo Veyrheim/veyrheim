@@ -5,7 +5,8 @@
 //!
 //! - Compile-time resource metadata ([`ResourceMetadata`], [`OperationMetadata`],
 //!   [`PropertyMetadata`], [`FilterMetadata`]).
-//! - The [`ApiResource`] contract implemented by `#[derive(ApiResource)]`.
+//! - The [`ApiResource`] contract implemented by `#[derive(ApiResource)]` (for both structs and
+//!   unit-variant enum resources via [`EnumVariantResource`]).
 //! - State access traits ([`ItemProvider`], [`CollectionProvider`], [`Processor`]) and their
 //!   resource-typed contexts ([`ItemContext`], [`CollectionContext`], [`ProcessContext`]).
 //! - Typed filters, ordering, sparse fieldsets, and [`CustomFilter`].
@@ -13,6 +14,11 @@
 //! - Validation ([`ValidateResource`], [`ValidationContext`], `garde` integration).
 //! - Pagination ([`Page`], [`PageMode`], [`PaginationInput`], [`PaginationConfig`]).
 //! - RFC 7396 merge-patch wrapper ([`PatchField`]).
+//! - Security ([`SecurityExpr`], [`SecurityVoter`], [`Authenticator`], [`SecurityEvaluator`],
+//!   [`SecurityCheckContext`]).
+//! - Lifecycle hooks ([`HookStage`], [`HookEvent`], [`LifecycleHook`], [`HookRegistry`]) and
+//!   queue-friendly async dispatching ([`AsyncMessage`], [`MessageDispatcher`],
+//!   [`AsyncDispatchProcessor`]).
 //! - Typed provider/processor registry ([`StateRegistry`], [`ResolveOperations`]).
 //! - Errors and validation violations ([`ApiError`], [`StatusCode`], [`ConstraintViolation`]).
 //!
@@ -20,18 +26,22 @@
 //!
 //! This crate **must never** depend on `axum`, `sea-orm`, `utoipa`, or any database/HTTP driver.
 
+pub mod enum_resource;
 pub mod error;
 pub mod filter;
+pub mod hooks;
 pub mod metadata;
 pub mod pagination;
 pub mod patch;
 pub mod registry;
 pub mod relation;
 pub mod resource;
+pub mod security;
 pub mod state;
 pub mod validation;
 
 pub use chrono::{DateTime, Utc};
+pub use enum_resource::{EnumCollectionProvider, EnumItemProvider, EnumVariantResource};
 pub use error::{ApiError, ConstraintViolation, StatusCode};
 pub use filter::{
     BooleanFilter, CustomFilter, DateFilter, DateNullManagement, ExactFilter, ExistsFilter,
@@ -40,6 +50,10 @@ pub use filter::{
     SearchStrategy, SortDirection, parse_bool_query, parse_order_query, parse_sparse_fields,
 };
 pub use garde;
+pub use hooks::{
+    AsyncDispatchProcessor, AsyncMessage, ErasedLifecycleHook, HookEvent, HookRegistry, HookStage,
+    LifecycleHook, MessageDispatcher,
+};
 pub use metadata::{
     FilterKind, FilterMetadata, HttpMethod, OperationKind, OperationMetadata, PaginationConfig,
     PropertyMetadata, PropertyType, RelationKind, ResourceMetadata, UriVariableMetadata,
@@ -47,12 +61,19 @@ pub use metadata::{
 pub use pagination::{Page, PageMode, PaginationInput};
 pub use patch::PatchField;
 pub use registry::{
-    BindingRole, MissingBinding, ResolveOperations, ResolvedOperation, ResolvedResourceOperations,
-    StateRegistry,
+    BindingRole, ErasedTypedProcessor, MissingBinding, OperationGuards, ResolveOperations,
+    ResolvedOperation, ResolvedResourceOperations, StateRegistry, TypedInputAdapter,
+    TypedIoAdapter, TypedOutputAdapter, TypedResult,
 };
+#[cfg(feature = "auto-discovery")]
+pub use registry::{DiscoveredResourceMeta, discovered_resource_metadata};
 pub use relation::{Embedded, Iri};
 pub use resource::{ApiResource, ResourceId, SingleId, UriVariables};
 pub use rust_decimal::Decimal;
+pub use security::{
+    AuthRequest, Authenticator, ErasedAuthenticator, ErasedSecurityVoter, SecurityCheckContext,
+    SecurityEvaluator, SecurityExpr, SecurityVoter, TypedSecurityGuard, Vote,
+};
 pub use state::{
     BoxFuture, CollectionContext, CollectionProvider, ErasedCollectionProvider, ErasedItemProvider,
     ErasedProcessor, ErasedSubresourceCollectionProvider, ItemContext, ItemProvider, Principal,
@@ -67,6 +88,8 @@ pub use validation::{
 /// Internal re-exports consumed by code generated from `#[derive(ApiResource)]`.
 #[doc(hidden)]
 pub mod __private {
+    #[cfg(feature = "auto-discovery")]
+    pub use inventory;
     pub use serde;
     pub use serde_json;
 }

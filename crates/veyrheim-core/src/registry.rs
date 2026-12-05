@@ -1,14 +1,21 @@
-//! Typed provider and processor instance registry with fail-fast startup resolution.
+//! Typed provider and processor instance registry with fail-fast startup resolution, typed DTO
+//! operation adapters, and optional `inventory` metadata discovery.
 
 use std::any::{Any, TypeId, type_name};
 use std::collections::HashMap;
 use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
 use crate::{
-    ApiResource, CollectionProvider, ErasedCollectionProvider, ErasedItemProvider, ErasedProcessor,
-    ErasedSubresourceCollectionProvider, ItemProvider, OperationMetadata, Processor,
-    ResourceMetadata, SubresourceCollectionAdapter, UriVariables,
+    ApiError, ApiResource, BoxFuture, CollectionProvider, ErasedCollectionProvider,
+    ErasedItemProvider, ErasedProcessor, ErasedSubresourceCollectionProvider, ItemProvider,
+    OperationMetadata, Principal, ProcessContext, Processor, ResourceMetadata,
+    SubresourceCollectionAdapter, TypedSecurityGuard, UriVariables, ValidationContext,
 };
 
 /// Role of a state handler referenced by an operation.
@@ -84,6 +91,230 @@ impl fmt::Display for MissingBinding {
                 self.role.registration_method(),
             )
         }
+    }
+}
+
+/// Optional compile-time type-checked Rust security guards attached to an operation.
+#[derive(Clone, Copy)]
+pub struct OperationGuards<R> {
+    /// Optional pre-execution / post-read guard (`security_fn = ...`).
+    pub security_fn: Option<TypedSecurityGuard<R>>,
+    /// Optional post-denormalize guard (`security_post_denormalize_fn = ...`).
+    pub security_post_denormalize_fn: Option<TypedSecurityGuard<R>>,
+}
+
+impl<R> OperationGuards<R> {
+    /// Empty guard set (no Rust guard functions attached).
+    pub const NONE: Self = Self {
+        security_fn: None,
+        security_post_denormalize_fn: None,
+    };
+}
+
+impl<R> Default for OperationGuards<R> {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+/// Output produced by an [`ErasedTypedProcessor`] supporting custom per-operation `input` /
+/// `output` DTOs.
+#[derive(Debug)]
+pub enum TypedResult<R> {
+    /// Standard API resource serialized via Veyrheim's JSON-LD item pipeline.
+    Resource(R),
+    /// Custom output DTO serialized to JSON and wrapped with JSON-LD metadata when an object.
+    CustomDto(Value),
+}
+
+/// Object-safe bridge executing a write or custom operation whose `Input` and/or `Output` types
+/// may differ from `R`.
+pub trait ErasedTypedProcessor<R: ApiResource>: Send + Sync + 'static {
+    /// Deserializes `body` into the operation's `Input` DTO, invokes the underlying [`Processor`],
+    /// and returns either a resource `R` or a custom JSON output DTO.
+    fn execute_typed<'a>(
+        &'a self,
+        body: &'a [u8],
+        uri_variables: Option<R::UriVariables>,
+        previous_data: Option<R>,
+        operation: &'static OperationMetadata,
+        user: Option<Principal>,
+    ) -> BoxFuture<'a, Result<Option<TypedResult<R>>, ApiError>>;
+}
+
+/// Adapter for operations declaring custom `input = Input` with standard output `R`.
+pub struct TypedInputAdapter<R, Input, Pr> {
+    processor: Arc<Pr>,
+    _marker: PhantomData<fn(Input) -> R>,
+}
+
+impl<R, Input, Pr> TypedInputAdapter<R, Input, Pr> {
+    /// Wraps a resolved processor `Arc<Pr>`.
+    pub const fn new(processor: Arc<Pr>) -> Self {
+        Self {
+            processor,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<R, Input, Pr> ErasedTypedProcessor<R> for TypedInputAdapter<R, Input, Pr>
+where
+    R: ApiResource,
+    Input: DeserializeOwned + Send + 'static,
+    Pr: Processor<R, Input, R, R::UriVariables>,
+{
+    fn execute_typed<'a>(
+        &'a self,
+        body: &'a [u8],
+        uri_variables: Option<R::UriVariables>,
+        previous_data: Option<R>,
+        operation: &'static OperationMetadata,
+        user: Option<Principal>,
+    ) -> BoxFuture<'a, Result<Option<TypedResult<R>>, ApiError>> {
+        Box::pin(async move {
+            let input: Input = deserialize_typed_input(body)?;
+            let ctx = ProcessContext::<R, R::UriVariables>::new(
+                uri_variables,
+                previous_data,
+                operation,
+                user,
+            );
+            let out = self.processor.process(input, &ctx).await?;
+            Ok(out.map(TypedResult::Resource))
+        })
+    }
+}
+
+/// Adapter for operations declaring custom `input = Input` AND custom `output = Output`.
+pub struct TypedIoAdapter<R, Input, Output, Pr> {
+    processor: Arc<Pr>,
+    _marker: PhantomData<fn(Input) -> (R, Output)>,
+}
+
+impl<R, Input, Output, Pr> TypedIoAdapter<R, Input, Output, Pr> {
+    /// Wraps a resolved processor `Arc<Pr>`.
+    pub const fn new(processor: Arc<Pr>) -> Self {
+        Self {
+            processor,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<R, Input, Output, Pr> ErasedTypedProcessor<R> for TypedIoAdapter<R, Input, Output, Pr>
+where
+    R: ApiResource,
+    Input: DeserializeOwned + Send + 'static,
+    Output: Serialize + Send + 'static,
+    Pr: Processor<R, Input, Output, R::UriVariables>,
+{
+    fn execute_typed<'a>(
+        &'a self,
+        body: &'a [u8],
+        uri_variables: Option<R::UriVariables>,
+        previous_data: Option<R>,
+        operation: &'static OperationMetadata,
+        user: Option<Principal>,
+    ) -> BoxFuture<'a, Result<Option<TypedResult<R>>, ApiError>> {
+        Box::pin(async move {
+            let input: Input = deserialize_typed_input(body)?;
+            let ctx = ProcessContext::<R, R::UriVariables>::new(
+                uri_variables,
+                previous_data,
+                operation,
+                user,
+            );
+            let out = self.processor.process(input, &ctx).await?;
+            match out {
+                Some(dto) => {
+                    let val = serde_json::to_value(dto).map_err(|err| {
+                        ApiError::internal(format!("Failed to serialize custom output DTO: {err}"))
+                    })?;
+                    Ok(Some(TypedResult::CustomDto(val)))
+                }
+                None => Ok(None),
+            }
+        })
+    }
+}
+
+/// Adapter for operations using standard resource input `R` with a custom `output = Output`.
+pub struct TypedOutputAdapter<R, Output, Pr> {
+    processor: Arc<Pr>,
+    _marker: PhantomData<fn(R) -> Output>,
+}
+
+impl<R, Output, Pr> TypedOutputAdapter<R, Output, Pr> {
+    /// Wraps a resolved processor `Arc<Pr>`.
+    pub const fn new(processor: Arc<Pr>) -> Self {
+        Self {
+            processor,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<R, Output, Pr> ErasedTypedProcessor<R> for TypedOutputAdapter<R, Output, Pr>
+where
+    R: ApiResource,
+    Output: Serialize + Send + 'static,
+    Pr: Processor<R, R, Output, R::UriVariables>,
+{
+    fn execute_typed<'a>(
+        &'a self,
+        body: &'a [u8],
+        uri_variables: Option<R::UriVariables>,
+        previous_data: Option<R>,
+        operation: &'static OperationMetadata,
+        user: Option<Principal>,
+    ) -> BoxFuture<'a, Result<Option<TypedResult<R>>, ApiError>> {
+        Box::pin(async move {
+            let resource = if let Some(prev) = &previous_data {
+                let mut current = prev.clone();
+                if !body.is_empty() {
+                    if operation.method == crate::HttpMethod::Patch {
+                        current.apply_patch_bytes_for_operation(operation.name, body)?;
+                    } else {
+                        current.apply_write_bytes_for_operation(operation.name, body)?;
+                    }
+                }
+                current
+            } else {
+                R::from_write_bytes_for_operation(operation.name, body)?
+            };
+            let val_ctx = ValidationContext::new(operation.validation_groups);
+            resource
+                .validate_resource(&val_ctx)
+                .map_err(ApiError::validation)?;
+
+            let ctx = ProcessContext::<R, R::UriVariables>::new(
+                uri_variables,
+                previous_data,
+                operation,
+                user,
+            );
+            let out = self.processor.process(resource, &ctx).await?;
+            match out {
+                Some(dto) => {
+                    let val = serde_json::to_value(dto).map_err(|err| {
+                        ApiError::internal(format!("Failed to serialize custom output DTO: {err}"))
+                    })?;
+                    Ok(Some(TypedResult::CustomDto(val)))
+                }
+                None => Ok(None),
+            }
+        })
+    }
+}
+
+fn deserialize_typed_input<Input: DeserializeOwned>(body: &[u8]) -> Result<Input, ApiError> {
+    if body.is_empty() {
+        serde_json::from_value(Value::Null)
+            .map_err(|err| ApiError::bad_request(format!("Invalid input payload: {err}")))
+    } else {
+        serde_json::from_slice(body)
+            .map_err(|err| ApiError::bad_request(format!("Invalid input payload: {err}")))
     }
 }
 
@@ -297,6 +528,41 @@ impl StateRegistry {
         Ok(erased)
     }
 
+    /// Resolves a concrete [`Processor`] handle (`Arc<Pr>`).
+    fn resolve_processor_concrete<R, Input, Output, V, Pr>(
+        &self,
+        resource_name: &'static str,
+        operation: &'static OperationMetadata,
+    ) -> Result<Arc<Pr>, MissingBinding>
+    where
+        R: ApiResource,
+        Input: Send + 'static,
+        Output: Send + 'static,
+        V: UriVariables,
+        Pr: Processor<R, Input, Output, V>,
+    {
+        if let Some(arc) = self.get::<Pr>() {
+            return Ok(arc);
+        }
+        match Pr::from_registry(self) {
+            Ok(Some(instance)) => Ok(Arc::new(instance)),
+            Ok(None) => Err(MissingBinding {
+                resource_name,
+                operation,
+                role: BindingRole::Processor,
+                type_name: type_name::<Pr>(),
+                missing_state: None,
+            }),
+            Err(missing_state) => Err(MissingBinding {
+                resource_name,
+                operation,
+                role: BindingRole::Processor,
+                type_name: type_name::<Pr>(),
+                missing_state: Some(missing_state),
+            }),
+        }
+    }
+
     /// Resolves a registered concrete type `Pr` as an erased [`Processor`], falling back to
     /// [`Processor::from_registry`] when `Pr` was not explicitly registered.
     ///
@@ -316,30 +582,77 @@ impl StateRegistry {
         V: UriVariables,
         Pr: Processor<R, Input, Output, V>,
     {
-        if let Some(arc) = self.get::<Pr>() {
-            let erased: Arc<dyn ErasedProcessor<R, Input, Output, V>> = arc;
-            return Ok(erased);
-        }
-        match Pr::from_registry(self) {
-            Ok(Some(instance)) => {
-                let erased: Arc<dyn ErasedProcessor<R, Input, Output, V>> = Arc::new(instance);
-                Ok(erased)
-            }
-            Ok(None) => Err(MissingBinding {
-                resource_name,
-                operation,
-                role: BindingRole::Processor,
-                type_name: type_name::<Pr>(),
-                missing_state: None,
-            }),
-            Err(missing_state) => Err(MissingBinding {
-                resource_name,
-                operation,
-                role: BindingRole::Processor,
-                type_name: type_name::<Pr>(),
-                missing_state: Some(missing_state),
-            }),
-        }
+        let arc =
+            self.resolve_processor_concrete::<R, Input, Output, V, Pr>(resource_name, operation)?;
+        let erased: Arc<dyn ErasedProcessor<R, Input, Output, V>> = arc;
+        Ok(erased)
+    }
+
+    /// Resolves a processor expecting custom `Input` DTO and returning resource `R`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MissingBinding`] if `Pr` cannot be resolved.
+    pub fn resolve_typed_input_processor<R, Input, Pr>(
+        &self,
+        resource_name: &'static str,
+        operation: &'static OperationMetadata,
+    ) -> Result<Arc<dyn ErasedTypedProcessor<R>>, MissingBinding>
+    where
+        R: ApiResource,
+        Input: DeserializeOwned + Send + 'static,
+        Pr: Processor<R, Input, R, R::UriVariables>,
+    {
+        let arc = self.resolve_processor_concrete::<R, Input, R, R::UriVariables, Pr>(
+            resource_name,
+            operation,
+        )?;
+        Ok(Arc::new(TypedInputAdapter::<R, Input, Pr>::new(arc)))
+    }
+
+    /// Resolves a processor expecting custom `Input` DTO and returning custom `Output` DTO.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MissingBinding`] if `Pr` cannot be resolved.
+    pub fn resolve_typed_io_processor<R, Input, Output, Pr>(
+        &self,
+        resource_name: &'static str,
+        operation: &'static OperationMetadata,
+    ) -> Result<Arc<dyn ErasedTypedProcessor<R>>, MissingBinding>
+    where
+        R: ApiResource,
+        Input: DeserializeOwned + Send + 'static,
+        Output: Serialize + Send + 'static,
+        Pr: Processor<R, Input, Output, R::UriVariables>,
+    {
+        let arc = self.resolve_processor_concrete::<R, Input, Output, R::UriVariables, Pr>(
+            resource_name,
+            operation,
+        )?;
+        Ok(Arc::new(TypedIoAdapter::<R, Input, Output, Pr>::new(arc)))
+    }
+
+    /// Resolves a processor accepting standard resource `R` and returning custom `Output` DTO.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MissingBinding`] if `Pr` cannot be resolved.
+    pub fn resolve_typed_output_processor<R, Output, Pr>(
+        &self,
+        resource_name: &'static str,
+        operation: &'static OperationMetadata,
+    ) -> Result<Arc<dyn ErasedTypedProcessor<R>>, MissingBinding>
+    where
+        R: ApiResource,
+        Output: Serialize + Send + 'static,
+        Pr: Processor<R, R, Output, R::UriVariables>,
+    {
+        let arc = self.resolve_processor_concrete::<R, R, Output, R::UriVariables, Pr>(
+            resource_name,
+            operation,
+        )?;
+        Ok(Arc::new(TypedOutputAdapter::<R, Output, Pr>::new(arc)))
     }
 }
 
@@ -351,6 +664,8 @@ pub enum ResolvedOperation<R: ApiResource> {
         metadata: &'static OperationMetadata,
         /// Resolved item provider.
         provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
+        /// Typed Rust security guards.
+        guards: OperationGuards<R>,
     },
     /// `GET /{path}`
     GetCollection {
@@ -358,6 +673,8 @@ pub enum ResolvedOperation<R: ApiResource> {
         metadata: &'static OperationMetadata,
         /// Resolved collection provider.
         provider: Arc<dyn ErasedCollectionProvider<R, ()>>,
+        /// Typed Rust security guards.
+        guards: OperationGuards<R>,
     },
     /// `GET /parents/{parent_id}/children`
     SubresourceGetCollection {
@@ -365,6 +682,8 @@ pub enum ResolvedOperation<R: ApiResource> {
         metadata: &'static OperationMetadata,
         /// Resolved subresource collection provider.
         provider: Arc<dyn ErasedSubresourceCollectionProvider<R>>,
+        /// Typed Rust security guards.
+        guards: OperationGuards<R>,
     },
     /// `POST /{path}`
     Post {
@@ -372,6 +691,8 @@ pub enum ResolvedOperation<R: ApiResource> {
         metadata: &'static OperationMetadata,
         /// Resolved processor.
         processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
+        /// Typed Rust security guards.
+        guards: OperationGuards<R>,
     },
     /// `PUT /{path}/{id}`
     Put {
@@ -381,6 +702,8 @@ pub enum ResolvedOperation<R: ApiResource> {
         provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
         /// Resolved processor to persist the replaced resource.
         processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
+        /// Typed Rust security guards.
+        guards: OperationGuards<R>,
     },
     /// `PATCH /{path}/{id}`
     Patch {
@@ -390,6 +713,8 @@ pub enum ResolvedOperation<R: ApiResource> {
         provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
         /// Resolved processor to persist the merged resource.
         processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
+        /// Typed Rust security guards.
+        guards: OperationGuards<R>,
     },
     /// `DELETE /{path}/{id}`
     Delete {
@@ -399,6 +724,33 @@ pub enum ResolvedOperation<R: ApiResource> {
         provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
         /// Resolved processor to remove the resource.
         processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
+        /// Typed Rust security guards.
+        guards: OperationGuards<R>,
+    },
+    /// Write operation (`POST` / `PUT` / `PATCH`) with custom per-operation `input` and/or
+    /// `output` DTO types.
+    TypedWrite {
+        /// Operation metadata.
+        metadata: &'static OperationMetadata,
+        /// Optional item provider to load `previous_data` (present on `PUT` / `PATCH`).
+        provider: Option<Arc<dyn ErasedItemProvider<R, R::UriVariables>>>,
+        /// Resolved typed processor adapter.
+        processor: Arc<dyn ErasedTypedProcessor<R>>,
+        /// Typed Rust security guards.
+        guards: OperationGuards<R>,
+    },
+    /// User-defined custom HTTP operation (`custom(name = ..., method = ..., path = ...)`).
+    Custom {
+        /// Operation metadata (method, URI template, status, security, etc.).
+        metadata: &'static OperationMetadata,
+        /// Optional item provider (loads item by `{id}` when path contains `{id}`).
+        item_provider: Option<Arc<dyn ErasedItemProvider<R, R::UriVariables>>>,
+        /// Optional collection provider (used for read-only collection custom `GET` operations).
+        collection_provider: Option<Arc<dyn ErasedCollectionProvider<R, ()>>>,
+        /// Optional typed processor adapter (invoked on write/action custom operations).
+        processor: Option<Arc<dyn ErasedTypedProcessor<R>>>,
+        /// Typed Rust security guards.
+        guards: OperationGuards<R>,
     },
 }
 
@@ -421,4 +773,22 @@ pub trait ResolveOperations: ApiResource {
     fn resolve_operations(
         registry: &StateRegistry,
     ) -> Result<ResolvedResourceOperations<Self>, Vec<MissingBinding>>;
+}
+
+/// Static metadata entry submitted to `inventory` when the `auto-discovery` feature is enabled.
+#[cfg(feature = "auto-discovery")]
+#[derive(Debug, Clone, Copy)]
+pub struct DiscoveredResourceMeta {
+    /// Static metadata for the auto-discovered API resource.
+    pub metadata: &'static ResourceMetadata,
+}
+
+#[cfg(feature = "auto-discovery")]
+inventory::collect!(DiscoveredResourceMeta);
+
+/// Returns an iterator over all [`ResourceMetadata`] descriptors registered via `inventory` when
+/// the `auto-discovery` feature is enabled.
+#[cfg(feature = "auto-discovery")]
+pub fn discovered_resource_metadata() -> impl Iterator<Item = &'static ResourceMetadata> {
+    inventory::iter::<DiscoveredResourceMeta>().map(|entry| entry.metadata)
 }

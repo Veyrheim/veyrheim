@@ -51,11 +51,15 @@ pub fn mount_resource_operations<R: ApiResource>(
 
     for op in resolved.operations {
         match op {
-            ResolvedOperation::Get { metadata, provider } => {
+            ResolvedOperation::Get {
+                metadata, provider, ..
+            } => {
                 let handler = make_get_handler(metadata, provider, runtime.clone());
                 merge_route(routes, metadata.uri_template, get(handler));
             }
-            ResolvedOperation::GetCollection { metadata, provider } => {
+            ResolvedOperation::GetCollection {
+                metadata, provider, ..
+            } => {
                 let handler = make_get_collection_handler(
                     metadata,
                     pagination_config,
@@ -64,7 +68,9 @@ pub fn mount_resource_operations<R: ApiResource>(
                 );
                 merge_route(routes, metadata.uri_template, get(handler));
             }
-            ResolvedOperation::SubresourceGetCollection { metadata, provider } => {
+            ResolvedOperation::SubresourceGetCollection {
+                metadata, provider, ..
+            } => {
                 let handler = make_subresource_collection_handler(
                     metadata,
                     pagination_config,
@@ -76,6 +82,7 @@ pub fn mount_resource_operations<R: ApiResource>(
             ResolvedOperation::Post {
                 metadata,
                 processor,
+                ..
             } => {
                 let handler = make_post_handler(metadata, processor, runtime.clone());
                 merge_route(routes, metadata.uri_template, post(handler));
@@ -84,6 +91,7 @@ pub fn mount_resource_operations<R: ApiResource>(
                 metadata,
                 provider,
                 processor,
+                ..
             } => {
                 let handler = make_put_handler(metadata, provider, processor, runtime.clone());
                 merge_route(routes, metadata.uri_template, put(handler));
@@ -92,6 +100,7 @@ pub fn mount_resource_operations<R: ApiResource>(
                 metadata,
                 provider,
                 processor,
+                ..
             } => {
                 let handler = make_patch_handler(metadata, provider, processor, runtime.clone());
                 merge_route(routes, metadata.uri_template, patch(handler));
@@ -100,10 +109,12 @@ pub fn mount_resource_operations<R: ApiResource>(
                 metadata,
                 provider,
                 processor,
+                ..
             } => {
                 let handler = make_delete_handler(metadata, provider, processor, runtime.clone());
                 merge_route(routes, metadata.uri_template, delete(handler));
             }
+            ResolvedOperation::TypedWrite { .. } | ResolvedOperation::Custom { .. } => {}
         }
     }
 }

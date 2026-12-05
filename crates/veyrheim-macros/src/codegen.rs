@@ -331,6 +331,7 @@ fn generate_metadata_const(
             default_order: &[#(#default_order_entries),*],
             property_filter_enabled: #property_filter_enabled,
             max_depth: #max_depth,
+            security: ::core::option::Option::None,
         }
     }
 }
@@ -382,6 +383,7 @@ fn generate_property_metadata(
             relation: #relation_tok,
             read_groups: &[#(#read_groups),*],
             write_groups: &[#(#write_groups),*],
+            security: ::core::option::Option::None,
         }
     }
 }
@@ -517,6 +519,10 @@ fn generate_operation_metadata(
             validation_groups: &[#(#val_groups),*],
             uri_variables: &[#(#uri_var_entries),*],
             is_subresource: #is_subresource,
+            security: ::core::option::Option::None,
+            security_post_denormalize: ::core::option::Option::None,
+            security_message: ::core::option::Option::None,
+            messenger: false,
         }
     }
 }
@@ -570,6 +576,7 @@ fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperati
                         ::core::result::Result::Ok(provider) => ops.push(#core::ResolvedOperation::Get {
                             metadata: op_meta,
                             provider,
+                            guards: #core::OperationGuards::NONE,
                         }),
                         ::core::result::Result::Err(missing) => errors.push(missing),
                     }
@@ -588,6 +595,7 @@ fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperati
                         ::core::result::Result::Ok(provider) => ops.push(#core::ResolvedOperation::GetCollection {
                             metadata: op_meta,
                             provider,
+                            guards: #core::OperationGuards::NONE,
                         }),
                         ::core::result::Result::Err(missing) => errors.push(missing),
                     }
@@ -607,6 +615,7 @@ fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperati
                         ::core::result::Result::Ok(provider) => ops.push(#core::ResolvedOperation::SubresourceGetCollection {
                             metadata: op_meta,
                             provider,
+                            guards: #core::OperationGuards::NONE,
                         }),
                         ::core::result::Result::Err(missing) => errors.push(missing),
                     }
@@ -625,6 +634,7 @@ fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperati
                         ::core::result::Result::Ok(processor) => ops.push(#core::ResolvedOperation::Post {
                             metadata: op_meta,
                             processor,
+                            guards: #core::OperationGuards::NONE,
                         }),
                         ::core::result::Result::Err(missing) => errors.push(missing),
                     }
@@ -663,6 +673,7 @@ fn generate_resolve_item_write_step(idx: usize, op: &ParsedOperation, core: &Pat
                         metadata: op_meta,
                         provider,
                         processor,
+                        guards: #core::OperationGuards::NONE,
                     });
                 }
                 (p_res, pr_res) => {

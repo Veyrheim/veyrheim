@@ -320,6 +320,7 @@ mod tests {
             default_order: &[],
             property_filter_enabled: false,
             max_depth: None,
+            security: None,
         };
 
         fn id(&self) -> &Self::Id {
