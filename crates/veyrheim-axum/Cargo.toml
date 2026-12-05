@@ -10,18 +10,33 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[dependencies]
+axum.workspace = true
+http.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+veyrheim-core.workspace = true
+veyrheim-jsonld.workspace = true
+veyrheim-openapi = { workspace = true, optional = true }
+utoipa-swagger-ui = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio.workspace = true
+tower.workspace = true
+veyrheim-macros.workspace = true
+
 [features]
 default = ["openapi"]
 # Mounts OpenAPI JSON endpoints and interactive documentation routes.
-openapi = []
-# Enables Swagger UI route mounting.
-swagger-ui = ["openapi"]
-# Enables ReDoc route mounting.
-redoc = ["openapi"]
-# Enables Scalar route mounting.
-scalar = ["openapi"]
-# Enables optional `inventory`-based resource auto-discovery.
-auto-discovery = []
+openapi = ["dep:veyrheim-openapi"]
+# Enables Swagger UI route mounting via `utoipa-swagger-ui`.
+swagger-ui = ["openapi", "veyrheim-openapi/swagger-ui", "dep:utoipa-swagger-ui"]
+# Enables ReDoc route mounting (Phase 3).
+redoc = ["openapi", "veyrheim-openapi/redoc"]
+# Enables Scalar route mounting (Phase 3).
+scalar = ["openapi", "veyrheim-openapi/scalar"]
+# Enables optional `inventory`-based resource auto-discovery (Phase 4).
+auto-discovery = ["veyrheim-core/auto-discovery"]
 
 [lints]
 workspace = true

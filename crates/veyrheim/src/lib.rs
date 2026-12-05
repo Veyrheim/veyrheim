@@ -33,6 +33,9 @@ pub use veyrheim_macros::ApiResource;
 #[cfg(feature = "axum")]
 pub use veyrheim_axum as axum;
 
+#[cfg(feature = "axum")]
+pub use veyrheim_axum::{App, BuildError, BuiltApp};
+
 /// OpenAPI 3.1 and JSON Schema generation.
 #[cfg(feature = "openapi")]
 pub use veyrheim_openapi as openapi;
