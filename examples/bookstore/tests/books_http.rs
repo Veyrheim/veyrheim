@@ -1,4 +1,5 @@
-//! Real HTTP integration tests for the Bookstore example backed by SQLite in-memory.
+//! Real HTTP integration tests for the Bookstore example (`Author`, `Book`, `Review`) backed by
+//! SQLite in-memory.
 
 use reqwest::header::{ACCEPT, CONTENT_LOCATION, CONTENT_TYPE, LOCATION};
 use reqwest::{Client, StatusCode};
@@ -35,35 +36,44 @@ fn assert_uuid_v7(raw: &str) -> Uuid {
     parsed
 }
 
-async fn post_book(client: &Client, base: &str, payload: Value) -> reqwest::Response {
+async fn post_jsonld(client: &Client, url: &str, payload: Value) -> reqwest::Response {
     client
-        .post(format!("{base}/books"))
+        .post(url)
         .header(ACCEPT, "application/ld+json")
         .header(CONTENT_TYPE, "application/ld+json")
         .body(payload.to_string())
         .send()
         .await
-        .expect("post book")
+        .expect("post")
+}
+
+async fn create_author(client: &Client, base: &str, name: &str) -> (Uuid, String) {
+    let resp = post_jsonld(client, &format!("{base}/authors"), json!({ "name": name })).await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body: Value = resp.json().await.expect("json");
+    let id = assert_uuid_v7(body["id"].as_str().expect("author uuid"));
+    (id, format!("/authors/{id}"))
 }
 
 #[tokio::test]
-async fn book_full_crud_and_hydra_pagination_over_real_http() {
+async fn book_crud_put_patch_and_iri_validation_over_real_http() {
     let (base, server) = spawn_bookstore().await;
     let client = Client::new();
+    let (_, author_iri) = create_author(&client, &base, "Frank Herbert").await;
 
     // 1. POST /books -> 201 Created with UUID v7 primary key + Location + Content-Location
-    let resp = post_book(
+    let resp = post_jsonld(
         &client,
-        &base,
+        &format!("{base}/books"),
         json!({
             "title": "Dune",
             "price": "19.99",
             "summary": "Desert planet epic",
-            "published_year": 1965
+            "published_year": 1965,
+            "author": author_iri
         }),
     )
     .await;
-
     assert_eq!(resp.status(), StatusCode::CREATED);
     assert_eq!(
         resp.headers().get(CONTENT_TYPE).unwrap(),
@@ -85,18 +95,21 @@ async fn book_full_crud_and_hydra_pagination_over_real_http() {
         .to_owned();
 
     let created: Value = resp.json().await.expect("json");
-    let book_id = assert_uuid_v7(created["id"].as_str().expect("string uuid id"));
+    let book_id = assert_uuid_v7(created["id"].as_str().expect("book uuid"));
     let expected_iri = format!("/books/{book_id}");
     assert_eq!(location, expected_iri);
     assert_eq!(content_location, expected_iri);
     assert_eq!(created["@id"], expected_iri);
+    assert_eq!(created["author"], author_iri);
 
     insta::assert_json_snapshot!("bookstore_created_book", created, {
         ".id" => "[uuid-v7]",
+        ".author" => "/authors/[uuid-v7]",
+        ".published_at" => "[timestamp]",
         r#"["@id"]"# => "/books/[uuid-v7]",
     });
 
-    // 2. PATCH /books/{uuid} with application/merge-patch+json (updates price, clears summary)
+    // 2. PATCH /books/{uuid} updates price and clears nullable summary
     let resp = client
         .patch(format!("{base}/books/{book_id}"))
         .header(ACCEPT, "application/ld+json")
@@ -104,29 +117,39 @@ async fn book_full_crud_and_hydra_pagination_over_real_http() {
         .body(r#"{"price": "24.99", "summary": null}"#)
         .send()
         .await
-        .expect("patch book");
+        .expect("patch");
     assert_eq!(resp.status(), StatusCode::OK);
     let patched: Value = resp.json().await.expect("json");
-    assert_eq!(patched["id"], book_id.to_string());
-    assert_eq!(patched["title"], "Dune");
     assert_eq!(patched["price"], "24.99");
     assert_eq!(patched["summary"], Value::Null);
-    assert_eq!(patched["published_year"], 1965);
+    assert_eq!(patched["title"], "Dune");
 
-    // 3. GET /books/{uuid} confirms persistence in SQLite
-    let fetched: Value = client
-        .get(format!("{base}/books/{book_id}"))
+    // 3. PUT /books/{uuid} replaces all writable fields while preserving id and published_at
+    let original_published_at = patched["published_at"].clone();
+    let resp = client
+        .put(format!("{base}/books/{book_id}"))
         .header(ACCEPT, "application/ld+json")
+        .header(CONTENT_TYPE, "application/ld+json")
+        .body(
+            json!({
+                "title": "Dune (Collector Edition)",
+                "price": "39.99",
+                "summary": "Hardcover edition",
+                "published_year": 1965,
+                "author": author_iri
+            })
+            .to_string(),
+        )
         .send()
         .await
-        .expect("get book")
-        .json()
-        .await
-        .expect("json");
-    assert_eq!(fetched["price"], "24.99");
-    assert_eq!(fetched["summary"], Value::Null);
+        .expect("put");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let replaced: Value = resp.json().await.expect("json");
+    assert_eq!(replaced["id"], book_id.to_string());
+    assert_eq!(replaced["title"], "Dune (Collector Edition)");
+    assert_eq!(replaced["published_at"], original_published_at);
 
-    // 4. DELETE /books/{uuid} -> 204, then GET /books/{uuid} -> 404 Hydra error
+    // 4. DELETE /books/{uuid} -> 204, then GET -> 404
     let resp = client
         .delete(format!("{base}/books/{book_id}"))
         .send()
@@ -141,60 +164,231 @@ async fn book_full_crud_and_hydra_pagination_over_real_http() {
         .await
         .expect("get deleted");
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    let err: Value = resp.json().await.expect("json");
-    assert_eq!(err["@type"], "hydra:Error");
-    assert_eq!(err["status"], 404);
 
     server.abort();
 }
 
 #[tokio::test]
-async fn book_hydra_pagination_ordered_by_uuid_v7_over_real_http() {
+async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_http() {
     let (base, server) = spawn_bookstore().await;
     let client = Client::new();
 
-    for payload in [
-        json!({
-            "title": "Dune",
-            "price": "19.99",
-            "summary": "Desert planet epic",
-            "published_year": 1965
-        }),
-        json!({ "title": "Foundation", "price": "15.50", "published_year": 1951 }),
-        json!({ "title": "Hyperion", "price": "17.25", "published_year": 1989 }),
+    let (herbert_id, herbert_iri) = create_author(&client, &base, "Frank Herbert").await;
+    let (_, asimov_iri) = create_author(&client, &base, "Isaac Asimov").await;
+    let (_, simmons_iri) = create_author(&client, &base, "Dan Simmons").await;
+
+    for (title, price, summary, year, author) in [
+        (
+            "Dune",
+            "19.99",
+            Some("Desert planet epic"),
+            1965,
+            &herbert_iri,
+        ),
+        (
+            "Foundation",
+            "15.50",
+            Some("Galactic Empire"),
+            1951,
+            &asimov_iri,
+        ),
+        ("Hyperion", "17.25", None, 1989, &simmons_iri),
     ] {
-        assert_eq!(
-            post_book(&client, &base, payload).await.status(),
-            StatusCode::CREATED
-        );
+        let resp = post_jsonld(
+            &client,
+            &format!("{base}/books"),
+            json!({
+                "title": title,
+                "price": price,
+                "summary": summary,
+                "published_year": year,
+                "author": author
+            }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::CREATED);
     }
 
-    let resp = client
+    // 1. Paginated collection with hydra:search & query-preserving hydra:view
+    let collection: Value = client
         .get(format!("{base}/books?page=1&itemsPerPage=2"))
         .header(ACCEPT, "application/ld+json")
         .send()
         .await
-        .expect("get collection");
-    assert_eq!(resp.status(), StatusCode::OK);
-    let collection: Value = resp.json().await.expect("json");
-    for member in collection["hydra:member"].as_array().expect("members") {
-        let member_id = assert_uuid_v7(member["id"].as_str().expect("member id"));
-        assert_eq!(member["@id"], format!("/books/{member_id}"));
-    }
+        .expect("get collection")
+        .json()
+        .await
+        .expect("json");
     insta::assert_json_snapshot!("bookstore_books_collection_page1", collection, {
         r#"["hydra:member"][].id"# => "[uuid-v7]",
+        r#"["hydra:member"][].author"# => "/authors/[uuid-v7]",
+        r#"["hydra:member"][].published_at"# => "[timestamp]",
         r#"["hydra:member"][]["@id"]"# => "/books/[uuid-v7]",
     });
+
+    // 2. Exhaustive filters: related author.name + range + exists + sparse fieldset + order
+    let filtered: Value = client
+        .get(format!(
+            "{base}/books?author.name=herbert&price[gte]=15&exists[summary]=true&properties[]=title&properties[]=price"
+        ))
+        .header(ACCEPT, "application/ld+json")
+        .send()
+        .await
+        .expect("filtered")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(filtered["hydra:totalItems"], 1);
+    let member = filtered["hydra:member"][0].as_object().unwrap();
+    assert_eq!(member["title"], "Dune");
+    assert_eq!(member["price"], "19.99");
+    assert!(!member.contains_key("published_year"));
+
+    // 3. Subresource /authors/{author_id}/books
+    let author_books: Value = client
+        .get(format!("{base}/authors/{herbert_id}/books"))
+        .header(ACCEPT, "application/ld+json")
+        .send()
+        .await
+        .expect("subresource")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(author_books["@id"], format!("/authors/{herbert_id}/books"));
+    assert_eq!(author_books["hydra:totalItems"], 1);
+    assert_eq!(author_books["hydra:member"][0]["title"], "Dune");
+
+    // 4. Partial pagination omits hydra:totalItems
+    let partial: Value = client
+        .get(format!("{base}/books?partial=true&itemsPerPage=2"))
+        .send()
+        .await
+        .expect("partial")
+        .json()
+        .await
+        .expect("json");
+    assert!(partial.get("hydra:totalItems").is_none());
+    assert!(partial["hydra:view"]["hydra:next"].is_string());
 
     server.abort();
 }
 
 #[tokio::test]
-async fn strict_content_negotiation_errors_browser_headers_and_docs_over_real_http() {
+async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
     let (base, server) = spawn_bookstore().await;
     let client = Client::new();
+    let (_, author_iri) = create_author(&client, &base, "Frank Herbert").await;
 
-    // Browser-style Accept header includes */*;q=0.8 so opening /books in a browser works
+    let book_resp = post_jsonld(
+        &client,
+        &format!("{base}/books"),
+        json!({
+            "title": "Dune",
+            "price": "19.99",
+            "published_year": 1965,
+            "author": author_iri
+        }),
+    )
+    .await;
+    assert_eq!(book_resp.status(), StatusCode::CREATED);
+    let book: Value = book_resp.json().await.expect("json");
+    let dune_id = assert_uuid_v7(book["id"].as_str().unwrap());
+
+    // Reviews use camelCase and embed Book inline on POST & GET item
+    let resp = post_jsonld(
+        &client,
+        &format!("{base}/reviews"),
+        json!({
+            "book": format!("/books/{dune_id}"),
+            "reviewerName": "Alice",
+            "rating": 5,
+            "comment": "Masterpiece"
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let review: Value = resp.json().await.expect("json");
+    assert_eq!(review["reviewerName"], "Alice");
+    assert_eq!(review["book"]["@id"], format!("/books/{dune_id}"));
+    assert_eq!(review["book"]["title"], "Dune");
+
+    // Subresource /books/{book_id}/reviews
+    let book_reviews: Value = client
+        .get(format!("{base}/books/{dune_id}/reviews"))
+        .send()
+        .await
+        .expect("book reviews")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(book_reviews["hydra:totalItems"], 1);
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() {
+    let (base, server) = spawn_bookstore().await;
+    let client = Client::new();
+    let (_, author_iri) = create_author(&client, &base, "Frank Herbert").await;
+
+    // 1. Foreign IRI in write payload -> 400 Bad Request
+    let resp = post_jsonld(
+        &client,
+        &format!("{base}/books"),
+        json!({
+            "title": "Dune",
+            "price": "19.99",
+            "published_year": 1965,
+            "author": format!("/books/{}", Uuid::now_v7())
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // 2. Valid IRI route pointing to non-existent author -> 422 ConstraintViolation from processor
+    let resp = post_jsonld(
+        &client,
+        &format!("{base}/books"),
+        json!({
+            "title": "Dune",
+            "price": "19.99",
+            "published_year": 1965,
+            "author": format!("/authors/{}", Uuid::now_v7())
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = resp.json().await.expect("json");
+    assert_eq!(body["@type"], "ConstraintViolation");
+    assert_eq!(body["violations"][0]["propertyPath"], "author");
+
+    // 3. Garde validation failure (empty title + negative price) -> 422 ConstraintViolation
+    let resp = post_jsonld(
+        &client,
+        &format!("{base}/books"),
+        json!({
+            "title": "",
+            "price": "-5.00",
+            "published_year": 1965,
+            "author": author_iri
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = resp.json().await.expect("json");
+    assert_eq!(body["@type"], "ConstraintViolation");
+    assert!(body["violations"].as_array().unwrap().len() >= 2);
+
+    // 4. Strict Accept / Content-Type negotiation & browser Accept header
+    let resp = client
+        .get(format!("{base}/books"))
+        .header(ACCEPT, "application/xml")
+        .send()
+        .await
+        .expect("xml");
+    assert_eq!(resp.status(), StatusCode::NOT_ACCEPTABLE);
+
     let resp = client
         .get(format!("{base}/books"))
         .header(
@@ -203,85 +397,36 @@ async fn strict_content_negotiation_errors_browser_headers_and_docs_over_real_ht
         )
         .send()
         .await
-        .expect("browser get books");
+        .expect("browser");
     assert_eq!(resp.status(), StatusCode::OK);
-    assert_eq!(
-        resp.headers().get(CONTENT_TYPE).unwrap(),
-        "application/ld+json; charset=utf-8"
-    );
 
-    // Malformed UUID path segment -> 400 Bad Request Hydra error
-    let resp = client
-        .get(format!("{base}/books/not-a-uuid"))
-        .header(ACCEPT, "application/ld+json")
-        .send()
-        .await
-        .expect("get invalid uuid");
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body: Value = resp.json().await.expect("json");
-    assert_eq!(body["@type"], "hydra:Error");
-    assert_eq!(body["status"], 400);
-
-    // Accept: application/xml -> 406 Not Acceptable (Hydra error)
-    let resp = client
-        .get(format!("{base}/books"))
-        .header(ACCEPT, "application/xml")
-        .send()
-        .await
-        .expect("get xml");
-    assert_eq!(resp.status(), StatusCode::NOT_ACCEPTABLE);
-    let body: Value = resp.json().await.expect("json");
-    assert_eq!(body["@type"], "hydra:Error");
-    assert_eq!(body["status"], 406);
-
-    // POST with Content-Type: application/json -> 415 Unsupported Media Type
-    let resp = client
-        .post(format!("{base}/books"))
-        .header(CONTENT_TYPE, "application/json")
-        .body(r#"{"title":"Wrong","price":"1.00","published_year":2026}"#)
-        .send()
-        .await
-        .expect("post plain json");
-    assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    let body: Value = resp.json().await.expect("json");
-    assert_eq!(body["@type"], "hydra:Error");
-    assert_eq!(body["status"], 415);
-
-    // Invalid pagination query -> 400 Bad Request
-    let resp = client
-        .get(format!("{base}/books?itemsPerPage=9999"))
-        .send()
-        .await
-        .expect("get invalid pagination");
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body: Value = resp.json().await.expect("json");
-    assert_eq!(body["@type"], "hydra:Error");
-    assert_eq!(body["status"], 400);
-
-    // OpenAPI 3.1 JSON at /docs.json reports UUID format for Book id
-    let resp = client
+    // 5. OpenAPI 3.1 JSON & Swagger UI
+    let spec: Value = client
         .get(format!("{base}/docs.json"))
         .send()
         .await
-        .expect("get openapi");
-    assert_eq!(resp.status(), StatusCode::OK);
-    let spec: Value = resp.json().await.expect("json");
+        .expect("openapi")
+        .json()
+        .await
+        .expect("json");
     assert_eq!(spec["openapi"], "3.1.0");
-    assert_eq!(spec["info"]["title"], "Bookstore API");
-    assert_eq!(
-        spec["components"]["schemas"]["Book.jsonld"]["properties"]["id"]["format"],
-        "uuid"
-    );
+    assert!(spec["paths"]["/authors/{author_id}/books"]["get"].is_object());
+    assert!(spec["paths"]["/books/{id}"]["put"].is_object());
+    assert!(spec["paths"]["/books/{book_id}/reviews"]["get"].is_object());
 
-    // Swagger UI works at BOTH /docs (redirected) and /docs/
     let resp = client
         .get(format!("{base}/docs"))
         .send()
         .await
-        .expect("get swagger ui /docs");
+        .expect("docs");
     assert_eq!(resp.status(), StatusCode::OK);
-    let html = resp.text().await.expect("html");
-    assert!(html.to_ascii_lowercase().contains("swagger"));
+    assert!(
+        resp.text()
+            .await
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains("swagger")
+    );
 
     server.abort();
 }

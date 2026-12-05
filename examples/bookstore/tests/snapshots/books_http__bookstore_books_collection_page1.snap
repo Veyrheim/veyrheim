@@ -10,8 +10,10 @@ expression: collection
     {
       "@id": "/books/[uuid-v7]",
       "@type": "https://schema.org/Book",
+      "author": "/authors/[uuid-v7]",
       "id": "[uuid-v7]",
       "price": "19.99",
+      "published_at": "[timestamp]",
       "published_year": 1965,
       "summary": "Desert planet epic",
       "title": "Dune"
@@ -19,13 +21,136 @@ expression: collection
     {
       "@id": "/books/[uuid-v7]",
       "@type": "https://schema.org/Book",
+      "author": "/authors/[uuid-v7]",
       "id": "[uuid-v7]",
       "price": "15.5",
+      "published_at": "[timestamp]",
       "published_year": 1951,
-      "summary": null,
+      "summary": "Galactic Empire",
       "title": "Foundation"
     }
   ],
+  "hydra:search": {
+    "@type": "hydra:IriTemplate",
+    "hydra:mapping": [
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "title",
+        "required": false,
+        "variable": "order[title]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "title",
+        "required": false,
+        "variable": "title"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "price",
+        "required": false,
+        "variable": "order[price]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "price",
+        "required": false,
+        "variable": "price[gt]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "price",
+        "required": false,
+        "variable": "price[gte]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "price",
+        "required": false,
+        "variable": "price[lt]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "price",
+        "required": false,
+        "variable": "price[lte]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "price",
+        "required": false,
+        "variable": "price[between]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "summary",
+        "required": false,
+        "variable": "exists[summary]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "published_year",
+        "required": false,
+        "variable": "order[published_year]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "published_year",
+        "required": false,
+        "variable": "published_year"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "author",
+        "required": false,
+        "variable": "author"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "published_at",
+        "required": false,
+        "variable": "order[published_at]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "published_at",
+        "required": false,
+        "variable": "published_at[before]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "published_at",
+        "required": false,
+        "variable": "published_at[strictly_before]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "published_at",
+        "required": false,
+        "variable": "published_at[after]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "published_at",
+        "required": false,
+        "variable": "published_at[strictly_after]"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "author.name",
+        "required": false,
+        "variable": "author.name"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "properties",
+        "required": false,
+        "variable": "properties[]"
+      }
+    ],
+    "hydra:template": "/books{?order[title],title,order[price],price[gt],price[gte],price[lt],price[lte],price[between],exists[summary],order[published_year],published_year,author,order[published_at],published_at[before],published_at[strictly_before],published_at[after],published_at[strictly_after],author.name,properties[]}",
+    "hydra:variableRepresentation": "hydra:BasicRepresentation"
+  },
   "hydra:totalItems": 3,
   "hydra:view": {
     "@id": "/books?itemsPerPage=2&page=1",

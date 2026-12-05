@@ -1,5 +1,6 @@
 //! SeaORM entity for the `books` table.
 
+use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use sea_orm::entity::prelude::*;
 
@@ -18,10 +19,37 @@ pub struct Model {
     pub summary: Option<String>,
     /// Four-digit publication year.
     pub published_year: i32,
+    /// Foreign key to `authors.id`.
+    pub author_id: Uuid,
+    /// Timestamp when the book was published in the catalog.
+    pub published_at: DateTime<Utc>,
 }
 
-/// Entity relations (expanded in Phase 2 with `Author` and `Review`).
+/// Relations for `books`.
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {}
+pub enum Relation {
+    /// Each book belongs to one author.
+    #[sea_orm(
+        belongs_to = "super::author::Entity",
+        from = "Column::AuthorId",
+        to = "super::author::Column::Id"
+    )]
+    Author,
+    /// Each book can have many reviews.
+    #[sea_orm(has_many = "super::review::Entity")]
+    Reviews,
+}
+
+impl Related<super::author::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Author.def()
+    }
+}
+
+impl Related<super::review::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Reviews.def()
+    }
+}
 
 impl ActiveModelBehavior for ActiveModel {}

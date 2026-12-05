@@ -6,8 +6,10 @@ expression: created
   "@context": "/contexts/Book",
   "@id": "/books/[uuid-v7]",
   "@type": "https://schema.org/Book",
+  "author": "/authors/[uuid-v7]",
   "id": "[uuid-v7]",
   "price": "19.99",
+  "published_at": "[timestamp]",
   "published_year": 1965,
   "summary": "Desert planet epic",
   "title": "Dune"
