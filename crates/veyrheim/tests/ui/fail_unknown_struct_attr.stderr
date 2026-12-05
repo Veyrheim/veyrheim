@@ -1,4 +1,4 @@
-error: unknown `#[api(...)]` resource attribute `entity`; expected one of: `short_name`, `path`, `types`, `description`, `pagination`, `operations`, `crate`
+error: unknown `#[api(...)]` resource attribute `entity`; expected one of: `short_name`, `path`, `types`, `description`, `pagination`, `order`, `name_converter`, `property_filter`, `max_depth`, `validate`, `related_filter`, `custom_filter`, `operations`, `crate`
  --> tests/ui/fail_unknown_struct_attr.rs:6:5
   |
 6 |     entity = "book",

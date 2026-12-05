@@ -22,6 +22,7 @@ veyrheim-cache = { workspace = true, optional = true }
 veyrheim-test = { workspace = true, optional = true }
 
 [dev-dependencies]
+garde.workspace = true
 serde_json.workspace = true
 trybuild.workspace = true
 

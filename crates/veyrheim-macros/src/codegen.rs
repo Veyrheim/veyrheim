@@ -1,76 +1,90 @@
-//! Code generator for `#[derive(ApiResource)]`.
+//! Top-level code generator for `#[derive(ApiResource)]`.
 
 use proc_macro2::TokenStream;
-use quote::{ToTokens, format_ident, quote};
+use quote::{ToTokens, quote};
 use syn::{Path, Type};
 
-use crate::parse::{OpKind, ParsedField, ParsedOperation};
+use crate::codegen_dtos::{
+    GeneratedDtos, build_apply_patch_stmts, build_apply_write_stmts, build_from_write_body,
+    generate_all_dtos, operation_name, read_dto_field_inits, subresource_vars_ident,
+};
+use crate::codegen_filters::{GeneratedFilters, generate_filters};
+use crate::parse::{
+    DetectedRelation, OpKind, ParsedField, ParsedOperation, ParsedResource, ParsedSortDir,
+    ValidationMode,
+};
 use crate::validate::ValidatedResource;
 
 pub fn generate_resource(validated: &ValidatedResource<'_>) -> TokenStream {
     let parsed = validated.parsed;
     let core = &parsed.core_crate;
-    let vis = &parsed.vis;
-    let struct_ident = &parsed.struct_ident;
     let base_path = validated.base_path;
     let item_uri_template = format!("{}/{{id}}", base_path.trim_end_matches('/'));
 
     let serde_path_str = format!("{}::__private::serde", path_to_string(core));
     let serde_mod = quote!(#core::__private::serde);
 
-    let read_dto_ident = format_ident!("{struct_ident}Read");
-    let write_dto_ident = format_ident!("{struct_ident}Write");
-    let patch_dto_ident = format_ident!("{struct_ident}Patch");
+    let dtos = generate_all_dtos(parsed, &serde_mod, &serde_path_str);
+    let filters = generate_filters(parsed);
 
-    let read_dto = generate_read_dto(
-        vis,
-        struct_ident,
-        &read_dto_ident,
-        &parsed.fields,
-        &serde_mod,
-        &serde_path_str,
-    );
-    let write_dto = generate_write_dto(
-        vis,
-        struct_ident,
-        &write_dto_ident,
-        &parsed.fields,
-        &serde_mod,
-        &serde_path_str,
-    );
-    let patch_dto = generate_patch_dto(
-        vis,
-        struct_ident,
-        &patch_dto_ident,
-        &parsed.fields,
-        core,
-        &serde_mod,
-        &serde_path_str,
-    );
+    let validate_impl = generate_validate_impl(parsed);
+    let resource_impl = generate_resource_impl(validated, &dtos, &filters, &item_uri_template);
+    let resolve_ops_impl = generate_resolve_operations(parsed);
 
-    let resource_impl = generate_resource_impl(
-        validated,
-        &read_dto_ident,
-        &write_dto_ident,
-        &patch_dto_ident,
-        &item_uri_template,
-    );
-    let resolve_ops_impl = generate_resolve_operations(struct_ident, core, &parsed.operations);
+    let dto_tokens = &dtos.tokens;
+    let filter_tokens = &filters.tokens;
 
     quote! {
-        #read_dto
-        #write_dto
-        #patch_dto
+        #dto_tokens
+        #filter_tokens
+        #validate_impl
         #resource_impl
         #resolve_ops_impl
     }
 }
 
+fn generate_validate_impl(parsed: &ParsedResource) -> TokenStream {
+    let core = &parsed.core_crate;
+    let struct_ident = &parsed.struct_ident;
+
+    match parsed.validation_mode {
+        ValidationMode::None => quote! {
+            impl #core::ValidateResource for #struct_ident {}
+        },
+        ValidationMode::GardeUnit => quote! {
+            impl #core::ValidateResource for #struct_ident {
+                fn validate_resource(
+                    &self,
+                    _ctx: &#core::ValidationContext,
+                ) -> ::core::result::Result<(), ::std::vec::Vec<#core::ConstraintViolation>> {
+                    #core::validate_with_garde_unit(
+                        self,
+                        <Self as #core::ApiResource>::METADATA,
+                    )
+                }
+            }
+        },
+        ValidationMode::GardeContext => quote! {
+            impl #core::ValidateResource for #struct_ident {
+                fn validate_resource(
+                    &self,
+                    ctx: &#core::ValidationContext,
+                ) -> ::core::result::Result<(), ::std::vec::Vec<#core::ConstraintViolation>> {
+                    #core::validate_with_garde_context(
+                        self,
+                        ctx,
+                        <Self as #core::ApiResource>::METADATA,
+                    )
+                }
+            }
+        },
+    }
+}
+
 fn generate_resource_impl(
     validated: &ValidatedResource<'_>,
-    read_dto_ident: &syn::Ident,
-    write_dto_ident: &syn::Ident,
-    patch_dto_ident: &syn::Ident,
+    dtos: &GeneratedDtos,
+    filters: &GeneratedFilters,
     item_uri_template: &str,
 ) -> TokenStream {
     let parsed = validated.parsed;
@@ -80,61 +94,36 @@ fn generate_resource_impl(
     let id_ident = &id_field.ident;
     let id_ty = &id_field.ty;
 
-    let metadata_const = generate_metadata_const(validated, item_uri_template);
-    let to_read_dto_fields: Vec<TokenStream> = parsed
-        .fields
-        .iter()
-        .filter(|f| f.readable)
-        .map(|f| {
-            let ident = &f.ident;
-            quote!(#ident: self.#ident.clone())
-        })
-        .collect();
+    let read_ident = &dtos.read_ident;
+    let write_ident = &dtos.write_ident;
+    let patch_ident = &dtos.patch_ident;
+    let filterable_ty = &filters.filterable_ty;
+    let filters_ty = &filters.filters_ty;
 
-    let writable_fields: Vec<&ParsedField> = parsed.fields.iter().filter(|f| f.writable).collect();
-    let has_non_writable = parsed.fields.iter().any(|f| !f.writable);
-    let write_assignments: Vec<TokenStream> = writable_fields
-        .iter()
-        .map(|f| {
-            let ident = &f.ident;
-            quote!(#ident: dto.#ident)
-        })
-        .collect();
-    let from_write_dto_body = if has_non_writable {
-        quote! {
-            ::core::result::Result::Ok(Self {
-                #(#write_assignments,)*
-                ..::core::default::Default::default()
-            })
-        }
-    } else {
-        quote! {
-            ::core::result::Result::Ok(Self {
-                #(#write_assignments,)*
-            })
-        }
-    };
+    let metadata_const = generate_metadata_const(
+        validated,
+        item_uri_template,
+        &filters.filter_metadata_entries,
+    );
+    let to_read_inits = read_dto_field_inits(&parsed.fields, &[]);
+    let from_write_body = build_from_write_body(&parsed.fields, &[]);
+    let apply_write_stmts = build_apply_write_stmts(&parsed.fields, &[]);
+    let apply_patch_stmts = build_apply_patch_stmts(&parsed.fields, &[], parsed.name_converter);
 
-    let apply_patch_stmts: Vec<TokenStream> = writable_fields
-        .iter()
-        .map(|f| {
-            let ident = &f.ident;
-            let field_name = ident.to_string();
-            if f.option_inner.is_some() {
-                quote!(dto.#ident.apply_to_option(&mut self.#ident);)
-            } else {
-                quote!(dto.#ident.apply_to(&mut self.#ident, #field_name)?;)
-            }
-        })
-        .collect();
+    let read_op_override = generate_read_op_method(&dtos.read_op_arms, core);
+    let post_op_override = generate_post_op_method(&dtos.post_op_arms, core);
+    let put_op_override = generate_put_op_method(&dtos.put_op_arms, core);
+    let patch_op_override = generate_patch_op_method(&dtos.patch_op_arms, core);
 
     quote! {
         impl #core::ApiResource for #struct_ident {
             type Id = #id_ty;
             type UriVariables = #core::SingleId<#id_ty>;
-            type ReadDto = #read_dto_ident;
-            type WriteDto = #write_dto_ident;
-            type PatchDto = #patch_dto_ident;
+            type Filterable = #filterable_ty;
+            type Filters = #filters_ty;
+            type ReadDto = #read_ident;
+            type WriteDto = #write_ident;
+            type PatchDto = #patch_ident;
 
             const METADATA: &'static #core::ResourceMetadata = &#metadata_const;
 
@@ -143,15 +132,30 @@ fn generate_resource_impl(
             }
 
             fn to_read_dto(&self) -> Self::ReadDto {
-                #read_dto_ident {
-                    #(#to_read_dto_fields,)*
+                #read_ident {
+                    #(#to_read_inits,)*
                 }
             }
 
+            #read_op_override
+
             fn from_write_dto(dto: Self::WriteDto) -> ::core::result::Result<Self, #core::ApiError> {
                 let _ = &dto;
-                #from_write_dto_body
+                #from_write_body
             }
+
+            #post_op_override
+
+            fn apply_write_dto(
+                &mut self,
+                dto: Self::WriteDto,
+            ) -> ::core::result::Result<(), #core::ApiError> {
+                let _ = &dto;
+                #(#apply_write_stmts)*
+                ::core::result::Result::Ok(())
+            }
+
+            #put_op_override
 
             fn apply_patch_dto(
                 &mut self,
@@ -161,118 +165,100 @@ fn generate_resource_impl(
                 #(#apply_patch_stmts)*
                 ::core::result::Result::Ok(())
             }
+
+            #patch_op_override
         }
     }
 }
 
-fn generate_read_dto(
-    vis: &syn::Visibility,
-    struct_ident: &syn::Ident,
-    dto_ident: &syn::Ident,
-    fields: &[ParsedField],
-    serde_mod: &TokenStream,
-    serde_path_str: &str,
-) -> TokenStream {
-    let doc = format!("Generated JSON-LD read DTO for [`{struct_ident}`].");
-    let dto_fields: Vec<TokenStream> = fields
-        .iter()
-        .filter(|f| f.readable)
-        .map(|f| {
-            let ident = &f.ident;
-            let ty = &f.ty;
-            let field_doc = format!("Serialized `{ident}` property.");
-            quote! {
-                #[doc = #field_doc]
-                pub #ident: #ty
-            }
-        })
-        .collect();
-
+fn generate_read_op_method(arms: &[TokenStream], core: &Path) -> TokenStream {
+    if arms.is_empty() {
+        return quote!();
+    }
     quote! {
-        #[doc = #doc]
-        #[derive(::core::fmt::Debug, ::core::clone::Clone, #serde_mod::Serialize)]
-        #[serde(crate = #serde_path_str)]
-        #vis struct #dto_ident {
-            #(#dto_fields,)*
+        fn to_read_value_for_operation(
+            &self,
+            operation_name: &str,
+        ) -> ::core::result::Result<#core::__private::serde_json::Value, #core::ApiError> {
+            match operation_name {
+                #(#arms,)*
+                _ => #core::__private::serde_json::to_value(self.to_read_dto()).map_err(|err| {
+                    #core::ApiError::internal(::std::format!(
+                        "Failed to serialize resource read DTO: {err}"
+                    ))
+                }),
+            }
         }
     }
 }
 
-fn generate_write_dto(
-    vis: &syn::Visibility,
-    struct_ident: &syn::Ident,
-    dto_ident: &syn::Ident,
-    fields: &[ParsedField],
-    serde_mod: &TokenStream,
-    serde_path_str: &str,
-) -> TokenStream {
-    let doc = format!("Generated JSON-LD write DTO (`POST` / `PUT`) for [`{struct_ident}`].");
-    let dto_fields: Vec<TokenStream> = fields
-        .iter()
-        .filter(|f| f.writable)
-        .map(|f| {
-            let ident = &f.ident;
-            let ty = &f.ty;
-            let field_doc = format!("Writable `{ident}` property.");
-            let default_attr = if f.option_inner.is_some() {
-                quote!(#[serde(default)])
-            } else {
-                quote!()
-            };
-            quote! {
-                #[doc = #field_doc]
-                #default_attr
-                pub #ident: #ty
-            }
-        })
-        .collect();
-
+fn generate_post_op_method(arms: &[TokenStream], core: &Path) -> TokenStream {
+    if arms.is_empty() {
+        return quote!();
+    }
     quote! {
-        #[doc = #doc]
-        #[derive(::core::fmt::Debug, ::core::clone::Clone, #serde_mod::Deserialize)]
-        #[serde(crate = #serde_path_str)]
-        #vis struct #dto_ident {
-            #(#dto_fields,)*
+        fn from_write_bytes_for_operation(
+            operation_name: &str,
+            bytes: &[u8],
+        ) -> ::core::result::Result<Self, #core::ApiError> {
+            match operation_name {
+                #(#arms,)*
+                _ => {
+                    let dto: Self::WriteDto = #core::__private::serde_json::from_slice(bytes)
+                        .map_err(|err| #core::ApiError::bad_request(
+                            ::std::format!("Invalid JSON-LD request body: {err}")
+                        ))?;
+                    Self::from_write_dto(dto)
+                }
+            }
         }
     }
 }
 
-fn generate_patch_dto(
-    vis: &syn::Visibility,
-    struct_ident: &syn::Ident,
-    dto_ident: &syn::Ident,
-    fields: &[ParsedField],
-    core: &Path,
-    serde_mod: &TokenStream,
-    serde_path_str: &str,
-) -> TokenStream {
-    let doc = format!("Generated RFC 7396 merge-patch DTO (`PATCH`) for [`{struct_ident}`].");
-    let dto_fields: Vec<TokenStream> = fields
-        .iter()
-        .filter(|f| f.writable)
-        .map(|f| {
-            let ident = &f.ident;
-            let inner_ty = f.option_inner.as_ref().unwrap_or(&f.ty);
-            let field_doc = format!("Merge-patch field for `{ident}`.");
-            quote! {
-                #[doc = #field_doc]
-                #[serde(default)]
-                pub #ident: #core::PatchField<#inner_ty>
-            }
-        })
-        .collect();
-
+fn generate_put_op_method(arms: &[TokenStream], core: &Path) -> TokenStream {
+    if arms.is_empty() {
+        return quote!();
+    }
     quote! {
-        #[doc = #doc]
-        #[derive(
-            ::core::fmt::Debug,
-            ::core::clone::Clone,
-            ::core::default::Default,
-            #serde_mod::Deserialize,
-        )]
-        #[serde(crate = #serde_path_str)]
-        #vis struct #dto_ident {
-            #(#dto_fields,)*
+        fn apply_write_bytes_for_operation(
+            &mut self,
+            operation_name: &str,
+            bytes: &[u8],
+        ) -> ::core::result::Result<(), #core::ApiError> {
+            match operation_name {
+                #(#arms,)*
+                _ => {
+                    let dto: Self::WriteDto = #core::__private::serde_json::from_slice(bytes)
+                        .map_err(|err| #core::ApiError::bad_request(
+                            ::std::format!("Invalid JSON-LD request body: {err}")
+                        ))?;
+                    self.apply_write_dto(dto)
+                }
+            }
+        }
+    }
+}
+
+fn generate_patch_op_method(arms: &[TokenStream], core: &Path) -> TokenStream {
+    if arms.is_empty() {
+        return quote!();
+    }
+    quote! {
+        fn apply_patch_bytes_for_operation(
+            &mut self,
+            operation_name: &str,
+            bytes: &[u8],
+        ) -> ::core::result::Result<(), #core::ApiError> {
+            match operation_name {
+                #(#arms,)*
+                _ => {
+                    let dto: Self::PatchDto = #core::__private::serde_json::from_slice(bytes)
+                        .map_err(|err| #core::ApiError::bad_request(
+                            ::std::format!("Invalid merge-patch payload: {err}")
+                        ))?;
+                    self.apply_patch_dto(dto)
+                }
+            }
         }
     }
 }
@@ -280,6 +266,7 @@ fn generate_patch_dto(
 fn generate_metadata_const(
     validated: &ValidatedResource<'_>,
     item_uri_template: &str,
+    filter_entries: &[TokenStream],
 ) -> TokenStream {
     let parsed = validated.parsed;
     let core = &parsed.core_crate;
@@ -291,18 +278,36 @@ fn generate_metadata_const(
     let items_per_page = parsed.pagination.items_per_page;
     let max_items_per_page = parsed.pagination.max_items_per_page;
     let client_items_per_page = parsed.pagination.client_items_per_page;
+    let partial = parsed.pagination.partial;
+    let client_partial = parsed.pagination.client_partial;
+    let cursor = parsed.pagination.cursor;
+    let property_filter_enabled = parsed.property_filter_enabled;
+    let max_depth = option_usize_tokens(parsed.max_depth);
 
     let property_entries: Vec<TokenStream> = parsed
         .fields
         .iter()
-        .map(|f| generate_property_metadata(f, core))
+        .map(|f| generate_property_metadata(f, parsed.name_converter, core))
         .collect();
 
-    let short_lower = short_name.to_lowercase();
     let operation_entries: Vec<TokenStream> = parsed
         .operations
         .iter()
-        .map(|op| generate_operation_metadata(op, core, &short_lower, base_path, item_uri_template))
+        .enumerate()
+        .map(|(idx, op)| generate_operation_metadata(parsed, op, idx, base_path, item_uri_template))
+        .collect();
+
+    let default_order_entries: Vec<TokenStream> = parsed
+        .default_order
+        .iter()
+        .map(|(name, dir, _)| {
+            let serialized = parsed.name_converter.convert(name);
+            let dir_tok = match dir {
+                ParsedSortDir::Asc => quote!(#core::SortDirection::Asc),
+                ParsedSortDir::Desc => quote!(#core::SortDirection::Desc),
+            };
+            quote!((#serialized, #dir_tok))
+        })
         .collect();
 
     quote! {
@@ -318,26 +323,53 @@ fn generate_metadata_const(
                 items_per_page: #items_per_page,
                 max_items_per_page: #max_items_per_page,
                 client_items_per_page: #client_items_per_page,
+                partial: #partial,
+                client_partial: #client_partial,
+                cursor: #cursor,
             },
+            filters: &[#(#filter_entries),*],
+            default_order: &[#(#default_order_entries),*],
+            property_filter_enabled: #property_filter_enabled,
+            max_depth: #max_depth,
         }
     }
 }
 
-fn generate_property_metadata(field: &ParsedField, core: &Path) -> TokenStream {
+fn generate_property_metadata(
+    field: &ParsedField,
+    converter: crate::parse::NameConverter,
+    core: &Path,
+) -> TokenStream {
     let name = field.ident.to_string();
+    let serialized = converter.convert(&name);
     let rust_type = field.ty.to_token_stream().to_string();
-    let prop_ty = infer_property_type(field.option_inner.as_ref().unwrap_or(&field.ty), core);
+    let inner_ty = field.option_inner.as_ref().unwrap_or(&field.ty);
+    let prop_ty = infer_property_type(inner_ty, &field.relation, core);
     let iri = option_str_tokens(field.iri.as_deref());
-    let readable = field.readable;
-    let writable = field.writable;
+    let readable = field.is_readable();
+    let writable = field.is_writable();
     let identifier = field.identifier;
     let required = field.is_required();
     let nullable = field.is_nullable();
+    let sortable = field.sortable;
+    let read_groups = &field.read_groups;
+    let write_groups = &field.write_groups;
+
+    let relation_tok = match &field.relation {
+        DetectedRelation::None => quote!(#core::RelationKind::None),
+        DetectedRelation::Iri { target_name } => {
+            quote!(#core::RelationKind::Iri { target: #target_name })
+        }
+        DetectedRelation::Embedded { target_name } => {
+            let max_depth = option_usize_tokens(field.max_depth);
+            quote!(#core::RelationKind::Embedded { target: #target_name, max_depth: #max_depth })
+        }
+    };
 
     quote! {
         #core::PropertyMetadata {
             name: #name,
-            serialized_name: #name,
+            serialized_name: #serialized,
             rust_type: #rust_type,
             property_type: #prop_ty,
             iri: #iri,
@@ -346,52 +378,74 @@ fn generate_property_metadata(field: &ParsedField, core: &Path) -> TokenStream {
             identifier: #identifier,
             required: #required,
             nullable: #nullable,
+            sortable: #sortable,
+            relation: #relation_tok,
+            read_groups: &[#(#read_groups),*],
+            write_groups: &[#(#write_groups),*],
         }
     }
 }
 
 fn generate_operation_metadata(
+    parsed: &ParsedResource,
     op: &ParsedOperation,
-    core: &Path,
-    short_lower: &str,
+    idx: usize,
     base_path: &str,
     item_uri_template: &str,
 ) -> TokenStream {
-    let (op_name, kind_tok, method_tok, uri_template, status_tok) = match op.kind {
+    let core = &parsed.core_crate;
+    let op_name = operation_name(parsed, op, idx);
+    let (kind_tok, method_tok, uri_template, status_tok, is_subresource) = match op.kind {
         OpKind::Get => (
-            format!("get_{short_lower}"),
             quote!(#core::OperationKind::Get),
             quote!(#core::HttpMethod::Get),
             item_uri_template,
             quote!(#core::StatusCode::OK),
+            false,
         ),
         OpKind::GetCollection => (
-            format!("get_{short_lower}_collection"),
             quote!(#core::OperationKind::GetCollection),
             quote!(#core::HttpMethod::Get),
             base_path,
             quote!(#core::StatusCode::OK),
+            false,
         ),
         OpKind::Post => (
-            format!("post_{short_lower}"),
             quote!(#core::OperationKind::Post),
             quote!(#core::HttpMethod::Post),
             base_path,
             quote!(#core::StatusCode::CREATED),
+            false,
+        ),
+        OpKind::Put => (
+            quote!(#core::OperationKind::Put),
+            quote!(#core::HttpMethod::Put),
+            item_uri_template,
+            quote!(#core::StatusCode::OK),
+            false,
         ),
         OpKind::Patch => (
-            format!("patch_{short_lower}"),
             quote!(#core::OperationKind::Patch),
             quote!(#core::HttpMethod::Patch),
             item_uri_template,
             quote!(#core::StatusCode::OK),
+            false,
         ),
         OpKind::Delete => (
-            format!("delete_{short_lower}"),
             quote!(#core::OperationKind::Delete),
             quote!(#core::HttpMethod::Delete),
             item_uri_template,
             quote!(#core::StatusCode::NO_CONTENT),
+            false,
+        ),
+        OpKind::Subresource => (
+            quote!(#core::OperationKind::GetCollection),
+            quote!(#core::HttpMethod::Get),
+            op.subresource_path
+                .as_ref()
+                .map_or(base_path, |(p, _)| p.as_str()),
+            quote!(#core::StatusCode::OK),
+            true,
         ),
     };
 
@@ -407,6 +461,27 @@ fn generate_operation_metadata(
     let processor_type_tok = option_str_tokens(processor_type.as_deref());
     let summary_tok = option_str_tokens(op.summary.as_deref());
 
+    let val_groups: Vec<&str> = if op.validation_groups.is_empty() {
+        vec!["Default"]
+    } else {
+        op.validation_groups.iter().map(String::as_str).collect()
+    };
+
+    let uri_var_entries: Vec<TokenStream> = op
+        .uri_variables
+        .iter()
+        .map(|v| {
+            let vname = v.ident.to_string();
+            let vty = infer_property_type(&v.ty, &DetectedRelation::None, core);
+            quote! {
+                #core::UriVariableMetadata {
+                    name: #vname,
+                    property_type: #vty,
+                }
+            }
+        })
+        .collect();
+
     quote! {
         #core::OperationMetadata {
             name: #op_name,
@@ -417,19 +492,21 @@ fn generate_operation_metadata(
             provider_type: #provider_type_tok,
             processor_type: #processor_type_tok,
             summary: #summary_tok,
+            validation_groups: &[#(#val_groups),*],
+            uri_variables: &[#(#uri_var_entries),*],
+            is_subresource: #is_subresource,
         }
     }
 }
 
-fn generate_resolve_operations(
-    struct_ident: &syn::Ident,
-    core: &Path,
-    operations: &[ParsedOperation],
-) -> TokenStream {
-    let steps: Vec<TokenStream> = operations
+fn generate_resolve_operations(parsed: &ParsedResource) -> TokenStream {
+    let struct_ident = &parsed.struct_ident;
+    let core = &parsed.core_crate;
+    let steps: Vec<TokenStream> = parsed
+        .operations
         .iter()
         .enumerate()
-        .map(|(idx, op)| generate_resolve_step(idx, op, core))
+        .map(|(idx, op)| generate_resolve_step(parsed, idx, op))
         .collect();
 
     quote! {
@@ -456,7 +533,8 @@ fn generate_resolve_operations(
     }
 }
 
-fn generate_resolve_step(idx: usize, op: &ParsedOperation, core: &Path) -> TokenStream {
+fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperation) -> TokenStream {
+    let core = &parsed.core_crate;
     match op.kind {
         OpKind::Get => {
             let p = &op.provider.as_ref().expect("validated").ty;
@@ -494,6 +572,25 @@ fn generate_resolve_step(idx: usize, op: &ParsedOperation, core: &Path) -> Token
                 }
             }
         }
+        OpKind::Subresource => {
+            let p = &op.provider.as_ref().expect("validated").ty;
+            let vars_ident = subresource_vars_ident(parsed, op, idx);
+            quote! {
+                {
+                    let op_meta = &<Self as #core::ApiResource>::METADATA.operations[#idx];
+                    match registry.resolve_subresource_collection_provider::<Self, #vars_ident, #p>(
+                        <Self as #core::ApiResource>::METADATA.short_name,
+                        op_meta,
+                    ) {
+                        ::core::result::Result::Ok(provider) => ops.push(#core::ResolvedOperation::SubresourceGetCollection {
+                            metadata: op_meta,
+                            provider,
+                        }),
+                        ::core::result::Result::Err(missing) => errors.push(missing),
+                    }
+                }
+            }
+        }
         OpKind::Post => {
             let pr = &op.processor.as_ref().expect("validated").ty;
             quote! {
@@ -512,41 +609,46 @@ fn generate_resolve_step(idx: usize, op: &ParsedOperation, core: &Path) -> Token
                 }
             }
         }
-        OpKind::Patch | OpKind::Delete => {
-            let p = &op.provider.as_ref().expect("validated").ty;
-            let pr = &op.processor.as_ref().expect("validated").ty;
-            let variant = if op.kind == OpKind::Patch {
-                quote!(Patch)
-            } else {
-                quote!(Delete)
-            };
-            quote! {
-                {
-                    let op_meta = &<Self as #core::ApiResource>::METADATA.operations[#idx];
-                    let provider_res = registry.resolve_item_provider::<Self, <Self as #core::ApiResource>::UriVariables, #p>(
-                        <Self as #core::ApiResource>::METADATA.short_name,
-                        op_meta,
-                    );
-                    let processor_res = registry.resolve_processor::<Self, Self, Self, <Self as #core::ApiResource>::UriVariables, #pr>(
-                        <Self as #core::ApiResource>::METADATA.short_name,
-                        op_meta,
-                    );
-                    match (provider_res, processor_res) {
-                        (::core::result::Result::Ok(provider), ::core::result::Result::Ok(processor)) => {
-                            ops.push(#core::ResolvedOperation::#variant {
-                                metadata: op_meta,
-                                provider,
-                                processor,
-                            });
-                        }
-                        (p_res, pr_res) => {
-                            if let ::core::result::Result::Err(missing) = p_res {
-                                errors.push(missing);
-                            }
-                            if let ::core::result::Result::Err(missing) = pr_res {
-                                errors.push(missing);
-                            }
-                        }
+        OpKind::Put | OpKind::Patch | OpKind::Delete => {
+            generate_resolve_item_write_step(idx, op, core)
+        }
+    }
+}
+
+fn generate_resolve_item_write_step(idx: usize, op: &ParsedOperation, core: &Path) -> TokenStream {
+    let p = &op.provider.as_ref().expect("validated").ty;
+    let pr = &op.processor.as_ref().expect("validated").ty;
+    let variant = match op.kind {
+        OpKind::Put => quote!(Put),
+        OpKind::Patch => quote!(Patch),
+        OpKind::Delete => quote!(Delete),
+        _ => unreachable!(),
+    };
+    quote! {
+        {
+            let op_meta = &<Self as #core::ApiResource>::METADATA.operations[#idx];
+            let provider_res = registry.resolve_item_provider::<Self, <Self as #core::ApiResource>::UriVariables, #p>(
+                <Self as #core::ApiResource>::METADATA.short_name,
+                op_meta,
+            );
+            let processor_res = registry.resolve_processor::<Self, Self, Self, <Self as #core::ApiResource>::UriVariables, #pr>(
+                <Self as #core::ApiResource>::METADATA.short_name,
+                op_meta,
+            );
+            match (provider_res, processor_res) {
+                (::core::result::Result::Ok(provider), ::core::result::Result::Ok(processor)) => {
+                    ops.push(#core::ResolvedOperation::#variant {
+                        metadata: op_meta,
+                        provider,
+                        processor,
+                    });
+                }
+                (p_res, pr_res) => {
+                    if let ::core::result::Result::Err(missing) = p_res {
+                        errors.push(missing);
+                    }
+                    if let ::core::result::Result::Err(missing) = pr_res {
+                        errors.push(missing);
                     }
                 }
             }
@@ -554,7 +656,12 @@ fn generate_resolve_step(idx: usize, op: &ParsedOperation, core: &Path) -> Token
     }
 }
 
-fn infer_property_type(ty: &Type, core: &Path) -> TokenStream {
+fn infer_property_type(ty: &Type, relation: &DetectedRelation, core: &Path) -> TokenStream {
+    match relation {
+        DetectedRelation::Iri { .. } => return quote!(#core::PropertyType::Iri),
+        DetectedRelation::Embedded { .. } => return quote!(#core::PropertyType::Object),
+        DetectedRelation::None => {}
+    }
     let Type::Path(type_path) = ty else {
         return quote!(#core::PropertyType::Object);
     };
@@ -580,6 +687,14 @@ fn infer_property_type(ty: &Type, core: &Path) -> TokenStream {
 fn option_str_tokens(value: Option<&str>) -> TokenStream {
     if let Some(text) = value {
         quote!(::core::option::Option::Some(#text))
+    } else {
+        quote!(::core::option::Option::None)
+    }
+}
+
+fn option_usize_tokens(value: Option<usize>) -> TokenStream {
+    if let Some(n) = value {
+        quote!(::core::option::Option::Some(#n))
     } else {
         quote!(::core::option::Option::None)
     }

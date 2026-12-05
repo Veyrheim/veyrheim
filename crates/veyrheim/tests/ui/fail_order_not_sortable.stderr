@@ -1,0 +1,73 @@
+error: `order(title = ...)` requires `#[api(sortable)]` on field `title`
+ --> tests/ui/fail_order_not_sortable.rs:6:11
+  |
+6 |     order(title = "asc"),
+  |           ^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_order_not_sortable.rs:18:64
+   |
+18 |     async fn provide(&self, _ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {
+   |                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_order_not_sortable.rs:9:1
+   |
+ 9 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+note: required by a bound in `CollectionContext`
+  --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+   |
+   | pub struct CollectionContext<R: ApiResource, V = ()> {
+   |                                 ^^^^^^^^^^^ required by this bound in `CollectionContext`
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_order_not_sortable.rs:18:5
+   |
+18 |     async fn provide(&self, _ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_order_not_sortable.rs:9:1
+   |
+ 9 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+note: required by a bound in `CollectionContext`
+  --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+   |
+   | pub struct CollectionContext<R: ApiResource, V = ()> {
+   |                                 ^^^^^^^^^^^ required by this bound in `CollectionContext`
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_order_not_sortable.rs:17:6
+   |
+17 | impl CollectionProvider<Book> for BookCollectionProvider {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_order_not_sortable.rs:9:1
+   |
+ 9 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+note: required by a bound in `veyrheim::CollectionProvider`
+  --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+   |
+   | pub trait CollectionProvider<R: ApiResource, V: UriVariables = ()>: Send + Sync + 'static {
+   |                                 ^^^^^^^^^^^ required by this bound in `CollectionProvider`
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_order_not_sortable.rs:18:36
+   |
+18 |     async fn provide(&self, _ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_order_not_sortable.rs:9:1
+   |
+ 9 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+note: required by a bound in `CollectionContext`
+  --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+   |
+   | pub struct CollectionContext<R: ApiResource, V = ()> {
+   |                                 ^^^^^^^^^^^ required by this bound in `CollectionContext`
