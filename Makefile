@@ -3,10 +3,13 @@
 CARGO ?= cargo
 RUSTDOCFLAGS_STRICT := -D warnings
 MSRV := 1.94.0
+DEV_HOST ?= 127.0.0.1
+DEV_PORT ?= 3000
+DEV_URL := http://$(DEV_HOST):$(DEV_PORT)
 
 .PHONY: help fmt fmt-check clippy check build test test-all test-no-default test-doc \
         test-bookstore doc doc-open book book-serve insta-review run-bookstore \
-        msrv audit ci clean
+        dev dev-books open-docs open-books smoke-bookstore msrv ci clean
 
 help: ## Show available make targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n\nTargets:\n"} \
@@ -56,8 +59,72 @@ book-serve: ## Serve the mdBook user guide locally with live reload
 insta-review: ## Review pending insta snapshots interactively (requires cargo-insta)
 	$(CARGO) insta review
 
-run-bookstore: ## Run the bookstore example application
-	$(CARGO) run -p bookstore
+run-bookstore: ## Run the seeded bookstore example server (no browser launch)
+	BIND_ADDR="$(DEV_HOST):$(DEV_PORT)" $(CARGO) run -p bookstore
+
+dev: ## Start the seeded bookstore dev server and open Swagger UI in your browser
+	@echo "Starting Bookstore dev server at $(DEV_URL)..."
+	@echo "  Swagger UI:    $(DEV_URL)/docs"
+	@echo "  OpenAPI JSON:  $(DEV_URL)/docs.json"
+	@echo "  Books JSON-LD: $(DEV_URL)/books"
+	@( \
+		for _ in $$(seq 1 120); do \
+			if curl -sf "$(DEV_URL)/docs.json" >/dev/null 2>&1; then \
+				if command -v open >/dev/null 2>&1; then \
+					open "$(DEV_URL)/docs"; \
+				elif command -v xdg-open >/dev/null 2>&1; then \
+					xdg-open "$(DEV_URL)/docs"; \
+				fi; \
+				break; \
+			fi; \
+			sleep 0.5; \
+		done \
+	) & \
+	WAITER_PID=$$!; \
+	trap 'kill $$WAITER_PID 2>/dev/null || true' EXIT INT TERM; \
+	BIND_ADDR="$(DEV_HOST):$(DEV_PORT)" $(CARGO) run -p bookstore
+
+dev-books: ## Start the seeded bookstore dev server and open /books JSON-LD in your browser
+	@echo "Starting Bookstore dev server at $(DEV_URL)..."
+	@( \
+		for _ in $$(seq 1 120); do \
+			if curl -sf "$(DEV_URL)/docs.json" >/dev/null 2>&1; then \
+				if command -v open >/dev/null 2>&1; then \
+					open "$(DEV_URL)/books"; \
+				elif command -v xdg-open >/dev/null 2>&1; then \
+					xdg-open "$(DEV_URL)/books"; \
+				fi; \
+				break; \
+			fi; \
+			sleep 0.5; \
+		done \
+	) & \
+	WAITER_PID=$$!; \
+	trap 'kill $$WAITER_PID 2>/dev/null || true' EXIT INT TERM; \
+	BIND_ADDR="$(DEV_HOST):$(DEV_PORT)" $(CARGO) run -p bookstore
+
+open-docs: ## Open Swagger UI for a running bookstore dev server
+	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/docs"; \
+	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/docs"; \
+	else echo "Open $(DEV_URL)/docs in your browser"; fi
+
+open-books: ## Open /books JSON-LD for a running bookstore dev server
+	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/books"; \
+	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/books"; \
+	else echo "Open $(DEV_URL)/books in your browser"; fi
+
+smoke-bookstore: ## Start bookstore briefly on port 3101, verify /books and /docs, and print response
+	@$(CARGO) build -p bookstore --quiet && \
+	BIND_ADDR="127.0.0.1:3101" ./target/debug/bookstore & \
+	PID=$$!; \
+	trap 'kill $$PID 2>/dev/null || true' EXIT; \
+	for _ in $$(seq 1 40); do \
+		if curl -sf "http://127.0.0.1:3101/docs.json" >/dev/null 2>&1; then break; fi; \
+		sleep 0.25; \
+	done; \
+	curl -sf -H "Accept: application/ld+json" "http://127.0.0.1:3101/books" | python3 -m json.tool; \
+	kill $$PID 2>/dev/null || true; \
+	wait $$PID 2>/dev/null || true
 
 msrv: ## Check workspace against MSRV toolchain (requires rustup toolchain $(MSRV))
 	$(CARGO) +$(MSRV) check --workspace --all-targets --all-features
