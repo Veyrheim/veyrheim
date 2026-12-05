@@ -1,11 +1,12 @@
-//! HTTP response builders emitting strictly formatted JSON-LD / Hydra responses, RFC 8288 Hydra
-//! `Link` headers, and RFC 9745 / RFC 8594 `Deprecation` & `Sunset` headers.
+//! HTTP response builders emitting strictly formatted JSON-LD / Hydra responses, RFC 8288 Hydra &
+//! Mercure `Link` headers, RFC 9745 / RFC 8594 `Deprecation` & `Sunset` headers, and RFC 9110 HTTP
+//! caching (`ETag`, `Cache-Control`, `Vary`, `Cache-Tags`, `304 Not Modified`).
 
 use axum::response::{IntoResponse, Response};
 use http::header::{CONTENT_LOCATION, CONTENT_TYPE, LINK, LOCATION};
-use http::{HeaderName, HeaderValue, StatusCode as HttpStatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode as HttpStatusCode};
 use serde_json::Value;
-use veyrheim_core::{ApiError, OperationMetadata, StatusCode};
+use veyrheim_core::{ApiError, CacheHeadersConfig, OperationMetadata, StatusCode};
 use veyrheim_jsonld::serialize_error;
 
 const JSONLD_CONTENT_TYPE_VALUE: &str = "application/ld+json; charset=utf-8";
@@ -25,6 +26,92 @@ pub fn jsonld_response(status: StatusCode, body: &Value) -> Response {
             "Failed to encode JSON-LD response: {err}"
         ))),
     }
+}
+
+/// Builds a JSON-LD HTTP response applying optional RFC 9110 caching headers (`ETag`,
+/// `Cache-Control`, `Vary`, `Cache-Tags`, conditional `304 Not Modified`) and an optional Mercure
+/// discovery `Link` header.
+pub fn cached_jsonld_response(
+    req_headers: &HeaderMap,
+    status: StatusCode,
+    body: &Value,
+    cache_cfg: Option<CacheHeadersConfig>,
+    mercure_link: Option<&HeaderValue>,
+) -> Response {
+    #[cfg(feature = "cache")]
+    if let Some(cfg) = cache_cfg {
+        return build_cached_response(req_headers, status, body, &cfg, mercure_link);
+    }
+
+    #[cfg(not(feature = "cache"))]
+    let _ = (req_headers, cache_cfg);
+
+    let mut resp = jsonld_response(status, body);
+    apply_link_header(&mut resp, mercure_link);
+    resp
+}
+
+#[cfg(feature = "cache")]
+fn build_cached_response(
+    req_headers: &HeaderMap,
+    status: StatusCode,
+    body: &Value,
+    cfg: &CacheHeadersConfig,
+    mercure_link: Option<&HeaderValue>,
+) -> Response {
+    use http::header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH, VARY};
+
+    let bytes = match serde_json::to_vec(body) {
+        Ok(b) => b,
+        Err(err) => {
+            return error_response(&ApiError::internal(format!(
+                "Failed to encode JSON-LD response: {err}"
+            )));
+        }
+    };
+
+    let etag = cfg
+        .etag
+        .then(|| veyrheim_cache::compute_strong_etag(&bytes));
+    let is_not_modified = etag.as_deref().is_some_and(|tag| {
+        req_headers
+            .get(IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|inm| veyrheim_cache::matches_if_none_match(inm, tag))
+    });
+
+    let mut resp = if is_not_modified {
+        HttpStatusCode::NOT_MODIFIED.into_response()
+    } else {
+        jsonld_bytes_response(status, bytes)
+    };
+
+    if let Some(tag) = etag
+        && let Ok(val) = HeaderValue::from_str(&tag)
+    {
+        resp.headers_mut().insert(ETAG, val);
+    }
+    if let Some(cc) = veyrheim_cache::format_cache_control(cfg)
+        && let Ok(val) = HeaderValue::from_str(&cc)
+    {
+        resp.headers_mut().insert(CACHE_CONTROL, val);
+    }
+    if let Some(vary) = veyrheim_cache::format_vary(cfg)
+        && let Ok(val) = HeaderValue::from_str(&vary)
+    {
+        resp.headers_mut().insert(VARY, val);
+    }
+    let tags = veyrheim_cache::extract_cache_tags(body);
+    if let Some(tags_str) = veyrheim_cache::format_cache_tags(&tags)
+        && let Ok(val) = HeaderValue::from_str(&tags_str)
+    {
+        resp.headers_mut().insert(
+            HeaderName::from_static(veyrheim_cache::CACHE_TAGS_HEADER),
+            val,
+        );
+    }
+    apply_link_header(&mut resp, mercure_link);
+    resp
 }
 
 /// Builds a JSON-LD HTTP response from pre-encoded UTF-8 JSON bytes.
@@ -58,12 +145,17 @@ pub fn no_content_response() -> Response {
     empty_response(StatusCode::NO_CONTENT)
 }
 
-/// Appends the RFC 8288 Hydra `Link` header (`rel="http://www.w3.org/ns/hydra/core#apiDocumentation"`)
-/// when configured.
-pub fn apply_hydra_link_header(resp: &mut Response, link_header: Option<&HeaderValue>) {
+/// Appends an RFC 8288 `Link` header (Hydra documentation or Mercure discovery) when configured.
+pub fn apply_link_header(resp: &mut Response, link_header: Option<&HeaderValue>) {
     if let Some(value) = link_header {
         resp.headers_mut().append(LINK, value.clone());
     }
+}
+
+/// Appends the RFC 8288 Hydra `Link` header (`rel="http://www.w3.org/ns/hydra/core#apiDocumentation"`)
+/// when configured.
+pub fn apply_hydra_link_header(resp: &mut Response, link_header: Option<&HeaderValue>) {
+    apply_link_header(resp, link_header);
 }
 
 /// Applies operation-level `Deprecation` and `Sunset` HTTP response headers when declared.

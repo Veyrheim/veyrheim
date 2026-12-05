@@ -46,9 +46,9 @@ scalar = ["openapi", "veyrheim-openapi/scalar", "veyrheim-axum?/scalar"]
 # Enables reusable SeaORM helpers for providers and processors.
 seaorm = ["dep:veyrheim-seaorm"]
 # Enables Mercure real-time publishing decorator.
-mercure = ["dep:veyrheim-mercure"]
+mercure = ["dep:veyrheim-mercure", "veyrheim-axum?/mercure"]
 # Enables HTTP caching and IRI invalidation.
-cache = ["dep:veyrheim-cache"]
+cache = ["dep:veyrheim-cache", "veyrheim-axum?/cache"]
 # Enables optional `inventory`-based resource auto-discovery.
 auto-discovery = ["veyrheim-core/auto-discovery", "veyrheim-axum?/auto-discovery"]
 # Enables testing client, assertions, and in-memory fakes.

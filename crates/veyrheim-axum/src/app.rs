@@ -11,9 +11,10 @@ use http::{HeaderMap, HeaderValue};
 use serde_json::Value;
 use thiserror::Error;
 use veyrheim_core::{
-    ApiResource, Authenticator, ErasedAuthenticator, ErasedCollectionProvider, ErasedItemProvider,
-    ErasedProcessor, HookRegistry, LifecycleHook, MissingBinding, ResolveOperations,
-    ResourceMetadata, SecurityEvaluator, SecurityVoter, StateRegistry, StatusCode,
+    ApiResource, Authenticator, CacheHeadersConfig, ErasedAuthenticator, ErasedCollectionProvider,
+    ErasedItemProvider, ErasedProcessor, HookRegistry, LifecycleHook, MissingBinding,
+    ResolveOperations, ResourceMetadata, SecurityEvaluator, SecurityVoter, StateRegistry,
+    StatusCode,
 };
 use veyrheim_jsonld::{
     ContextMode, HydraDocInfo, build_api_documentation,
@@ -27,10 +28,20 @@ use crate::handlers::{RuntimeConfig, mount_resource_operations};
 use crate::negotiation::{NegotiationConfig, check_accept};
 use crate::response::{finish, jsonld_bytes_response};
 
+struct GlobalProcessorHooks {
+    #[cfg(feature = "cache")]
+    cache_purger: Option<Arc<dyn veyrheim_cache::ErasedCachePurger>>,
+    #[cfg(feature = "mercure")]
+    mercure_publisher: Option<Arc<dyn veyrheim_mercure::ErasedMercurePublisher>>,
+    #[cfg(feature = "mercure")]
+    mercure_base_url: Option<String>,
+}
+
 type ResourceBinder = Box<
     dyn FnOnce(
         &StateRegistry,
         &DecoratorRegistry,
+        &GlobalProcessorHooks,
         &RuntimeConfig,
         &mut BTreeMap<String, MethodRouter>,
     ) -> Result<(), Vec<MissingBinding>>,
@@ -94,6 +105,15 @@ pub struct App {
     hooks: HookRegistry,
     negotiation: NegotiationConfig,
     context_mode: ContextMode,
+    default_cache_headers: Option<CacheHeadersConfig>,
+    #[cfg(feature = "cache")]
+    cache_purger: Option<Arc<dyn veyrheim_cache::ErasedCachePurger>>,
+    #[cfg(feature = "mercure")]
+    mercure_hub_url: Option<String>,
+    #[cfg(feature = "mercure")]
+    mercure_base_url: Option<String>,
+    #[cfg(feature = "mercure")]
+    mercure_publisher: Option<Arc<dyn veyrheim_mercure::ErasedMercurePublisher>>,
     entrypoint_path: Option<String>,
     hydra_docs_path: Option<String>,
     hydra_docs_info: Option<HydraDocInfo>,
@@ -126,6 +146,15 @@ impl App {
             hooks: HookRegistry::new(),
             negotiation: NegotiationConfig::default(),
             context_mode: ContextMode::default(),
+            default_cache_headers: None,
+            #[cfg(feature = "cache")]
+            cache_purger: None,
+            #[cfg(feature = "mercure")]
+            mercure_hub_url: None,
+            #[cfg(feature = "mercure")]
+            mercure_base_url: None,
+            #[cfg(feature = "mercure")]
+            mercure_publisher: None,
             entrypoint_path: Some("/".to_owned()),
             hydra_docs_path: None,
             hydra_docs_info: None,
@@ -252,13 +281,15 @@ impl App {
             return self;
         }
         self.resources.push(R::METADATA);
-        self.binders
-            .push(Box::new(|registry, decorators, runtime, routes| {
+        self.binders.push(Box::new(
+            |registry, decorators, global_hooks, runtime, routes| {
                 let mut resolved = R::resolve_operations(registry)?;
                 decorators.apply(&mut resolved);
+                apply_global_processor_hooks(&mut resolved, global_hooks, runtime.context_mode);
                 mount_resource_operations(resolved, runtime, routes);
                 Ok(())
-            }));
+            },
+        ));
         self
     }
 
@@ -293,6 +324,48 @@ impl App {
     #[must_use]
     pub const fn jsonld_context_mode(mut self, mode: ContextMode) -> Self {
         self.context_mode = mode;
+        self
+    }
+
+    /// Sets global default HTTP cache headers (`ETag`, `Cache-Control`, `Vary`, `Cache-Tags`)
+    /// applied to `GET` operations unless overridden on a resource or operation via `#[api(cache)]`.
+    #[cfg(feature = "cache")]
+    #[must_use]
+    pub const fn default_cache_headers(mut self, config: CacheHeadersConfig) -> Self {
+        self.default_cache_headers = Some(config);
+        self
+    }
+
+    /// Registers a [`veyrheim_cache::CachePurger`] (such as `VarnishBanPurger` or
+    /// `InMemoryCachePurger`) to invalidate canonical resource & collection IRIs automatically
+    /// after every write or delete operation.
+    #[cfg(feature = "cache")]
+    #[must_use]
+    pub fn cache_purger<P: veyrheim_cache::CachePurger>(mut self, purger: P) -> Self {
+        self.cache_purger = Some(Arc::new(purger));
+        self
+    }
+
+    /// Enables Mercure hub discovery (`Link: <hub_url>; rel="mercure"`) and automatic real-time
+    /// JSON-LD publishing for every resource declared with `#[api(mercure)]`.
+    #[cfg(feature = "mercure")]
+    #[must_use]
+    pub fn mercure<P: veyrheim_mercure::MercurePublisher>(
+        mut self,
+        hub_url: impl Into<String>,
+        publisher: P,
+    ) -> Self {
+        self.mercure_hub_url = Some(hub_url.into());
+        self.mercure_publisher = Some(Arc::new(publisher));
+        self
+    }
+
+    /// Configures an absolute origin prepended to relative resource IRIs when publishing Mercure
+    /// topics (for example `"https://api.example.com"`).
+    #[cfg(feature = "mercure")]
+    #[must_use]
+    pub fn mercure_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.mercure_base_url = Some(base_url.into());
         self
     }
 
@@ -370,22 +443,44 @@ impl App {
         let hydra_doc_info = self.resolve_hydra_doc_info(&hydra_docs_path);
         let hydra_link_header =
             HeaderValue::from_str(&build_hydra_link_header(&hydra_docs_path)).ok();
+        #[cfg(feature = "mercure")]
+        let mercure_link_header = self.mercure_hub_url.as_deref().and_then(|url| {
+            HeaderValue::from_str(&veyrheim_mercure::build_mercure_link_header(url)).ok()
+        });
+        #[cfg(not(feature = "mercure"))]
+        let mercure_link_header = None;
+
         let runtime = RuntimeConfig {
             negotiation: self.negotiation,
             context_mode: self.context_mode,
             hydra_link_header,
+            mercure_link_header,
+            default_cache_headers: self.default_cache_headers,
             authenticator: self.authenticator.clone(),
             security: self.security.clone(),
             hooks: self.hooks.clone(),
+        };
+
+        let global_hooks = GlobalProcessorHooks {
+            #[cfg(feature = "cache")]
+            cache_purger: self.cache_purger.clone(),
+            #[cfg(feature = "mercure")]
+            mercure_publisher: self.mercure_publisher.clone(),
+            #[cfg(feature = "mercure")]
+            mercure_base_url: self.mercure_base_url.clone(),
         };
 
         let mut route_table: BTreeMap<String, MethodRouter> = BTreeMap::new();
         let mut missing: Vec<MissingBinding> = Vec::new();
 
         for binder in std::mem::take(&mut self.binders) {
-            if let Err(mut errs) =
-                binder(&self.registry, &self.decorators, &runtime, &mut route_table)
-            {
+            if let Err(mut errs) = binder(
+                &self.registry,
+                &self.decorators,
+                &global_hooks,
+                &runtime,
+                &mut route_table,
+            ) {
                 missing.append(&mut errs);
             }
         }
@@ -526,6 +621,66 @@ impl App {
         {
             false
         }
+    }
+}
+
+fn apply_global_processor_hooks<R: ApiResource>(
+    resolved: &mut veyrheim_core::ResolvedResourceOperations<R>,
+    hooks: &GlobalProcessorHooks,
+    context_mode: ContextMode,
+) {
+    #[cfg(not(any(feature = "cache", feature = "mercure")))]
+    let _ = (resolved, hooks, context_mode);
+
+    #[cfg(any(feature = "cache", feature = "mercure"))]
+    for op in &mut resolved.operations {
+        let (veyrheim_core::ResolvedOperation::Post {
+            processor: processor_slot,
+            ..
+        }
+        | veyrheim_core::ResolvedOperation::Put {
+            processor: processor_slot,
+            ..
+        }
+        | veyrheim_core::ResolvedOperation::Patch {
+            processor: processor_slot,
+            ..
+        }
+        | veyrheim_core::ResolvedOperation::Delete {
+            processor: processor_slot,
+            ..
+        }) = op
+        else {
+            continue;
+        };
+
+        #[cfg(feature = "cache")]
+        if let Some(purger) = &hooks.cache_purger {
+            let inner = Arc::clone(processor_slot);
+            *processor_slot = Arc::new(veyrheim_cache::ErasedInvalidatingDecorator::new(
+                inner,
+                Arc::clone(purger),
+                false,
+            ));
+        }
+
+        #[cfg(feature = "mercure")]
+        if let Some(meta) = R::METADATA.mercure
+            && let Some(publisher) = &hooks.mercure_publisher
+        {
+            let mut options = veyrheim_mercure::MercureOptions::from_metadata(meta);
+            options.base_url.clone_from(&hooks.mercure_base_url);
+            options.context_mode = context_mode;
+            let inner = Arc::clone(processor_slot);
+            *processor_slot = Arc::new(veyrheim_mercure::ErasedMercureDecorator::new(
+                inner,
+                Arc::clone(publisher),
+                options,
+            ));
+        }
+
+        #[cfg(not(feature = "mercure"))]
+        let _ = context_mode;
     }
 }
 

@@ -14,7 +14,7 @@ use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use http::{HeaderMap, HeaderValue};
 use serde_json::Value;
 use veyrheim_core::{
-    ApiError, ApiResource, AuthRequest, CollectionContext, ErasedAuthenticator,
+    ApiError, ApiResource, AuthRequest, CacheHeadersConfig, CollectionContext, ErasedAuthenticator,
     ErasedCollectionProvider, ErasedItemProvider, ErasedProcessor,
     ErasedSubresourceCollectionProvider, HookEvent, HookRegistry, HookStage, ItemContext,
     OperationGuards, OperationMetadata, PaginationConfig, PaginationInput, Principal,
@@ -30,7 +30,10 @@ use crate::custom_handlers::{make_custom_route, make_typed_write_route};
 use crate::negotiation::{
     ExpectedContentType, NegotiationConfig, check_accept, check_content_type,
 };
-use crate::response::{created_jsonld_response, empty_response, finish_operation, jsonld_response};
+use crate::response::{
+    apply_link_header, cached_jsonld_response, created_jsonld_response, empty_response,
+    finish_operation, jsonld_response,
+};
 
 /// Boxed `Send` HTTP response future returned by generated Axum handlers.
 pub type BoxHandlerFuture = Pin<Box<dyn Future<Output = Response> + Send>>;
@@ -44,6 +47,10 @@ pub struct RuntimeConfig {
     pub context_mode: ContextMode,
     /// Pre-formatted RFC 8288 Hydra `Link` header (`</docs.jsonld>; rel="..."`).
     pub hydra_link_header: Option<HeaderValue>,
+    /// Pre-formatted RFC 8288 Mercure discovery `Link` header (`<hub_url>; rel="mercure"`).
+    pub mercure_link_header: Option<HeaderValue>,
+    /// Optional global default HTTP caching directives (overridden by resource/operation `cache`).
+    pub default_cache_headers: Option<CacheHeadersConfig>,
     /// Optional pluggable [`veyrheim_core::Authenticator`].
     pub authenticator: Option<Arc<dyn ErasedAuthenticator>>,
     /// Compiled security evaluator + registered [`veyrheim_core::SecurityVoter`]s.
@@ -359,7 +366,32 @@ async fn handle_get<R: ApiResource>(
         max_depth: None,
     };
     let body = serialize_item_with_options(&item, &options)?;
-    Ok(jsonld_response(metadata.status_code, &body))
+    let cache_cfg = effective_cache_headers(metadata, R::METADATA, runtime);
+    let mercure_link = mercure_link_for(R::METADATA, runtime);
+    Ok(cached_jsonld_response(
+        &headers,
+        metadata.status_code,
+        &body,
+        cache_cfg,
+        mercure_link,
+    ))
+}
+
+fn effective_cache_headers(
+    op: &OperationMetadata,
+    resource: &ResourceMetadata,
+    runtime: &RuntimeConfig,
+) -> Option<CacheHeadersConfig> {
+    op.cache_headers
+        .or(resource.cache_headers)
+        .or(runtime.default_cache_headers)
+}
+
+fn mercure_link_for<'a>(
+    resource: &ResourceMetadata,
+    runtime: &'a RuntimeConfig,
+) -> Option<&'a HeaderValue> {
+    resource.mercure.and(runtime.mercure_link_header.as_ref())
 }
 
 fn make_get_collection_handler<R: ApiResource>(
@@ -460,7 +492,15 @@ async fn handle_get_collection<R: ApiResource>(
         max_depth: None,
     };
     let body = serialize_collection_with_options(&page, R::METADATA.base_path, &query, &options)?;
-    Ok(jsonld_response(metadata.status_code, &body))
+    let cache_cfg = effective_cache_headers(metadata, R::METADATA, runtime);
+    let mercure_link = mercure_link_for(R::METADATA, runtime);
+    Ok(cached_jsonld_response(
+        &headers,
+        metadata.status_code,
+        &body,
+        cache_cfg,
+        mercure_link,
+    ))
 }
 
 fn make_subresource_collection_handler<R: ApiResource>(
@@ -577,7 +617,15 @@ async fn handle_subresource_collection<R: ApiResource>(
         max_depth: None,
     };
     let body = serialize_collection_with_options(&page, &resolved_iri, &query, &options)?;
-    Ok(jsonld_response(metadata.status_code, &body))
+    let cache_cfg = effective_cache_headers(metadata, R::METADATA, runtime);
+    let mercure_link = mercure_link_for(R::METADATA, runtime);
+    Ok(cached_jsonld_response(
+        &headers,
+        metadata.status_code,
+        &body,
+        cache_cfg,
+        mercure_link,
+    ))
 }
 
 fn resolve_uri_template(template: &str, params: &HashMap<String, String>) -> String {
@@ -700,18 +748,18 @@ async fn handle_post<R: ApiResource>(
         let iri = created.iri();
         let payload =
             serialize_secured_item(&created, metadata, user.as_ref(), None, runtime).await?;
-        Ok(created_jsonld_response(
-            metadata.status_code,
-            &iri,
-            &payload,
-        ))
+        let mut resp = created_jsonld_response(metadata.status_code, &iri, &payload);
+        apply_link_header(&mut resp, mercure_link_for(R::METADATA, runtime));
+        Ok(resp)
     } else {
         let status = if metadata.status_code == StatusCode::CREATED {
             StatusCode::NO_CONTENT
         } else {
             metadata.status_code
         };
-        Ok(empty_response(status))
+        let mut resp = empty_response(status);
+        apply_link_header(&mut resp, mercure_link_for(R::METADATA, runtime));
+        Ok(resp)
     }
 }
 
@@ -933,17 +981,19 @@ async fn encode_write_response<R: ApiResource>(
     user: Option<&Principal>,
     runtime: &RuntimeConfig,
 ) -> Result<Response, ApiError> {
-    if let Some(updated) = processed {
+    let mut resp = if let Some(updated) = processed {
         let payload = serialize_secured_item(&updated, metadata, user, None, runtime).await?;
-        Ok(jsonld_response(metadata.status_code, &payload))
+        jsonld_response(metadata.status_code, &payload)
     } else {
         let status = if metadata.status_code == StatusCode::OK {
             StatusCode::NO_CONTENT
         } else {
             metadata.status_code
         };
-        Ok(empty_response(status))
-    }
+        empty_response(status)
+    };
+    apply_link_header(&mut resp, mercure_link_for(R::METADATA, runtime));
+    Ok(resp)
 }
 
 fn make_delete_handler<R: ApiResource>(
