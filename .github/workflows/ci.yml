@@ -42,6 +42,44 @@ jobs:
       - run: cargo test --workspace --all-features
       - run: cargo test --workspace --no-default-features
 
+  test-databases:
+    name: Test Databases (SQLite, PostgreSQL, MySQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: veyrheim
+          POSTGRES_PASSWORD: veyrheim
+          POSTGRES_DB: veyrheim_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: veyrheim
+          MYSQL_DATABASE: veyrheim_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pveyrheim"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_POSTGRES_URL: postgres://veyrheim:veyrheim@127.0.0.1:5432/veyrheim_test
+      TEST_MYSQL_URL: mysql://root:veyrheim@127.0.0.1:3306/veyrheim_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --all-features -- --include-ignored
+
   msrv:
     name: MSRV (1.94.0)
     runs-on: ubuntu-latest

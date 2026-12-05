@@ -1,0 +1,27 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: veyrheim
+      POSTGRES_PASSWORD: veyrheim
+      POSTGRES_DB: veyrheim
+    ports:
+      - "${VEYRHEIM_PG_PORT:-54329}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U veyrheim"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: veyrheim
+      MYSQL_DATABASE: veyrheim
+    ports:
+      - "${VEYRHEIM_MYSQL_PORT:-33069}:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pveyrheim"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

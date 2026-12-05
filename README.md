@@ -83,12 +83,13 @@ Inside this repository, run the workspace binary with `make cli ARGS="..."`.
 Create a project, generate a resource, apply SQL migrations, inspect routes, start the dev server, and generate a TypeScript client:
 
 ```bash
-# Create a project with SQLite and a starter Product resource
-veyrheim new acme-api --resource Product --db sqlite
+# Create a project with SQLite (or pass --db postgres or --db mysql to include compose.yaml)
+veyrheim new acme-api --db sqlite
 cd acme-api
 
-# Generate an ORM-backed resource slice and apply SQL migrations
-veyrheim make:resource Article --orm --fields "title:String,views:i32,summary:Option<String>"
+# Generate an ORM-backed resource slice, diff the schema, and apply SQL migrations
+veyrheim make:resource Article --fields "title:String,views:i32,summary:Option<String>"
+veyrheim migrations:diff
 veyrheim migrations:migrate
 
 # Inspect mounted routes and start the dev server with hot reload
@@ -138,7 +139,8 @@ veyrheim/
 │   ├── veyrheim-test/      # In-process TestClient, JSON-LD/Hydra/Schema assertions, InMemoryStore and StaticFixtureProvider fakes
 │   └── veyrheim-cli/       # 41-command CLI console (publish = false, distributed as prebuilt binaries)
 ├── examples/
-│   └── bookstore/          # End-to-end reference API (ORM + non-SQL FeaturedQuote + JWT + HTTP caching)
+│   └── bookstore/          # Multi-driver reference API (.env + SQLite, PostgreSQL, and MySQL tests, non-SQL FeaturedQuote, JWT, HTTP caching)
+├── compose.yaml            # Local PostgreSQL 17 and MySQL 8.4 containers for multi-database tests
 └── docs/
     └── adr/                # Architecture Decision Records (ADRs 0001 to 0007)
 ```
@@ -172,6 +174,9 @@ Requires Rust 1.94+. Run `make help` to list all targets, including `fmt`, `inst
 ```bash
 make dev                  # Run the seeded bookstore dev server with hot reload
 make cli ARGS="list"      # Run the workspace veyrheim CLI
+make db-up                # Start local PostgreSQL 17 and MySQL 8.4 test containers
+make test-db              # Run workspace tests including PostgreSQL and MySQL suites
+make db-down              # Stop and remove local test database containers
 make lint                 # Check rustfmt, Clippy (-D warnings), and strict rustdoc
 make test                 # Run workspace tests with --all-features and --no-default-features
 make bench                # Run Criterion HTTP overhead benchmarks
