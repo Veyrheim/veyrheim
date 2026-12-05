@@ -4,7 +4,7 @@ expression: book_ctx
 ---
 {
   "@context": {
-    "@vocab": "/docs.jsonld#",
+    "@vocab": "/api/docs.jsonld#",
     "hydra": "http://www.w3.org/ns/hydra/core#",
     "id": "Book/id",
     "title": "https://schema.org/name",

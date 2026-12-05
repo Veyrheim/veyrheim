@@ -16,7 +16,7 @@ use self::provider::{AuthorCollectionProvider, AuthorItemProvider};
 #[garde(allow_unvalidated)]
 #[api(
     short_name = "Author",
-    path = "/authors",
+    path = "/api/authors",
     types = ["https://schema.org/Person"],
     description = "An author in the bookstore catalog.",
     pagination(items_per_page = 30, max_items_per_page = 100, client_items_per_page = true),

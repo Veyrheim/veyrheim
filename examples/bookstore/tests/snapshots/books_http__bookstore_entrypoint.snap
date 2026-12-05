@@ -3,12 +3,12 @@ source: examples/bookstore/tests/books_http.rs
 expression: entrypoint
 ---
 {
-  "@context": "/contexts/Entrypoint",
-  "@id": "/",
+  "@context": "/api/contexts/Entrypoint",
+  "@id": "/api",
   "@type": "Entrypoint",
-  "author": "/authors",
-  "book": "/books",
-  "review": "/reviews",
-  "bookStatus": "/book-statuses",
-  "featuredQuote": "/quotes"
+  "author": "/api/authors",
+  "book": "/api/books",
+  "review": "/api/reviews",
+  "bookStatus": "/api/book-statuses",
+  "featuredQuote": "/api/quotes"
 }

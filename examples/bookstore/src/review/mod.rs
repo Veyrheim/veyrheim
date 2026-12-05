@@ -20,7 +20,7 @@ use self::provider::{BookReviewsCollectionProvider, ReviewCollectionProvider, Re
 #[garde(allow_unvalidated)]
 #[api(
     short_name = "Review",
-    path = "/reviews",
+    path = "/api/reviews",
     types = ["https://schema.org/Review"],
     description = "A reader review for a book.",
     name_converter = "camel_case",
@@ -34,7 +34,7 @@ use self::provider::{BookReviewsCollectionProvider, ReviewCollectionProvider, Re
         delete(provider = ReviewItemProvider, processor = DeleteReviewProcessor),
         subresource(
             name = "book_reviews",
-            path = "/books/{book_id}/reviews",
+            path = "/api/books/{book_id}/reviews",
             uri_variables(book_id: Uuid),
             provider = BookReviewsCollectionProvider,
             summary = "Retrieve reviews for a specific book",

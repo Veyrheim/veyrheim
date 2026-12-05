@@ -12,7 +12,7 @@ use self::provider::{FeaturedQuoteCollectionProvider, FeaturedQuoteItemProvider}
 #[derive(ApiResource, Default, Clone, Debug)]
 #[api(
     short_name = "FeaturedQuote",
-    path = "/quotes",
+    path = "/api/quotes",
     types = ["https://schema.org/Quotation"],
     description = "Curated literary quotes served from a non-SQL in-memory provider.",
     operations(

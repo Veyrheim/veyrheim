@@ -107,9 +107,9 @@ async fn bookstore_http_caching_304_live_mercure_and_varnish_ban_over_real_http(
     let (base, api_server) = spawn_realtime_bookstore(&hub_url, varnish_url).await;
     let client = Client::new();
 
-    // 1. GET /books emits Cache-Control, Vary, ETag, Cache-Tags, and both Hydra + Mercure Link
+    // 1. GET /api/books emits Cache-Control, Vary, ETag, Cache-Tags, and both Hydra + Mercure Link
     let resp = client
-        .get(format!("{base}/books"))
+        .get(format!("{base}/api/books"))
         .header(ACCEPT, "application/ld+json")
         .send()
         .await
@@ -128,8 +128,8 @@ async fn bookstore_http_caching_304_live_mercure_and_varnish_ban_over_real_http(
     );
     assert_eq!(resp.headers().get(VARY).unwrap(), "Accept, Authorization");
     let cache_tags = resp.headers().get("cache-tags").unwrap().to_str().unwrap();
-    assert!(cache_tags.contains("/books"));
-    assert!(cache_tags.contains("/authors/"));
+    assert!(cache_tags.contains("/api/books"));
+    assert!(cache_tags.contains("/api/authors/"));
     let links: Vec<&str> = resp
         .headers()
         .get_all(LINK)
@@ -148,9 +148,9 @@ async fn bookstore_http_caching_304_live_mercure_and_varnish_ban_over_real_http(
         .unwrap()
         .to_owned();
 
-    // 2. Conditional GET /books with If-None-Match -> 304 Not Modified
+    // 2. Conditional GET /api/books with If-None-Match -> 304 Not Modified
     let resp = client
-        .get(format!("{base}/books"))
+        .get(format!("{base}/api/books"))
         .header(ACCEPT, "application/ld+json")
         .header(IF_NONE_MATCH, &col_etag)
         .send()
@@ -158,7 +158,7 @@ async fn bookstore_http_caching_304_live_mercure_and_varnish_ban_over_real_http(
         .expect("304");
     assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
 
-    // 3. PATCH /books/{id} publishes to live HTTP Mercure hub AND sends Varnish BAN
+    // 3. PATCH /api/books/{id} publishes to live HTTP Mercure hub AND sends Varnish BAN
     let resp = client
         .patch(format!("{base}{dune_iri}"))
         .header(ACCEPT, "application/ld+json")
@@ -179,13 +179,13 @@ async fn bookstore_http_caching_304_live_mercure_and_varnish_ban_over_real_http(
         let bans = ban_calls.lock().expect("lock");
         assert_eq!(bans.len(), 1);
         assert_eq!(bans[0].0, "BAN");
-        assert!(bans[0].1.contains("/books"));
+        assert!(bans[0].1.contains("/api/books"));
         assert!(bans[0].1.contains(&dune_iri));
     }
 
-    // 4. Subsequent GET /books with stale ETag returns 200 OK + fresh ETag
+    // 4. Subsequent GET /api/books with stale ETag returns 200 OK + fresh ETag
     let resp = client
-        .get(format!("{base}/books"))
+        .get(format!("{base}/api/books"))
         .header(ACCEPT, "application/ld+json")
         .header(IF_NONE_MATCH, &col_etag)
         .send()

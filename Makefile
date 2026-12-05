@@ -24,22 +24,23 @@ help: ## Show available make targets grouped by category
 
 ##@ Development (Bookstore)
 
-dev: ## Start the seeded bookstore dev server and open Swagger UI in your browser
+dev: ## Start the seeded bookstore dev server and open the landing page in your browser
 	@echo "Starting Bookstore dev server at $(DEV_URL)..."
-	@echo "  Entrypoint:    $(DEV_URL)/"
-	@echo "  Hydra Docs:    $(DEV_URL)/docs.jsonld"
-	@echo "  Swagger UI:    $(DEV_URL)/docs"
-	@echo "  ReDoc UI:      $(DEV_URL)/redoc"
-	@echo "  Scalar UI:     $(DEV_URL)/scalar"
-	@echo "  OpenAPI JSON:  $(DEV_URL)/docs.json"
-	@echo "  Books JSON-LD: $(DEV_URL)/books"
+	@echo "  Landing Page:  $(DEV_URL)/"
+	@echo "  Entrypoint:    $(DEV_URL)/api"
+	@echo "  Hydra Docs:    $(DEV_URL)/api/docs.jsonld"
+	@echo "  Swagger UI:    $(DEV_URL)/api/docs"
+	@echo "  ReDoc UI:      $(DEV_URL)/api/redoc"
+	@echo "  Scalar UI:     $(DEV_URL)/api/scalar"
+	@echo "  OpenAPI JSON:  $(DEV_URL)/api/docs.json"
+	@echo "  Books JSON-LD: $(DEV_URL)/api/books"
 	@( \
 		for _ in $$(seq 1 120); do \
-			if curl -sf "$(DEV_URL)/docs.json" >/dev/null 2>&1; then \
+			if curl -sf "$(DEV_URL)/api/docs.json" >/dev/null 2>&1; then \
 				if command -v open >/dev/null 2>&1; then \
-					open "$(DEV_URL)/docs"; \
+					open "$(DEV_URL)/"; \
 				elif command -v xdg-open >/dev/null 2>&1; then \
-					xdg-open "$(DEV_URL)/docs"; \
+					xdg-open "$(DEV_URL)/"; \
 				fi; \
 				break; \
 			fi; \
@@ -50,15 +51,15 @@ dev: ## Start the seeded bookstore dev server and open Swagger UI in your browse
 	trap 'kill $$WAITER_PID 2>/dev/null || true' EXIT INT TERM; \
 	BIND_ADDR="$(DEV_HOST):$(DEV_PORT)" $(CARGO) run -p bookstore
 
-dev-books: ## Start the seeded bookstore dev server and open /books JSON-LD in your browser
+dev-books: ## Start the seeded bookstore dev server and open /api/books JSON-LD in your browser
 	@echo "Starting Bookstore dev server at $(DEV_URL)..."
 	@( \
 		for _ in $$(seq 1 120); do \
-			if curl -sf "$(DEV_URL)/docs.json" >/dev/null 2>&1; then \
+			if curl -sf "$(DEV_URL)/api/docs.json" >/dev/null 2>&1; then \
 				if command -v open >/dev/null 2>&1; then \
-					open "$(DEV_URL)/books"; \
+					open "$(DEV_URL)/api/books"; \
 				elif command -v xdg-open >/dev/null 2>&1; then \
-					xdg-open "$(DEV_URL)/books"; \
+					xdg-open "$(DEV_URL)/api/books"; \
 				fi; \
 				break; \
 			fi; \
@@ -73,35 +74,35 @@ run-bookstore: ## Run the seeded bookstore example server (no browser launch)
 	BIND_ADDR="$(DEV_HOST):$(DEV_PORT)" $(CARGO) run -p bookstore
 
 open-docs: ## Open Swagger UI for a running bookstore dev server
-	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/docs"; \
-	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/docs"; \
-	else echo "Open $(DEV_URL)/docs in your browser"; fi
+	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/api/docs"; \
+	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/api/docs"; \
+	else echo "Open $(DEV_URL)/api/docs in your browser"; fi
 
 open-redoc: ## Open ReDoc UI for a running bookstore dev server
-	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/redoc"; \
-	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/redoc"; \
-	else echo "Open $(DEV_URL)/redoc in your browser"; fi
+	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/api/redoc"; \
+	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/api/redoc"; \
+	else echo "Open $(DEV_URL)/api/redoc in your browser"; fi
 
 open-scalar: ## Open Scalar UI for a running bookstore dev server
-	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/scalar"; \
-	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/scalar"; \
-	else echo "Open $(DEV_URL)/scalar in your browser"; fi
+	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/api/scalar"; \
+	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/api/scalar"; \
+	else echo "Open $(DEV_URL)/api/scalar in your browser"; fi
 
-open-books: ## Open /books JSON-LD for a running bookstore dev server
-	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/books"; \
-	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/books"; \
-	else echo "Open $(DEV_URL)/books in your browser"; fi
+open-books: ## Open /api/books JSON-LD for a running bookstore dev server
+	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/api/books"; \
+	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/api/books"; \
+	else echo "Open $(DEV_URL)/api/books in your browser"; fi
 
-smoke-bookstore: ## Start bookstore briefly on port 3101, verify /books and /docs, and print response
+smoke-bookstore: ## Start bookstore briefly on port 3101, verify / and /api/books, and print response
 	@$(CARGO) build -p bookstore --quiet
 	@BIND_ADDR="127.0.0.1:3101" ./target/debug/bookstore >/dev/null 2>&1 & \
 	PID=$$!; \
 	trap 'kill $$PID 2>/dev/null || true' EXIT; \
 	for _ in $$(seq 1 40); do \
-		if curl -sf "http://127.0.0.1:3101/docs.json" >/dev/null 2>&1; then break; fi; \
+		if curl -sf "http://127.0.0.1:3101/api/docs.json" >/dev/null 2>&1; then break; fi; \
 		sleep 0.25; \
 	done; \
-	curl -sf -H "Accept: application/ld+json" "http://127.0.0.1:3101/books" | python3 -m json.tool; \
+	curl -sf -H "Accept: application/ld+json" "http://127.0.0.1:3101/api/books" | python3 -m json.tool; \
 	kill $$PID 2>/dev/null || true; \
 	wait $$PID 2>/dev/null || true
 

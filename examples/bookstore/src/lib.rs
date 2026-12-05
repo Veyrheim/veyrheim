@@ -222,6 +222,7 @@ where
 
 fn base_app_builder(db: &DatabaseConnection, jwt_secret: impl Into<String>) -> App {
     App::new()
+        .prefix("/api")
         .authenticator(JwtAuthenticator::new(jwt_secret))
         .hook(TracingLifecycleHook)
         .state(db.clone())

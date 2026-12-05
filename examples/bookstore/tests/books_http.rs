@@ -48,11 +48,16 @@ async fn post_jsonld(client: &Client, url: &str, payload: Value) -> reqwest::Res
 }
 
 async fn create_author(client: &Client, base: &str, name: &str) -> (Uuid, String) {
-    let resp = post_jsonld(client, &format!("{base}/authors"), json!({ "name": name })).await;
+    let resp = post_jsonld(
+        client,
+        &format!("{base}/api/authors"),
+        json!({ "name": name }),
+    )
+    .await;
     assert_eq!(resp.status(), StatusCode::CREATED);
     let body: Value = resp.json().await.expect("json");
     let id = assert_uuid_v7(body["id"].as_str().expect("author uuid"));
-    (id, format!("/authors/{id}"))
+    (id, format!("/api/authors/{id}"))
 }
 
 #[tokio::test]
@@ -61,10 +66,10 @@ async fn book_crud_put_patch_and_iri_validation_over_real_http() {
     let client = Client::new();
     let (_, author_iri) = create_author(&client, &base, "Frank Herbert").await;
 
-    // 1. POST /books -> 201 Created with UUID v7 primary key + Location + Content-Location
+    // 1. POST /api/books -> 201 Created with UUID v7 primary key + Location + Content-Location
     let resp = post_jsonld(
         &client,
-        &format!("{base}/books"),
+        &format!("{base}/api/books"),
         json!({
             "title": "Dune",
             "price": "19.99",
@@ -96,7 +101,7 @@ async fn book_crud_put_patch_and_iri_validation_over_real_http() {
 
     let created: Value = resp.json().await.expect("json");
     let book_id = assert_uuid_v7(created["id"].as_str().expect("book uuid"));
-    let expected_iri = format!("/books/{book_id}");
+    let expected_iri = format!("/api/books/{book_id}");
     assert_eq!(location, expected_iri);
     assert_eq!(content_location, expected_iri);
     assert_eq!(created["@id"], expected_iri);
@@ -104,14 +109,14 @@ async fn book_crud_put_patch_and_iri_validation_over_real_http() {
 
     insta::assert_json_snapshot!("bookstore_created_book", created, {
         ".id" => "[uuid-v7]",
-        ".author" => "/authors/[uuid-v7]",
+        ".author" => "/api/authors/[uuid-v7]",
         ".published_at" => "[timestamp]",
-        r#"["@id"]"# => "/books/[uuid-v7]",
+        r#"["@id"]"# => "/api/books/[uuid-v7]",
     });
 
-    // 2. PATCH /books/{uuid} updates price and clears nullable summary
+    // 2. PATCH /api/books/{uuid} updates price and clears nullable summary
     let resp = client
-        .patch(format!("{base}/books/{book_id}"))
+        .patch(format!("{base}/api/books/{book_id}"))
         .header(ACCEPT, "application/ld+json")
         .header(CONTENT_TYPE, "application/merge-patch+json")
         .body(r#"{"price": "24.99", "summary": null}"#)
@@ -124,10 +129,10 @@ async fn book_crud_put_patch_and_iri_validation_over_real_http() {
     assert_eq!(patched["summary"], Value::Null);
     assert_eq!(patched["title"], "Dune");
 
-    // 3. PUT /books/{uuid} replaces all writable fields while preserving id and published_at
+    // 3. PUT /api/books/{uuid} replaces all writable fields while preserving id and published_at
     let original_published_at = patched["published_at"].clone();
     let resp = client
-        .put(format!("{base}/books/{book_id}"))
+        .put(format!("{base}/api/books/{book_id}"))
         .header(ACCEPT, "application/ld+json")
         .header(CONTENT_TYPE, "application/ld+json")
         .body(
@@ -149,16 +154,16 @@ async fn book_crud_put_patch_and_iri_validation_over_real_http() {
     assert_eq!(replaced["title"], "Dune (Collector Edition)");
     assert_eq!(replaced["published_at"], original_published_at);
 
-    // 4. DELETE /books/{uuid} -> 204, then GET -> 404
+    // 4. DELETE /api/books/{uuid} -> 204, then GET -> 404
     let resp = client
-        .delete(format!("{base}/books/{book_id}"))
+        .delete(format!("{base}/api/books/{book_id}"))
         .send()
         .await
         .expect("delete");
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
 
     let resp = client
-        .get(format!("{base}/books/{book_id}"))
+        .get(format!("{base}/api/books/{book_id}"))
         .header(ACCEPT, "application/ld+json")
         .send()
         .await
@@ -196,7 +201,7 @@ async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_ht
     ] {
         let resp = post_jsonld(
             &client,
-            &format!("{base}/books"),
+            &format!("{base}/api/books"),
             json!({
                 "title": title,
                 "price": price,
@@ -211,7 +216,7 @@ async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_ht
 
     // 1. Paginated collection with hydra:search & query-preserving hydra:view
     let collection: Value = client
-        .get(format!("{base}/books?page=1&itemsPerPage=2"))
+        .get(format!("{base}/api/books?page=1&itemsPerPage=2"))
         .header(ACCEPT, "application/ld+json")
         .send()
         .await
@@ -221,15 +226,15 @@ async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_ht
         .expect("json");
     insta::assert_json_snapshot!("bookstore_books_collection_page1", collection, {
         r#"["hydra:member"][].id"# => "[uuid-v7]",
-        r#"["hydra:member"][].author"# => "/authors/[uuid-v7]",
+        r#"["hydra:member"][].author"# => "/api/authors/[uuid-v7]",
         r#"["hydra:member"][].published_at"# => "[timestamp]",
-        r#"["hydra:member"][]["@id"]"# => "/books/[uuid-v7]",
+        r#"["hydra:member"][]["@id"]"# => "/api/books/[uuid-v7]",
     });
 
     // 2. Exhaustive filters: related author.name + range + exists + sparse fieldset + order
     let filtered: Value = client
         .get(format!(
-            "{base}/books?author.name=herbert&price[gte]=15&exists[summary]=true&properties[]=title&properties[]=price"
+            "{base}/api/books?author.name=herbert&price[gte]=15&exists[summary]=true&properties[]=title&properties[]=price"
         ))
         .header(ACCEPT, "application/ld+json")
         .send()
@@ -244,9 +249,9 @@ async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_ht
     assert_eq!(member["price"], "19.99");
     assert!(!member.contains_key("published_year"));
 
-    // 3. Subresource /authors/{author_id}/books
+    // 3. Subresource /api/authors/{author_id}/books
     let author_books: Value = client
-        .get(format!("{base}/authors/{herbert_id}/books"))
+        .get(format!("{base}/api/authors/{herbert_id}/books"))
         .header(ACCEPT, "application/ld+json")
         .send()
         .await
@@ -254,13 +259,16 @@ async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_ht
         .json()
         .await
         .expect("json");
-    assert_eq!(author_books["@id"], format!("/authors/{herbert_id}/books"));
+    assert_eq!(
+        author_books["@id"],
+        format!("/api/authors/{herbert_id}/books")
+    );
     assert_eq!(author_books["hydra:totalItems"], 1);
     assert_eq!(author_books["hydra:member"][0]["title"], "Dune");
 
     // 4. Partial pagination omits hydra:totalItems
     let partial: Value = client
-        .get(format!("{base}/books?partial=true&itemsPerPage=2"))
+        .get(format!("{base}/api/books?partial=true&itemsPerPage=2"))
         .send()
         .await
         .expect("partial")
@@ -281,7 +289,7 @@ async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
 
     let book_resp = post_jsonld(
         &client,
-        &format!("{base}/books"),
+        &format!("{base}/api/books"),
         json!({
             "title": "Dune",
             "price": "19.99",
@@ -297,9 +305,9 @@ async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
     // Reviews use camelCase and embed Book inline on POST & GET item
     let resp = post_jsonld(
         &client,
-        &format!("{base}/reviews"),
+        &format!("{base}/api/reviews"),
         json!({
-            "book": format!("/books/{dune_id}"),
+            "book": format!("/api/books/{dune_id}"),
             "reviewerName": "Alice",
             "rating": 5,
             "comment": "Masterpiece"
@@ -309,7 +317,7 @@ async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
     assert_eq!(resp.status(), StatusCode::CREATED);
     let review: Value = resp.json().await.expect("json");
     assert_eq!(review["reviewerName"], "Alice");
-    assert_eq!(review["book"]["@id"], format!("/books/{dune_id}"));
+    assert_eq!(review["book"]["@id"], format!("/api/books/{dune_id}"));
     assert_eq!(review["book"]["title"], "Dune");
 
     // Verify JSON keys preserve struct declaration order (not alphabetical)
@@ -334,9 +342,9 @@ async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
         ]
     );
 
-    // Subresource /books/{book_id}/reviews
+    // Subresource /api/books/{book_id}/reviews
     let book_reviews: Value = client
-        .get(format!("{base}/books/{dune_id}/reviews"))
+        .get(format!("{base}/api/books/{dune_id}/reviews"))
         .send()
         .await
         .expect("book reviews")
@@ -357,12 +365,12 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
     // 1. Foreign IRI in write payload -> 400 Bad Request
     let resp = post_jsonld(
         &client,
-        &format!("{base}/books"),
+        &format!("{base}/api/books"),
         json!({
             "title": "Dune",
             "price": "19.99",
             "published_year": 1965,
-            "author": format!("/books/{}", Uuid::now_v7())
+            "author": format!("/api/books/{}", Uuid::now_v7())
         }),
     )
     .await;
@@ -371,12 +379,12 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
     // 2. Valid IRI route pointing to non-existent author -> 422 ConstraintViolation from processor
     let resp = post_jsonld(
         &client,
-        &format!("{base}/books"),
+        &format!("{base}/api/books"),
         json!({
             "title": "Dune",
             "price": "19.99",
             "published_year": 1965,
-            "author": format!("/authors/{}", Uuid::now_v7())
+            "author": format!("/api/authors/{}", Uuid::now_v7())
         }),
     )
     .await;
@@ -388,7 +396,7 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
     // 3. Garde validation failure (empty title + negative price) -> 422 ConstraintViolation
     let resp = post_jsonld(
         &client,
-        &format!("{base}/books"),
+        &format!("{base}/api/books"),
         json!({
             "title": "",
             "price": "-5.00",
@@ -404,7 +412,7 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
 
     // 4. Strict Accept / Content-Type negotiation & browser Accept header
     let resp = client
-        .get(format!("{base}/books"))
+        .get(format!("{base}/api/books"))
         .header(ACCEPT, "application/xml")
         .send()
         .await
@@ -412,7 +420,7 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
     assert_eq!(resp.status(), StatusCode::NOT_ACCEPTABLE);
 
     let resp = client
-        .get(format!("{base}/books"))
+        .get(format!("{base}/api/books"))
         .header(
             ACCEPT,
             "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -424,7 +432,7 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
 
     // 5. OpenAPI 3.1 JSON & Swagger UI
     let spec: Value = client
-        .get(format!("{base}/docs.json"))
+        .get(format!("{base}/api/docs.json"))
         .send()
         .await
         .expect("openapi")
@@ -432,12 +440,12 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
         .await
         .expect("json");
     assert_eq!(spec["openapi"], "3.1.0");
-    assert!(spec["paths"]["/authors/{author_id}/books"]["get"].is_object());
-    assert!(spec["paths"]["/books/{id}"]["put"].is_object());
-    assert!(spec["paths"]["/books/{book_id}/reviews"]["get"].is_object());
+    assert!(spec["paths"]["/api/authors/{author_id}/books"]["get"].is_object());
+    assert!(spec["paths"]["/api/books/{id}"]["put"].is_object());
+    assert!(spec["paths"]["/api/books/{book_id}/reviews"]["get"].is_object());
 
     let resp = client
-        .get(format!("{base}/docs"))
+        .get(format!("{base}/api/docs"))
         .send()
         .await
         .expect("docs");
@@ -466,42 +474,43 @@ async fn get_jsonld(client: &Client, url: &str) -> reqwest::Response {
 async fn hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http() {
     let (base, server) = spawn_bookstore().await;
     let client = Client::new();
-    let expected_link = r#"</docs.jsonld>; rel="http://www.w3.org/ns/hydra/core#apiDocumentation""#;
+    let expected_link =
+        r#"</api/docs.jsonld>; rel="http://www.w3.org/ns/hydra/core#apiDocumentation""#;
 
-    // 1. Hydra Entrypoint at GET /
-    let resp = get_jsonld(&client, &format!("{base}/")).await;
+    // 1. Hydra Entrypoint at GET /api
+    let resp = get_jsonld(&client, &format!("{base}/api")).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
     let entrypoint: Value = resp.json().await.expect("json");
     insta::assert_json_snapshot!("bookstore_entrypoint", entrypoint);
 
     // 2. External @context documents
-    let resp = get_jsonld(&client, &format!("{base}/contexts/Book")).await;
+    let resp = get_jsonld(&client, &format!("{base}/api/contexts/Book")).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
     let book_ctx: Value = resp.json().await.expect("json");
     insta::assert_json_snapshot!("bookstore_context_book", book_ctx);
 
     for path in [
-        "/contexts/Entrypoint",
-        "/contexts/Author",
-        "/contexts/Review",
-        "/contexts/Error",
-        "/contexts/ConstraintViolation",
+        "/api/contexts/Entrypoint",
+        "/api/contexts/Author",
+        "/api/contexts/Review",
+        "/api/contexts/Error",
+        "/api/contexts/ConstraintViolation",
     ] {
         let resp = get_jsonld(&client, &format!("{base}{path}")).await;
         assert_eq!(resp.status(), StatusCode::OK, "GET {path}");
         assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
     }
 
-    // 3. Hydra ApiDocumentation at GET /docs.jsonld
-    let resp = get_jsonld(&client, &format!("{base}/docs.jsonld")).await;
+    // 3. Hydra ApiDocumentation at GET /api/docs.jsonld
+    let resp = get_jsonld(&client, &format!("{base}/api/docs.jsonld")).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
     let hydra_docs: Value = resp.json().await.expect("json");
     assert_eq!(hydra_docs["@type"], "hydra:ApiDocumentation");
     assert_eq!(hydra_docs["hydra:title"], "Bookstore API");
-    assert_eq!(hydra_docs["hydra:entrypoint"], "/");
+    assert_eq!(hydra_docs["hydra:entrypoint"], "/api");
     let class_titles: Vec<&str> = hydra_docs["hydra:supportedClass"]
         .as_array()
         .unwrap()
@@ -513,13 +522,13 @@ async fn hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http() {
     }
 
     // 4. Collection endpoint carries Hydra Link header
-    let resp = get_jsonld(&client, &format!("{base}/books")).await;
+    let resp = get_jsonld(&client, &format!("{base}/api/books")).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
 
     // 5. JSON Schema Draft 2020-12 endpoint
     let resp = client
-        .get(format!("{base}/schemas/Book.json"))
+        .get(format!("{base}/api/schemas/Book.json"))
         .send()
         .await
         .expect("book schema");
@@ -533,10 +542,11 @@ async fn hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http() {
         schema["$schema"],
         "https://json-schema.org/draft/2020-12/schema"
     );
+    assert_eq!(schema["$id"], "/api/schemas/Book.json");
     assert_eq!(schema["title"], "Book.jsonld");
 
     // 6. ReDoc & Scalar UIs served alongside Swagger UI
-    for (path, needle) in [("/redoc", "redoc"), ("/scalar", "scalar")] {
+    for (path, needle) in [("/api/redoc", "redoc"), ("/api/scalar", "scalar")] {
         let resp = client
             .get(format!("{base}{path}"))
             .send()

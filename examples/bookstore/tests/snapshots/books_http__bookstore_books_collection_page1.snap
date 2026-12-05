@@ -3,44 +3,44 @@ source: examples/bookstore/tests/books_http.rs
 expression: collection
 ---
 {
-  "@context": "/contexts/Book",
-  "@id": "/books",
+  "@context": "/api/contexts/Book",
+  "@id": "/api/books",
   "@type": "hydra:Collection",
   "hydra:totalItems": 3,
   "hydra:member": [
     {
-      "@id": "/books/[uuid-v7]",
+      "@id": "/api/books/[uuid-v7]",
       "@type": "https://schema.org/Book",
       "id": "[uuid-v7]",
       "title": "Dune",
       "price": "19.99",
       "summary": "Desert planet epic",
       "published_year": 1965,
-      "author": "/authors/[uuid-v7]",
+      "author": "/api/authors/[uuid-v7]",
       "published_at": "[timestamp]"
     },
     {
-      "@id": "/books/[uuid-v7]",
+      "@id": "/api/books/[uuid-v7]",
       "@type": "https://schema.org/Book",
       "id": "[uuid-v7]",
       "title": "Foundation",
       "price": "15.5",
       "summary": "Galactic Empire",
       "published_year": 1951,
-      "author": "/authors/[uuid-v7]",
+      "author": "/api/authors/[uuid-v7]",
       "published_at": "[timestamp]"
     }
   ],
   "hydra:view": {
-    "@id": "/books?itemsPerPage=2&page=1",
+    "@id": "/api/books?itemsPerPage=2&page=1",
     "@type": "hydra:PartialCollectionView",
-    "hydra:first": "/books?itemsPerPage=2&page=1",
-    "hydra:last": "/books?itemsPerPage=2&page=2",
-    "hydra:next": "/books?itemsPerPage=2&page=2"
+    "hydra:first": "/api/books?itemsPerPage=2&page=1",
+    "hydra:last": "/api/books?itemsPerPage=2&page=2",
+    "hydra:next": "/api/books?itemsPerPage=2&page=2"
   },
   "hydra:search": {
     "@type": "hydra:IriTemplate",
-    "hydra:template": "/books{?order[title],title,order[price],price[gt],price[gte],price[lt],price[lte],price[between],exists[summary],order[published_year],published_year,author,order[published_at],published_at[before],published_at[strictly_before],published_at[after],published_at[strictly_after],author.name,properties[]}",
+    "hydra:template": "/api/books{?order[title],title,order[price],price[gt],price[gte],price[lt],price[lte],price[between],exists[summary],order[published_year],published_year,author,order[published_at],published_at[before],published_at[strictly_before],published_at[after],published_at[strictly_after],author.name,properties[]}",
     "hydra:variableRepresentation": "hydra:BasicRepresentation",
     "hydra:mapping": [
       {

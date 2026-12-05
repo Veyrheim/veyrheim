@@ -1,4 +1,4 @@
-//! Read-only enum API resource (`GET /book-statuses` and `GET /book-statuses/{id}`).
+//! Read-only enum API resource (`GET /api/book-statuses` and `GET /api/book-statuses/{id}`).
 
 use veyrheim::ApiResource;
 
@@ -7,7 +7,7 @@ use veyrheim::ApiResource;
 #[derive(ApiResource, Clone, Copy, Debug, PartialEq, Eq)]
 #[api(
     short_name = "BookStatus",
-    path = "/book-statuses",
+    path = "/api/book-statuses",
     description = "Available catalog publication statuses."
 )]
 pub enum BookStatus {

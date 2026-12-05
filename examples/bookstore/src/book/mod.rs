@@ -26,7 +26,7 @@ use self::provider::{AuthorBooksCollectionProvider, BookCollectionProvider, Book
 #[garde(allow_unvalidated)]
 #[api(
     short_name = "Book",
-    path = "/books",
+    path = "/api/books",
     types = ["https://schema.org/Book"],
     description = "A book available in the bookstore catalog.",
     mercure,
@@ -57,7 +57,7 @@ use self::provider::{AuthorBooksCollectionProvider, BookCollectionProvider, Book
         delete(provider = BookItemProvider, processor = DeleteBookProcessor),
         subresource(
             name = "author_books",
-            path = "/authors/{author_id}/books",
+            path = "/api/authors/{author_id}/books",
             uri_variables(author_id: Uuid),
             provider = AuthorBooksCollectionProvider,
             summary = "Retrieve books written by a specific author",
@@ -65,7 +65,7 @@ use self::provider::{AuthorBooksCollectionProvider, BookCollectionProvider, Book
         custom(
             name = "apply_discount",
             method = "POST",
-            path = "/books/{id}/discount",
+            path = "/api/books/{id}/discount",
             provider = BookItemProvider,
             processor = ApplyBookDiscountProcessor,
             input = DiscountInput,

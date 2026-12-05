@@ -17,19 +17,20 @@ async fn main() -> Result<()> {
 
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".to_owned());
     let listener = TcpListener::bind(&addr).await?;
-    tracing::info!("Bookstore API listening on http://{addr}");
-    tracing::info!("Entrypoint:      http://{addr}/");
-    tracing::info!("Hydra Docs:      http://{addr}/docs.jsonld");
-    tracing::info!("Swagger UI:      http://{addr}/docs");
-    tracing::info!("ReDoc UI:        http://{addr}/redoc");
-    tracing::info!("Scalar UI:       http://{addr}/scalar");
-    tracing::info!("OpenAPI JSON:    http://{addr}/docs.json");
-    tracing::info!("Book Schema:     http://{addr}/schemas/Book.json");
-    tracing::info!("Authors JSON-LD: http://{addr}/authors");
-    tracing::info!("Books JSON-LD:   http://{addr}/books");
-    tracing::info!("Reviews JSON-LD: http://{addr}/reviews");
-    tracing::info!("Book Statuses:   http://{addr}/book-statuses");
-    tracing::info!("Quotes (no SQL): http://{addr}/quotes");
+    tracing::info!("Bookstore listening on http://{addr}");
+    tracing::info!("Landing Page:    http://{addr}/");
+    tracing::info!("API Entrypoint:  http://{addr}/api");
+    tracing::info!("Hydra Docs:      http://{addr}/api/docs.jsonld");
+    tracing::info!("Swagger UI:      http://{addr}/api/docs");
+    tracing::info!("ReDoc UI:        http://{addr}/api/redoc");
+    tracing::info!("Scalar UI:       http://{addr}/api/scalar");
+    tracing::info!("OpenAPI JSON:    http://{addr}/api/docs.json");
+    tracing::info!("Book Schema:     http://{addr}/api/schemas/Book.json");
+    tracing::info!("Authors JSON-LD: http://{addr}/api/authors");
+    tracing::info!("Books JSON-LD:   http://{addr}/api/books");
+    tracing::info!("Reviews JSON-LD: http://{addr}/api/reviews");
+    tracing::info!("Book Statuses:   http://{addr}/api/book-statuses");
+    tracing::info!("Quotes (no SQL): http://{addr}/api/quotes");
     axum::serve(listener, router).await?;
     Ok(())
 }

@@ -3,14 +3,14 @@ source: examples/bookstore/tests/books_http.rs
 expression: created
 ---
 {
-  "@context": "/contexts/Book",
-  "@id": "/books/[uuid-v7]",
+  "@context": "/api/contexts/Book",
+  "@id": "/api/books/[uuid-v7]",
   "@type": "https://schema.org/Book",
   "id": "[uuid-v7]",
   "title": "Dune",
   "price": "19.99",
   "summary": "Desert planet epic",
   "published_year": 1965,
-  "author": "/authors/[uuid-v7]",
+  "author": "/api/authors/[uuid-v7]",
   "published_at": "[timestamp]"
 }

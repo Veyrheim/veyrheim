@@ -45,7 +45,7 @@ async fn jwt_auth_and_custom_discount_operation_over_real_http() {
     .expect("admin jwt");
 
     let books: Value = client
-        .get(format!("{base}/books?title=Dune"))
+        .get(format!("{base}/api/books?title=Dune"))
         .header(ACCEPT, "application/ld+json")
         .send()
         .await
@@ -54,7 +54,7 @@ async fn jwt_auth_and_custom_discount_operation_over_real_http() {
         .await
         .expect("json");
     let dune_id = books["hydra:member"][0]["id"].as_str().expect("dune id");
-    let discount_url = format!("{base}/books/{dune_id}/discount");
+    let discount_url = format!("{base}/api/books/{dune_id}/discount");
 
     // Anonymous -> 401
     let resp = client
@@ -108,7 +108,7 @@ async fn jwt_auth_and_custom_discount_operation_over_real_http() {
         .expect("admin discount");
     assert_eq!(resp.status(), StatusCode::OK);
     let discount: Value = resp.json().await.expect("json");
-    assert_eq!(discount["@context"], "/contexts/Book");
+    assert_eq!(discount["@context"], "/api/contexts/Book");
     assert_eq!(discount["original_price"], "19.99");
     assert_eq!(discount["discounted_price"], "15.99");
     assert_eq!(discount["percent"], 20);
@@ -129,7 +129,7 @@ async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
 
     // Non-SQL FeaturedQuote hides `curated_by` from anonymous callers and exposes it to ROLE_ADMIN
     let anon_quote: Value = client
-        .get(format!("{base}/quotes/fear"))
+        .get(format!("{base}/api/quotes/fear"))
         .header(ACCEPT, "application/ld+json")
         .send()
         .await
@@ -141,7 +141,7 @@ async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
     assert!(anon_quote.get("curated_by").is_none());
 
     let admin_quote: Value = client
-        .get(format!("{base}/quotes/fear"))
+        .get(format!("{base}/api/quotes/fear"))
         .header(ACCEPT, "application/ld+json")
         .header(AUTHORIZATION, format!("Bearer {admin_jwt}"))
         .send()
@@ -154,7 +154,7 @@ async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
 
     // Read-only BookStatus enum resource
     let statuses: Value = client
-        .get(format!("{base}/book-statuses"))
+        .get(format!("{base}/api/book-statuses"))
         .header(ACCEPT, "application/ld+json")
         .send()
         .await
@@ -165,11 +165,11 @@ async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
     assert_eq!(statuses["hydra:totalItems"], 3);
     assert_eq!(
         statuses["hydra:member"][2]["@id"],
-        "/book-statuses/out_of_print"
+        "/api/book-statuses/out_of_print"
     );
 
     let status_item: Value = client
-        .get(format!("{base}/book-statuses/out_of_print"))
+        .get(format!("{base}/api/book-statuses/out_of_print"))
         .header(ACCEPT, "application/ld+json")
         .send()
         .await
@@ -181,7 +181,7 @@ async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
 
     // OpenAPI 3.1 includes bearerAuth security scheme & new endpoints
     let spec: Value = client
-        .get(format!("{base}/docs.json"))
+        .get(format!("{base}/api/docs.json"))
         .send()
         .await
         .expect("openapi")
@@ -189,10 +189,10 @@ async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
         .await
         .expect("json");
     assert!(spec["components"]["securitySchemes"]["bearerAuth"].is_object());
-    assert!(spec["paths"]["/books/{id}/discount"]["post"]["responses"]["401"].is_object());
-    assert!(spec["paths"]["/books/{id}/discount"]["post"]["responses"]["403"].is_object());
-    assert!(spec["paths"]["/book-statuses"]["get"].is_object());
-    assert!(spec["paths"]["/quotes"]["get"].is_object());
+    assert!(spec["paths"]["/api/books/{id}/discount"]["post"]["responses"]["401"].is_object());
+    assert!(spec["paths"]["/api/books/{id}/discount"]["post"]["responses"]["403"].is_object());
+    assert!(spec["paths"]["/api/book-statuses"]["get"].is_object());
+    assert!(spec["paths"]["/api/quotes"]["get"].is_object());
 
     server.abort();
 }
