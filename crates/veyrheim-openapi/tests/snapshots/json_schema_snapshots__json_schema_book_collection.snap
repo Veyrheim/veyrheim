@@ -150,7 +150,7 @@ expression: "build_resource_json_schema(&BOOK_METADATA, SchemaTarget::Collection
             ],
             "properties": {
               "@type": {
-                "const": "IriTemplateMapping"
+                "const": "hydra:IriTemplateMapping"
               },
               "variable": {
                 "type": "string"

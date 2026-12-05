@@ -162,7 +162,7 @@ fn build_collection_json_schema(resource: &ResourceMetadata) -> Value {
                         "type": "object",
                         "required": ["@type", "variable", "property", "required"],
                         "properties": {
-                            "@type": { "const": "IriTemplateMapping" },
+                            "@type": { "const": "hydra:IriTemplateMapping" },
                             "variable": { "type": "string" },
                             "property": { "type": "string" },
                             "required": { "type": "boolean" }
