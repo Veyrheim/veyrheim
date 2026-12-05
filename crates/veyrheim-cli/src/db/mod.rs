@@ -13,7 +13,9 @@ use sea_orm::{
     TransactionTrait,
 };
 
+use crate::console::Console;
 use crate::output::{OutputFormat, Table};
+use crate::theme::Theme;
 
 /// Supported relational database backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -521,6 +523,22 @@ pub struct QueryOutput {
 /// Returns an error if connecting to the database, executing the SQL, or serializing the output
 /// fails.
 pub async fn run_query(database_url: &str, sql: &str, format: OutputFormat) -> Result<String> {
+    run_query_styled(database_url, sql, format, Theme::plain()).await
+}
+
+/// Executes an arbitrary SQL query against `database_url` and renders the result styled with
+/// `theme` (JSON output is never styled).
+///
+/// # Errors
+///
+/// Returns an error if connecting to the database, executing the SQL, or serializing the output
+/// fails.
+pub async fn run_query_styled(
+    database_url: &str,
+    sql: &str,
+    format: OutputFormat,
+    theme: Theme,
+) -> Result<String> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
         bail!("SQL query cannot be empty");
@@ -580,7 +598,7 @@ pub async fn run_query(database_url: &str, sql: &str, format: OutputFormat) -> R
     };
 
     let _ = db.close().await;
-    render_query_output(&output, format)
+    render_query_output(&output, format, theme)
 }
 
 fn is_result_query(sql: &str) -> bool {
@@ -615,7 +633,7 @@ fn format_json_cell(value: Option<&serde_json::Value>) -> String {
     }
 }
 
-fn render_query_output(output: &QueryOutput, format: OutputFormat) -> Result<String> {
+fn render_query_output(output: &QueryOutput, format: OutputFormat, theme: Theme) -> Result<String> {
     match format {
         OutputFormat::Json => {
             if let Some(affected) = output.rows_affected {
@@ -630,16 +648,24 @@ fn render_query_output(output: &QueryOutput, format: OutputFormat) -> Result<Str
         }
         OutputFormat::Table => {
             if let Some(affected) = output.rows_affected {
-                return Ok(format!("Query OK, {affected} row(s) affected."));
+                let msg = format!("Query OK, {affected} row(s) affected.");
+                if theme.is_enabled() {
+                    return Ok(Console::new(theme, false).render_success(&msg));
+                }
+                return Ok(msg);
             }
             if output.columns.is_empty() {
-                return Ok("(0 rows)".to_owned());
+                return Ok(if theme.is_enabled() {
+                    theme.muted("(0 rows)")
+                } else {
+                    "(0 rows)".to_owned()
+                });
             }
             let mut table = Table::new(output.columns.clone());
             for row in &output.rows {
                 table.add_row(row.clone());
             }
-            Ok(table.render())
+            Ok(table.render_styled(theme))
         }
     }
 }
@@ -1017,6 +1043,28 @@ $$ LANGUAGE plpgsql;
             .await
             .unwrap();
         assert!(select_json.contains("\"name\": \"alpha\""));
+
+        let select_styled = run_query_styled(
+            &url,
+            "SELECT id, name FROM items",
+            OutputFormat::Table,
+            Theme::colored(),
+        )
+        .await
+        .unwrap();
+        assert!(select_styled.contains('\x1b'));
+        assert!(select_styled.contains("alpha"));
+
+        let select_styled_json = run_query_styled(
+            &url,
+            "SELECT id, name FROM items",
+            OutputFormat::Json,
+            Theme::colored(),
+        )
+        .await
+        .unwrap();
+        assert!(!select_styled_json.contains('\x1b'));
+        assert!(select_styled_json.contains("\"name\": \"alpha\""));
 
         // 8. db:seed
         fs::write(

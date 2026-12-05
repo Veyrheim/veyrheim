@@ -11,10 +11,12 @@ use sea_orm::{ConnectionTrait, Database, FromQueryResult, JsonValue, Statement};
 use serde::Serialize;
 use syn::{Attribute, Expr, Fields, GenericArgument, Item, Lit, PathArguments, Type};
 
+use crate::console::Console;
 use crate::db::migrations::generate_migration;
 use crate::db::{DbBackendKind, quote_ident, redact_database_url};
 use crate::output::{OutputFormat, Table};
 use crate::project::ProjectContext;
+use crate::theme::Theme;
 
 /// Column specification extracted from a `SeaORM` `DeriveEntityModel` struct field.
 #[allow(clippy::struct_excessive_bools)]
@@ -693,20 +695,41 @@ pub async fn generate_diff_migration(
     name: Option<&str>,
     dry_run: bool,
 ) -> Result<String> {
+    generate_diff_migration_styled(project, database_url, name, dry_run, Theme::plain()).await
+}
+
+/// Scans `SeaORM` entities in `project`, diffs them against `database_url`, and renders the result
+/// styled with `theme` (including SQL syntax highlighting in `--dry-run` mode).
+///
+/// # Errors
+///
+/// Returns an error if entity scanning, database introspection, or writing the migration fails.
+pub async fn generate_diff_migration_styled(
+    project: &ProjectContext,
+    database_url: &str,
+    name: Option<&str>,
+    dry_run: bool,
+    theme: Theme,
+) -> Result<String> {
     let backend = DbBackendKind::from_url(database_url)?;
     let entities = scan_sea_orm_entities(&project.src_dir, backend)?;
     let db_tables = introspect_database_schema(database_url).await?;
     let diff = compute_schema_diff(&entities, &db_tables);
 
     if diff.tables_to_create.is_empty() && diff.columns_to_add.is_empty() {
-        return Ok("Schema is already in sync with entities; no migration generated.".to_owned());
+        let msg = "Schema is already in sync with entities; no migration generated.";
+        if theme.is_enabled() {
+            return Ok(Console::new(theme, false).render_success(msg));
+        }
+        return Ok(msg.to_owned());
     }
 
     let (up_sql, down_sql) = render_diff_sql(&diff, backend);
     if dry_run {
-        return Ok(format!(
+        let raw = format!(
             "-- Dry run: generated migration SQL\n\n-- migrate:up\n{up_sql}\n\n-- migrate:down\n{down_sql}\n"
-        ));
+        );
+        return Ok(theme.highlight_sql(&raw));
     }
 
     let mig_name = name.unwrap_or("schema_diff");
@@ -716,7 +739,14 @@ pub async fn generate_diff_migration(
         Some(&up_sql),
         Some(&down_sql),
     )?;
-    Ok(format!("Generated diff migration at `{}`.", path.display()))
+    if theme.is_enabled() {
+        Ok(Console::new(theme, false).render_success(&format!(
+            "Generated diff migration at {}.",
+            theme.path(&path.display().to_string())
+        )))
+    } else {
+        Ok(format!("Generated diff migration at `{}`.", path.display()))
+    }
 }
 
 /// Compares `SeaORM` entities in `project` against the live database at `database_url`.
@@ -730,6 +760,23 @@ pub async fn validate_schema(
     project: &ProjectContext,
     database_url: &str,
     format: OutputFormat,
+) -> Result<(String, bool)> {
+    validate_schema_styled(project, database_url, format, Theme::plain()).await
+}
+
+/// Compares `SeaORM` entities in `project` against the live database at `database_url` and renders
+/// the report styled with `theme` (JSON output is never styled).
+///
+/// Returns `(rendered_output, is_valid)` where `is_valid` is `true` iff [`SchemaDiff::is_empty`].
+///
+/// # Errors
+///
+/// Returns an error if entity scanning, database introspection, or JSON serialization fails.
+pub async fn validate_schema_styled(
+    project: &ProjectContext,
+    database_url: &str,
+    format: OutputFormat,
+    theme: Theme,
 ) -> Result<(String, bool)> {
     let backend = DbBackendKind::from_url(database_url)?;
     let entities = scan_sea_orm_entities(&project.src_dir, backend)?;
@@ -747,24 +794,29 @@ pub async fn validate_schema(
         .context("failed to serialize schema validation report as JSON")?,
         OutputFormat::Table => {
             if is_valid {
-                format!(
+                let msg = format!(
                     "Schema is valid ({} entity table(s) match the live database).",
                     entities.len()
-                )
+                );
+                if theme.is_enabled() {
+                    Console::new(theme, false).render_success(&msg)
+                } else {
+                    msg
+                }
             } else {
                 let mut table = Table::new(["Issue", "Table", "Detail"]);
                 for tbl in &diff.tables_to_create {
                     table.add_row([
-                        "missing_table",
-                        tbl.table_name.as_str(),
-                        "defined in entity, missing in database",
+                        theme.error_bold("missing_table"),
+                        tbl.table_name.clone(),
+                        "defined in entity, missing in database".to_owned(),
                     ]);
                 }
                 for (tbl, col) in &diff.columns_to_add {
                     table.add_row([
-                        "missing_column",
-                        tbl.as_str(),
-                        &format!(
+                        theme.error_bold("missing_column"),
+                        tbl.clone(),
+                        format!(
                             "column `{}` ({}) missing in database",
                             col.name, col.sql_type
                         ),
@@ -772,19 +824,26 @@ pub async fn validate_schema(
                 }
                 for tbl in &diff.extra_db_tables {
                     table.add_row([
-                        "extra_table",
-                        tbl.as_str(),
-                        "present in database, no matching entity",
+                        theme.warning_bold("extra_table"),
+                        tbl.clone(),
+                        "present in database, no matching entity".to_owned(),
                     ]);
                 }
                 for (tbl, col) in &diff.extra_db_columns {
                     table.add_row([
-                        "extra_column",
-                        tbl.as_str(),
-                        &format!("column `{col}` present in database, absent from entity"),
+                        theme.warning_bold("extra_column"),
+                        tbl.clone(),
+                        format!("column `{col}` present in database, absent from entity"),
                     ]);
                 }
-                table.render()
+                if theme.is_enabled() {
+                    let mut out = Console::new(theme, false)
+                        .render_error("Schema validation failed — database drift detected.");
+                    out.push_str(&table.render_styled(theme));
+                    out
+                } else {
+                    table.render()
+                }
             }
         }
     };
@@ -863,6 +922,28 @@ mod tests {
         assert!(!valid_before);
         assert!(report_before.contains("missing_table"));
         assert!(report_before.contains("books"));
+        assert!(!report_before.contains('\x1b'));
+
+        // Styled validation and dry-run SQL highlighting.
+        let (styled_before, _) =
+            validate_schema_styled(&project, &url, OutputFormat::Table, Theme::colored())
+                .await
+                .unwrap();
+        assert!(styled_before.contains('\x1b'));
+        assert!(styled_before.contains("missing_table"));
+
+        let (styled_json, _) =
+            validate_schema_styled(&project, &url, OutputFormat::Json, Theme::colored())
+                .await
+                .unwrap();
+        assert!(!styled_json.contains('\x1b'));
+
+        let dry_run_styled =
+            generate_diff_migration_styled(&project, &url, None, true, Theme::colored())
+                .await
+                .unwrap();
+        assert!(dry_run_styled.contains('\x1b'));
+        assert!(dry_run_styled.contains("CREATE"));
 
         // Generate diff migration and apply it.
         let gen_msg = generate_diff_migration(&project, &url, Some("init_bookstore"), false)
@@ -881,6 +962,14 @@ mod tests {
             .unwrap();
         assert!(valid_after, "expected valid schema, got:\n{report_after}");
         assert!(report_after.contains("Schema is valid"));
+
+        let (styled_after, valid_after_styled) =
+            validate_schema_styled(&project, &url, OutputFormat::Table, Theme::colored())
+                .await
+                .unwrap();
+        assert!(valid_after_styled);
+        assert!(styled_after.contains('\x1b'));
+        assert!(styled_after.contains("Schema is valid"));
 
         // Running diff again should report already in sync.
         let sync_msg = generate_diff_migration(&project, &url, None, false)

@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::io::IsTerminal;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -12,9 +13,11 @@ use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
+use crate::console::{Console, Spinner};
 use crate::inspect::{InspectOptions, inspect_project};
 use crate::output::format_bytes;
 use crate::project::ProjectContext;
+use crate::theme::{ColorMode, Theme};
 
 /// Options for `veyrheim serve`.
 #[allow(clippy::struct_excessive_bools)]
@@ -193,13 +196,25 @@ pub fn resolve_binary_path(
     Ok(path.join(profile).join(exe_name))
 }
 
-/// Formats the developer startup banner displayed by `veyrheim serve`.
+/// Formats the developer startup banner displayed by `veyrheim serve` (plain text).
 #[must_use]
 pub fn format_serve_banner(
     project: &ProjectContext,
     addr: &str,
     watch: bool,
     release: bool,
+) -> String {
+    format_serve_banner_styled(project, addr, watch, release, Theme::plain())
+}
+
+/// Formats the developer startup banner displayed by `veyrheim serve`, styled with `theme`.
+#[must_use]
+pub fn format_serve_banner_styled(
+    project: &ProjectContext,
+    addr: &str,
+    watch: bool,
+    release: bool,
+    theme: Theme,
 ) -> String {
     let name = project
         .package_name
@@ -214,9 +229,33 @@ pub fn format_serve_banner(
     };
 
     let mut out = String::new();
-    let _ = writeln!(out, "Veyrheim dev server — {name} ({profile})");
-    let _ = writeln!(out, "  URL:    http://{addr}");
-    let _ = writeln!(out, "  Watch:  {watch_label}");
+    if theme.is_enabled() {
+        let _ = writeln!(
+            out,
+            "{} {} {} {}",
+            theme.accent("◆"),
+            theme.heading("Veyrheim dev server"),
+            theme.muted("—"),
+            theme.bold(&format!("{name} ({profile})"))
+        );
+        let _ = writeln!(
+            out,
+            "  {}  {}",
+            theme.muted("URL:  "),
+            theme.path(&format!("http://{addr}"))
+        );
+        let styled_watch = if watch {
+            theme.success(watch_label)
+        } else {
+            theme.muted(watch_label)
+        };
+        let _ = writeln!(out, "  {}  {styled_watch}", theme.muted("Watch:"));
+    } else {
+        let _ = writeln!(out, "Veyrheim dev server — {name} ({profile})");
+        let _ = writeln!(out, "  URL:    http://{addr}");
+        let _ = writeln!(out, "  Watch:  {watch_label}");
+    }
+
     if !project.env_files_loaded.is_empty() {
         let env_list: Vec<String> = project
             .env_files_loaded
@@ -227,7 +266,16 @@ pub fn format_serve_banner(
                     .map_or_else(|| p.display().to_string(), ToOwned::to_owned)
             })
             .collect();
-        let _ = writeln!(out, "  Env:    {}", env_list.join(", "));
+        if theme.is_enabled() {
+            let _ = writeln!(
+                out,
+                "  {}  {}",
+                theme.muted("Env:  "),
+                theme.muted(&env_list.join(", "))
+            );
+        } else {
+            let _ = writeln!(out, "  Env:    {}", env_list.join(", "));
+        }
     }
     out
 }
@@ -239,8 +287,21 @@ pub fn format_serve_banner(
 ///
 /// Returns an error if the initial build fails, the binary cannot be spawned, or watching fails.
 pub async fn run_serve(project: &ProjectContext, opts: &ServeOptions) -> Result<String> {
+    run_serve_styled(project, opts, Theme::detect_stderr(ColorMode::Auto)).await
+}
+
+/// Builds and runs the Veyrheim application in development mode with styled console output.
+///
+/// # Errors
+///
+/// Returns an error if the initial build fails, the binary cannot be spawned, or watching fails.
+pub async fn run_serve_styled(
+    project: &ProjectContext,
+    opts: &ServeOptions,
+    theme: Theme,
+) -> Result<String> {
     let addr = format!("{}:{}", opts.host, opts.port);
-    let banner = format_serve_banner(project, &addr, opts.watch, opts.release);
+    let banner = format_serve_banner_styled(project, &addr, opts.watch, opts.release, theme);
     eprint!("{banner}");
 
     cargo_build(
@@ -289,7 +350,7 @@ pub async fn run_serve(project: &ProjectContext, opts: &ServeOptions) -> Result<
         return Ok(exit_msg);
     }
 
-    run_serve_watch_loop(project, opts, &binary_path, &addr, &mut child).await
+    run_serve_watch_loop(project, opts, &binary_path, &addr, &mut child, theme).await
 }
 
 async fn run_serve_watch_loop(
@@ -298,7 +359,9 @@ async fn run_serve_watch_loop(
     binary_path: &Path,
     addr: &str,
     child: &mut Child,
+    theme: Theme,
 ) -> Result<String> {
+    let console = Console::new(theme, false);
     let (tx, mut rx) = mpsc::unbounded_channel::<PathBuf>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(event) = res {
@@ -327,7 +390,7 @@ async fn run_serve_watch_loop(
                     continue;
                 }
 
-                eprintln!("\n[veyrheim] Change detected — rebuilding...");
+                eprint!("\n{}", console.render_note("Change detected — rebuilding..."));
                 match cargo_build(
                     project,
                     opts.package.as_deref(),
@@ -340,14 +403,14 @@ async fn run_serve_watch_loop(
                 .await
                 {
                     Ok(()) => {
-                        eprintln!("[veyrheim] Rebuild succeeded — restarting server...");
+                        eprint!("{}", console.render_success("Rebuild succeeded — restarting server..."));
                         terminate_child(child).await;
                         *child = spawn_server_binary(project, binary_path, Some(addr), "info")?;
                     }
                     Err(err) => {
-                        eprintln!(
-                            "[veyrheim] Rebuild failed ({err}); keeping previous server running."
-                        );
+                        eprint!("{}", console.render_error(&format!(
+                            "Rebuild failed ({err}); keeping previous server running."
+                        )));
                     }
                 }
             }
@@ -385,8 +448,27 @@ async fn drain_debounced_changes(
 ///
 /// Returns an error if `cargo build` fails or if writing `--dump-openapi` fails.
 pub async fn run_build(project: &ProjectContext, opts: &BuildOptions) -> Result<String> {
+    run_build_styled(project, opts, Theme::detect_stderr(ColorMode::Auto)).await
+}
+
+/// Builds the Veyrheim application binary and optionally exports its OpenAPI 3.1 specification
+/// with styled callouts and an interactive stderr spinner.
+///
+/// # Errors
+///
+/// Returns an error if `cargo build` fails or if writing `--dump-openapi` fails.
+pub async fn run_build_styled(
+    project: &ProjectContext,
+    opts: &BuildOptions,
+    theme: Theme,
+) -> Result<String> {
+    let profile = if opts.release { "release" } else { "debug" };
     let started = Instant::now();
-    cargo_build(
+    let spinner = Spinner::start(
+        &format!("Building {profile} binary..."),
+        std::io::stderr().is_terminal(),
+    );
+    let build_res = cargo_build(
         project,
         opts.package.as_deref(),
         opts.bin.as_deref(),
@@ -395,7 +477,9 @@ pub async fn run_build(project: &ProjectContext, opts: &BuildOptions) -> Result<
         opts.all_features,
         opts.release,
     )
-    .await?;
+    .await;
+    spinner.finish_and_clear();
+    build_res?;
     let elapsed = started.elapsed();
 
     let binary_path = resolve_binary_path(
@@ -408,17 +492,24 @@ pub async fn run_build(project: &ProjectContext, opts: &BuildOptions) -> Result<
         .map_or_else(|_| "unknown size".to_owned(), |m| format_bytes(m.len()));
 
     let mut summary = String::new();
-    let profile = if opts.release { "release" } else { "debug" };
-    let _ = writeln!(
-        summary,
-        "Built {profile} binary in {:.2}s",
-        elapsed.as_secs_f64()
-    );
-    let _ = writeln!(
-        summary,
-        "  Binary: {} ({size_label})",
-        binary_path.display()
-    );
+    let built_line = format!("Built {profile} binary in {:.2}s", elapsed.as_secs_f64());
+    if theme.is_enabled() {
+        summary.push_str(&Console::new(theme, false).render_success(&built_line));
+        let _ = writeln!(
+            summary,
+            "  {} {} {}",
+            theme.muted("Binary:"),
+            theme.path(&binary_path.display().to_string()),
+            theme.muted(&format!("({size_label})"))
+        );
+    } else {
+        let _ = writeln!(summary, "{built_line}");
+        let _ = writeln!(
+            summary,
+            "  Binary: {} ({size_label})",
+            binary_path.display()
+        );
+    }
 
     if let Some(openapi_path) = opts.dump_openapi.as_deref() {
         let inspect_res = inspect_project(
@@ -448,7 +539,16 @@ pub async fn run_build(project: &ProjectContext, opts: &BuildOptions) -> Result<
             .context("failed to serialize OpenAPI document")?;
         fs::write(openapi_path, format!("{json}\n"))
             .with_context(|| format!("failed to write `{}`", openapi_path.display()))?;
-        let _ = writeln!(summary, "  OpenAPI: {}", openapi_path.display());
+        if theme.is_enabled() {
+            let _ = writeln!(
+                summary,
+                "  {} {}",
+                theme.muted("OpenAPI:"),
+                theme.path(&openapi_path.display().to_string())
+            );
+        } else {
+            let _ = writeln!(summary, "  OpenAPI: {}", openapi_path.display());
+        }
     }
 
     Ok(summary)
@@ -762,5 +862,13 @@ mod tests {
         assert!(banner.contains("http://127.0.0.1:3000"));
         assert!(banner.contains("enabled (hot reload)"));
         assert!(banner.contains(".env, .env.local"));
+        assert!(!banner.contains('\x1b'));
+
+        let styled =
+            format_serve_banner_styled(&project, "127.0.0.1:3000", true, false, Theme::colored());
+        assert!(styled.contains('\x1b'));
+        assert!(styled.contains("http://127.0.0.1:3000"));
+        assert!(styled.contains("enabled (hot reload)"));
+        assert!(styled.contains(".env, .env.local"));
     }
 }

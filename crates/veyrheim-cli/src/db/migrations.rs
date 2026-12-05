@@ -16,9 +16,11 @@ use sea_orm::{
 };
 use serde::Serialize;
 
+use crate::console::Console;
 use crate::db::{DbBackendKind, quote_ident, redact_database_url, run_seeds, split_sql_statements};
 use crate::naming::to_snake_case;
 use crate::output::{OutputFormat, Table};
+use crate::theme::Theme;
 
 const TRACKING_TABLE: &str = "_veyrheim_migrations";
 
@@ -475,22 +477,52 @@ pub fn render_migration_status(
     report: &MigrationStatusReport,
     format: OutputFormat,
 ) -> Result<String> {
+    render_migration_status_styled(report, format, Theme::plain())
+}
+
+/// Renders a [`MigrationStatusReport`] styled with `theme` (JSON output is never styled).
+///
+/// # Errors
+///
+/// Returns an error if JSON serialization fails.
+pub fn render_migration_status_styled(
+    report: &MigrationStatusReport,
+    format: OutputFormat,
+    theme: Theme,
+) -> Result<String> {
     match format {
         OutputFormat::Json => serde_json::to_string_pretty(report)
             .context("failed to serialize migration status as JSON"),
         OutputFormat::Table => {
             if report.entries.is_empty() {
+                if theme.is_enabled() {
+                    return Ok(Console::new(theme, false).render_note("No migrations found."));
+                }
                 return Ok("No migrations found.".to_owned());
             }
             let mut table = Table::new(["Version", "Name", "Status", "Applied At"]);
             for entry in &report.entries {
                 let status_label = match &entry.state {
-                    MigrationState::Applied => "applied".to_owned(),
-                    MigrationState::Pending => "pending".to_owned(),
+                    MigrationState::Applied => theme.status_badge("applied"),
+                    MigrationState::Pending => theme.status_badge("pending"),
                     MigrationState::ChecksumMismatch { recorded, actual } => {
-                        format!("mismatch (db={recorded}, file={actual})")
+                        if theme.is_enabled() {
+                            format!(
+                                "{} {}",
+                                theme.status_badge("mismatch"),
+                                theme.muted(&format!("(db={recorded}, file={actual})"))
+                            )
+                        } else {
+                            format!("mismatch (db={recorded}, file={actual})")
+                        }
                     }
-                    MigrationState::MissingFile => "missing_file".to_owned(),
+                    MigrationState::MissingFile => {
+                        if theme.is_enabled() {
+                            theme.status_badge("missing")
+                        } else {
+                            "missing_file".to_owned()
+                        }
+                    }
                 };
                 table.add_row([
                     entry.version.as_str(),
@@ -499,12 +531,22 @@ pub fn render_migration_status(
                     entry.applied_at.as_deref().unwrap_or("-"),
                 ]);
             }
-            let mut out = table.render();
-            let _ = writeln!(
-                out,
-                "\nSummary: {} applied, {} pending.",
+            let mut out = table.render_styled(theme);
+            let summary = format!(
+                "Summary: {} applied, {} pending.",
                 report.applied_count, report.pending_count
             );
+            if theme.is_enabled() {
+                let console = Console::new(theme, false);
+                out.push('\n');
+                if report.pending_count > 0 {
+                    out.push_str(&console.render_note(&summary));
+                } else {
+                    out.push_str(&console.render_success(&summary));
+                }
+            } else {
+                let _ = writeln!(out, "\n{summary}");
+            }
             Ok(out)
         }
     }
@@ -894,5 +936,59 @@ mod tests {
         assert_eq!(loaded[2].down_sql, None);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renders_migration_status_plain_colored_and_json() {
+        let report = MigrationStatusReport {
+            entries: vec![
+                MigrationStatusEntry {
+                    version: "20260101000001".to_owned(),
+                    name: "create_books".to_owned(),
+                    state: MigrationState::Applied,
+                    applied_at: Some("2026-01-01T00:00:00Z".to_owned()),
+                },
+                MigrationStatusEntry {
+                    version: "20260101000002".to_owned(),
+                    name: "add_reviews".to_owned(),
+                    state: MigrationState::Pending,
+                    applied_at: None,
+                },
+                MigrationStatusEntry {
+                    version: "20260101000003".to_owned(),
+                    name: "drifted".to_owned(),
+                    state: MigrationState::ChecksumMismatch {
+                        recorded: "aaa".to_owned(),
+                        actual: "bbb".to_owned(),
+                    },
+                    applied_at: Some("2026-01-01T00:00:01Z".to_owned()),
+                },
+                MigrationStatusEntry {
+                    version: "20260101000004".to_owned(),
+                    name: "removed".to_owned(),
+                    state: MigrationState::MissingFile,
+                    applied_at: Some("2026-01-01T00:00:02Z".to_owned()),
+                },
+            ],
+            applied_count: 3,
+            pending_count: 1,
+        };
+
+        let plain = render_migration_status(&report, OutputFormat::Table).unwrap();
+        assert!(!plain.contains('\x1b'));
+        assert!(plain.contains("applied"));
+        assert!(plain.contains("pending"));
+        assert!(plain.contains("missing_file"));
+
+        let colored =
+            render_migration_status_styled(&report, OutputFormat::Table, Theme::colored()).unwrap();
+        assert!(colored.contains('\x1b'));
+        assert!(colored.contains("create_books"));
+        assert!(colored.contains("add_reviews"));
+
+        let json_out =
+            render_migration_status_styled(&report, OutputFormat::Json, Theme::colored()).unwrap();
+        assert!(!json_out.contains('\x1b'));
+        assert!(serde_json::from_str::<serde_json::Value>(&json_out).is_ok());
     }
 }

@@ -27,6 +27,7 @@ pub mod output;
 pub mod project;
 pub mod project_index;
 pub mod prompt;
+pub mod resolver;
 pub mod scaffold_project;
 pub mod scaffold_resource;
 pub mod theme;

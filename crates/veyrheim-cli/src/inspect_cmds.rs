@@ -13,133 +13,34 @@ use veyrheim_core::{
     ResourceManifest, RouteKind, RouteManifest,
 };
 
+use crate::console::Console;
 use crate::inspect::InspectResult;
-use crate::output::{KeyValueSection, OutputFormat, Table, render_grouped_list};
+use crate::output::{KeyValueSection, OutputFormat, Table, render_grouped_list_styled};
 use crate::project::{ProjectContext, ToolchainInfo};
+use crate::theme::Theme;
 
-const COMMAND_GROUPS: &[(&str, &[(&str, &str)])] = &[
-    (
-        "General",
-        &[
-            ("list", "List all available commands"),
-            (
-                "about",
-                "Display application, project, and toolchain summary",
-            ),
-            (
-                "doctor",
-                "Run diagnostic checks on toolchain, app, and database",
-            ),
-            ("completions", "Generate shell completion scripts"),
-        ],
-    ),
-    (
-        "Lifecycle",
-        &[
-            ("new", "Scaffold a new Veyrheim project"),
-            ("serve", "Run the development server with hot reload"),
-            ("build", "Build the application binary"),
-            ("start", "Run the compiled production binary"),
-        ],
-    ),
-    (
-        "Inspection & Debug",
-        &[
-            ("route:list", "List all mounted HTTP routes"),
-            (
-                "route:match",
-                "Match an HTTP method and path against routes",
-            ),
-            ("debug:resource", "Inspect registered API resources"),
-            (
-                "debug:security",
-                "Inspect authenticator, voters, and security rules",
-            ),
-            (
-                "debug:state",
-                "Inspect container state, hooks, and handler bindings",
-            ),
-            (
-                "openapi:export",
-                "Export the OpenAPI 3.1 JSON specification",
-            ),
-            (
-                "hydra:export",
-                "Export the Hydra ApiDocumentation JSON-LD document",
-            ),
-            ("cache:purge", "Purge HTTP cache entries by IRI"),
-        ],
-    ),
-    (
-        "Make (Code Generation)",
-        &[
-            (
-                "make:resource",
-                "Generate a resource contract, provider, and processor",
-            ),
-            ("make:entity", "Generate a SeaORM entity"),
-            (
-                "make:mapper",
-                "Generate entity-to-resource and filterable column mappers",
-            ),
-            ("make:provider", "Generate a state provider skeleton"),
-            ("make:processor", "Generate a state processor skeleton"),
-            ("make:dto", "Generate a request or response DTO"),
-            ("make:voter", "Generate a SecurityVoter skeleton"),
-            ("make:authenticator", "Generate an Authenticator skeleton"),
-            ("make:hook", "Generate a LifecycleHook skeleton"),
-            ("make:filter", "Generate a custom Filter skeleton"),
-            ("make:test", "Generate an integration test skeleton"),
-            ("make:seeder", "Generate a SQL or Rust database seeder"),
-            ("make:migration", "Generate a new SQL migration file"),
-        ],
-    ),
-    (
-        "Database",
-        &[
-            ("db:create", "Create the configured database"),
-            ("db:drop", "Drop the configured database"),
-            ("db:query", "Execute an ad-hoc SQL query"),
-            ("db:seed", "Run database seeders"),
-            (
-                "db:schema:validate",
-                "Validate database schema against SeaORM entities",
-            ),
-        ],
-    ),
-    (
-        "Migrations",
-        &[
-            ("migrations:generate", "Generate a new SQL migration file"),
-            (
-                "migrations:diff",
-                "Generate a migration from SeaORM entity schema diff",
-            ),
-            ("migrations:migrate", "Apply pending database migrations"),
-            (
-                "migrations:rollback",
-                "Roll back applied database migrations",
-            ),
-            ("migrations:status", "Show applied and pending migrations"),
-            (
-                "migrations:fresh",
-                "Drop all tables and re-apply all migrations",
-            ),
-        ],
-    ),
-    (
-        "Codegen",
-        &[(
-            "generate:ts",
-            "Generate TypeScript types and Hydra client from OpenAPI",
-        )],
-    ),
-];
-
-/// Renders a grouped listing of all `veyrheim` CLI commands.
+/// Renders a grouped listing of all `veyrheim` CLI commands (plain text).
 #[must_use]
 pub fn run_list() -> String {
-    render_grouped_list("Veyrheim CLI", crate::VERSION, COMMAND_GROUPS)
+    run_list_styled(Theme::plain())
+}
+
+/// Renders a grouped listing of all `veyrheim` CLI commands styled with `theme`.
+#[must_use]
+pub fn run_list_styled(theme: Theme) -> String {
+    let groups = crate::resolver::grouped_commands();
+    let group_slices: Vec<(&str, &[(&str, &str)])> = groups
+        .iter()
+        .map(|(name, cmds)| (*name, cmds.as_slice()))
+        .collect();
+    let mut out = render_grouped_list_styled("Veyrheim CLI", crate::VERSION, &group_slices, theme);
+    if theme.is_enabled() {
+        out.push('\n');
+        out.push_str(&Console::new(theme, false).render_tip(
+            "use abbreviations like veyrheim r:l or veyrheim ma:r, or run veyrheim with no args for the interactive launcher",
+        ));
+    }
+    out
 }
 
 /// Renders a Symfony `about`-style overview of the CLI, project, application manifest, and
@@ -148,13 +49,36 @@ pub fn run_list() -> String {
 /// # Errors
 ///
 /// Returns an error if JSON serialization fails.
-#[allow(clippy::too_many_lines)]
 pub fn render_about(
     project: Option<&ProjectContext>,
     manifest: Option<&AppManifest>,
     warnings: &[String],
     database_url_redacted: Option<&str>,
     format: OutputFormat,
+) -> Result<String> {
+    render_about_styled(
+        project,
+        manifest,
+        warnings,
+        database_url_redacted,
+        format,
+        Theme::plain(),
+    )
+}
+
+/// Renders a Symfony `about`-style overview styled with `theme` (JSON output is never styled).
+///
+/// # Errors
+///
+/// Returns an error if JSON serialization fails.
+#[allow(clippy::too_many_lines)]
+pub fn render_about_styled(
+    project: Option<&ProjectContext>,
+    manifest: Option<&AppManifest>,
+    warnings: &[String],
+    database_url_redacted: Option<&str>,
+    format: OutputFormat,
+    theme: Theme,
 ) -> Result<String> {
     let toolchain = ToolchainInfo::detect();
 
@@ -298,11 +222,20 @@ pub fn render_about(
     tc.add("Platform", format!("{}/{}", toolchain.os, toolchain.arch));
     sections.push(tc);
 
-    let mut out = KeyValueSection::render_sections(&sections);
+    let mut out = KeyValueSection::render_sections_styled(&sections, theme);
     if !warnings.is_empty() {
-        out.push_str("\nWarnings:\n");
-        for w in warnings {
-            let _ = writeln!(out, "  - {w}");
+        if theme.is_enabled() {
+            let console = Console::new(theme, false);
+            out.push('\n');
+            out.push_str(&console.render_section("Warnings"));
+            for w in warnings {
+                out.push_str(&console.render_warning(w));
+            }
+        } else {
+            out.push_str("\nWarnings:\n");
+            for w in warnings {
+                let _ = writeln!(out, "  - {w}");
+            }
         }
     }
     Ok(out)
@@ -345,6 +278,21 @@ pub fn render_route_list(
     filter: &RouteListFilter,
     format: OutputFormat,
 ) -> Result<String> {
+    render_route_list_styled(manifest, filter, format, Theme::plain())
+}
+
+/// Renders the filtered route table for `veyrheim route:list` styled with `theme` (JSON output is
+/// never styled).
+///
+/// # Errors
+///
+/// Returns an error if JSON serialization fails.
+pub fn render_route_list_styled(
+    manifest: &AppManifest,
+    filter: &RouteListFilter,
+    format: OutputFormat,
+    theme: Theme,
+) -> Result<String> {
     let filtered: Vec<&RouteManifest> = manifest
         .routes
         .iter()
@@ -356,30 +304,42 @@ pub fn render_route_list(
     }
 
     if filtered.is_empty() {
+        if theme.is_enabled() {
+            return Ok(
+                Console::new(theme, false).render_note("No routes matched the given filters.")
+            );
+        }
         return Ok("No routes matched the given filters.\n".to_owned());
     }
 
+    let count = filtered.len();
     let mut table = Table::new([
         "Method", "Path", "Name", "Kind", "Resource", "Handler", "Security", "Status",
     ]);
     for route in filtered {
+        let method = theme.http_method(&route.method);
+        let path = theme.highlight_route_path(&route.path);
         let name = if route.deprecated {
-            format!("{} [deprecated]", route.name)
+            format!("{} {}", route.name, theme.warning("[deprecated]"))
         } else {
             route.name.clone()
         };
         table.add_row([
-            route.method.as_str(),
-            route.path.as_str(),
-            name.as_str(),
-            &route.kind.to_string(),
-            route.resource.as_deref().unwrap_or("-"),
-            route.handler.as_deref().unwrap_or("-"),
-            route.security.as_deref().unwrap_or("-"),
-            &route.status_code.to_string(),
+            method,
+            path,
+            name,
+            route.kind.to_string(),
+            route.resource.as_deref().unwrap_or("-").to_owned(),
+            route.handler.as_deref().unwrap_or("-").to_owned(),
+            route.security.as_deref().unwrap_or("-").to_owned(),
+            route.status_code.to_string(),
         ]);
     }
-    Ok(table.render())
+    let mut out = table.render_styled(theme);
+    if theme.is_enabled() {
+        let _ = writeln!(out, "{}", theme.muted(&format!("Showing {count} route(s)")));
+    }
+    Ok(out)
 }
 
 fn route_matches_filter(route: &RouteManifest, filter: &RouteListFilter) -> bool {
@@ -534,14 +494,27 @@ fn match_template(template: &str, actual: &[&str]) -> Option<(usize, Vec<(String
 ///
 /// Returns an error if JSON serialization fails.
 pub fn render_route_match(result: &RouteMatchResult, format: OutputFormat) -> Result<String> {
+    render_route_match_styled(result, format, Theme::plain())
+}
+
+/// Renders a [`RouteMatchResult`] styled with `theme` (JSON output is never styled).
+///
+/// # Errors
+///
+/// Returns an error if JSON serialization fails.
+pub fn render_route_match_styled(
+    result: &RouteMatchResult,
+    format: OutputFormat,
+    theme: Theme,
+) -> Result<String> {
     if format == OutputFormat::Json {
         return Ok(format!("{}\n", serde_json::to_string_pretty(result)?));
     }
 
     if let Some(route) = &result.route {
         let mut section = KeyValueSection::new("Matched Route");
-        section.add("Method", &route.method);
-        section.add("Path", &route.path);
+        section.add("Method", theme.http_method(&route.method));
+        section.add("Path", theme.highlight_route_path(&route.path));
         section.add("Name", &route.name);
         section.add("Kind", route.kind.to_string());
         section.add("Resource", route.resource.as_deref().unwrap_or("-"));
@@ -549,7 +522,7 @@ pub fn render_route_match(result: &RouteMatchResult, format: OutputFormat) -> Re
         section.add("Security", route.security.as_deref().unwrap_or("-"));
         section.add("Status", route.status_code.to_string());
         if route.deprecated {
-            section.add("Deprecated", "yes");
+            section.add("Deprecated", theme.warning("yes"));
         }
         if let Some(summary) = route.summary.as_deref() {
             section.add("Summary", summary);
@@ -559,11 +532,26 @@ pub fn render_route_match(result: &RouteMatchResult, format: OutputFormat) -> Re
         if !result.path_params.is_empty() {
             let mut params = KeyValueSection::new("Path Parameters");
             for (k, v) in &result.path_params {
-                params.add(k, v);
+                params.add(k, theme.accent(v));
             }
             sections.push(params);
         }
-        return Ok(KeyValueSection::render_sections(&sections));
+        return Ok(KeyValueSection::render_sections_styled(&sections, theme));
+    }
+
+    if theme.is_enabled() {
+        let console = Console::new(theme, false);
+        let mut out = console.render_error(&format!(
+            "No route matched {} {}.",
+            result.method, result.path
+        ));
+        if !result.allowed_methods.is_empty() {
+            out.push_str(&console.render_warning(&format!(
+                "405 Method Not Allowed — allowed: {}",
+                result.allowed_methods.join(", ")
+            )));
+        }
+        return Ok(out);
     }
 
     let mut out = format!("No route matched {} {}.\n", result.method, result.path);
@@ -588,12 +576,27 @@ pub fn render_debug_resource(
     name: Option<&str>,
     format: OutputFormat,
 ) -> Result<String> {
+    render_debug_resource_styled(manifest, name, format, Theme::plain())
+}
+
+/// Renders either a summary table of all resources (`name == None`) or a detailed inspection
+/// of a single resource (`name == Some(query)`) styled with `theme` (JSON output is never styled).
+///
+/// # Errors
+///
+/// Returns an error if a named resource is not found or if JSON serialization fails.
+pub fn render_debug_resource_styled(
+    manifest: &AppManifest,
+    name: Option<&str>,
+    format: OutputFormat,
+    theme: Theme,
+) -> Result<String> {
     if let Some(query) = name {
         let resource = find_resource(manifest, query)?;
         if format == OutputFormat::Json {
             return Ok(format!("{}\n", serde_json::to_string_pretty(resource)?));
         }
-        return Ok(render_resource_detail(resource));
+        return Ok(render_resource_detail_styled(resource, theme));
     }
 
     if format == OutputFormat::Json {
@@ -604,6 +607,9 @@ pub fn render_debug_resource(
     }
 
     if manifest.resources.is_empty() {
+        if theme.is_enabled() {
+            return Ok(Console::new(theme, false).render_note("No resources registered."));
+        }
         return Ok("No resources registered.\n".to_owned());
     }
 
@@ -624,17 +630,17 @@ pub fn render_debug_resource(
             .as_ref()
             .map_or_else(|| "-".to_owned(), format_cache_summary);
         table.add_row([
-            res.short_name.as_str(),
-            res.base_path.as_str(),
-            &res.properties.len().to_string(),
-            &res.operations.len().to_string(),
-            &res.filters.len().to_string(),
-            &pagination,
-            res.security.as_deref().unwrap_or("-"),
-            &cache,
+            theme.bold(&res.short_name),
+            theme.path(&res.base_path),
+            res.properties.len().to_string(),
+            res.operations.len().to_string(),
+            res.filters.len().to_string(),
+            pagination,
+            res.security.as_deref().unwrap_or("-").to_owned(),
+            cache,
         ]);
     }
-    Ok(table.render())
+    Ok(table.render_styled(theme))
 }
 
 fn find_resource<'a>(manifest: &'a AppManifest, query: &str) -> Result<&'a ResourceManifest> {
@@ -659,10 +665,10 @@ fn find_resource<'a>(manifest: &'a AppManifest, query: &str) -> Result<&'a Resou
     );
 }
 
-fn render_resource_detail(res: &ResourceManifest) -> String {
+fn render_resource_detail_styled(res: &ResourceManifest, theme: Theme) -> String {
     let mut overview = KeyValueSection::new(format!("Resource: {}", res.short_name));
-    overview.add("Rust Type", &res.rust_type_name);
-    overview.add("Base Path", &res.base_path);
+    overview.add("Rust Type", theme.code(&res.rust_type_name));
+    overview.add("Base Path", theme.path(&res.base_path));
     if let Some(desc) = res.description.as_deref() {
         overview.add("Description", desc);
     }
@@ -700,15 +706,25 @@ fn render_resource_detail(res: &ResourceManifest) -> String {
             .map_or_else(|| "none".to_owned(), format_cache_summary),
     );
 
-    let mut out = KeyValueSection::render_sections(&[overview, cache_pag]);
-    render_resource_properties(res, &mut out);
-    render_resource_operations(res, &mut out);
-    render_resource_filters(res, &mut out);
+    let mut out = KeyValueSection::render_sections_styled(&[overview, cache_pag], theme);
+    render_resource_properties(res, &mut out, theme);
+    render_resource_operations(res, &mut out, theme);
+    render_resource_filters(res, &mut out, theme);
     out
 }
 
-fn render_resource_properties(res: &ResourceManifest, out: &mut String) {
-    out.push_str("\nProperties\n----------\n");
+fn push_sub_heading(out: &mut String, title: &str, theme: Theme) {
+    out.push('\n');
+    if theme.is_enabled() {
+        out.push_str(&Console::new(theme, false).render_section(title));
+    } else {
+        let _ = writeln!(out, "{title}");
+        let _ = writeln!(out, "{}", "-".repeat(title.chars().count()));
+    }
+}
+
+fn render_resource_properties(res: &ResourceManifest, out: &mut String, theme: Theme) {
+    push_sub_heading(out, "Properties", theme);
     if res.properties.is_empty() {
         out.push_str("  (none)\n");
         return;
@@ -732,18 +748,18 @@ fn render_resource_properties(res: &ResourceManifest, out: &mut String) {
             flags.push("null");
         }
         tbl.add_row([
-            prop.name.as_str(),
-            prop.rust_type.as_str(),
-            &flags.join(","),
-            if prop.sortable { "yes" } else { "no" },
-            prop.security.as_deref().unwrap_or("-"),
+            prop.name.clone(),
+            theme.code(&prop.rust_type),
+            flags.join(","),
+            if prop.sortable { "yes" } else { "no" }.to_owned(),
+            prop.security.as_deref().unwrap_or("-").to_owned(),
         ]);
     }
-    out.push_str(&tbl.render());
+    out.push_str(&tbl.render_styled(theme));
 }
 
-fn render_resource_operations(res: &ResourceManifest, out: &mut String) {
-    out.push_str("\nOperations\n----------\n");
+fn render_resource_operations(res: &ResourceManifest, out: &mut String, theme: Theme) {
+    push_sub_heading(out, "Operations", theme);
     if res.operations.is_empty() {
         out.push_str("  (none)\n");
         return;
@@ -759,20 +775,20 @@ fn render_resource_operations(res: &ResourceManifest, out: &mut String) {
     ]);
     for op in &res.operations {
         tbl.add_row([
-            op.method.as_str(),
-            op.uri_template.as_str(),
-            op.name.as_str(),
-            op.provider_type.as_deref().unwrap_or("-"),
-            op.processor_type.as_deref().unwrap_or("-"),
-            &op.status_code.to_string(),
-            op.security.as_deref().unwrap_or("-"),
+            theme.http_method(&op.method),
+            theme.highlight_route_path(&op.uri_template),
+            op.name.clone(),
+            op.provider_type.as_deref().unwrap_or("-").to_owned(),
+            op.processor_type.as_deref().unwrap_or("-").to_owned(),
+            op.status_code.to_string(),
+            op.security.as_deref().unwrap_or("-").to_owned(),
         ]);
     }
-    out.push_str(&tbl.render());
+    out.push_str(&tbl.render_styled(theme));
 }
 
-fn render_resource_filters(res: &ResourceManifest, out: &mut String) {
-    out.push_str("\nFilters\n-------\n");
+fn render_resource_filters(res: &ResourceManifest, out: &mut String, theme: Theme) {
+    push_sub_heading(out, "Filters", theme);
     if res.filters.is_empty() {
         out.push_str("  (none)\n");
         return;
@@ -786,7 +802,7 @@ fn render_resource_filters(res: &ResourceManifest, out: &mut String) {
             if f.required { "yes" } else { "no" },
         ]);
     }
-    out.push_str(&tbl.render());
+    out.push_str(&tbl.render_styled(theme));
 }
 
 fn format_pagination_summary(res: &ResourceManifest) -> String {
@@ -820,6 +836,20 @@ fn format_cache_summary(cache: &CacheManifest) -> String {
 ///
 /// Returns an error if JSON serialization fails.
 pub fn render_debug_security(manifest: &AppManifest, format: OutputFormat) -> Result<String> {
+    render_debug_security_styled(manifest, format, Theme::plain())
+}
+
+/// Renders the security configuration and all resource/operation/property security rules styled
+/// with `theme` (JSON output is never styled).
+///
+/// # Errors
+///
+/// Returns an error if JSON serialization fails.
+pub fn render_debug_security_styled(
+    manifest: &AppManifest,
+    format: OutputFormat,
+    theme: Theme,
+) -> Result<String> {
     let mut rules: Vec<(&str, String, &str)> = Vec::new();
     for res in &manifest.resources {
         if let Some(expr) = res.security.as_deref() {
@@ -882,16 +912,16 @@ pub fn render_debug_security(manifest: &AppManifest, format: OutputFormat) -> Re
         },
     );
 
-    let mut out = KeyValueSection::render_sections(&[sec]);
-    out.push_str("\nSecurity Rules\n--------------\n");
+    let mut out = KeyValueSection::render_sections_styled(&[sec], theme);
+    push_sub_heading(&mut out, "Security Rules", theme);
     if rules.is_empty() {
         out.push_str("  (none)\n");
     } else {
         let mut tbl = Table::new(["Scope", "Target", "Expression"]);
         for (scope, target, expr) in rules {
-            tbl.add_row([scope, target.as_str(), expr]);
+            tbl.add_row([theme.accent(scope), target, theme.code(expr)]);
         }
-        out.push_str(&tbl.render());
+        out.push_str(&tbl.render_styled(theme));
     }
     Ok(out)
 }
@@ -902,6 +932,20 @@ pub fn render_debug_security(manifest: &AppManifest, format: OutputFormat) -> Re
 ///
 /// Returns an error if JSON serialization fails.
 pub fn render_debug_state(manifest: &AppManifest, format: OutputFormat) -> Result<String> {
+    render_debug_state_styled(manifest, format, Theme::plain())
+}
+
+/// Renders container state registrations, hooks, cache purger, and operation handler bindings
+/// styled with `theme` (JSON output is never styled).
+///
+/// # Errors
+///
+/// Returns an error if JSON serialization fails.
+pub fn render_debug_state_styled(
+    manifest: &AppManifest,
+    format: OutputFormat,
+    theme: Theme,
+) -> Result<String> {
     let mut bindings: Vec<(&str, &str, &str, &str, &str)> = Vec::new();
     for res in &manifest.resources {
         for op in &res.operations {
@@ -959,16 +1003,22 @@ pub fn render_debug_state(manifest: &AppManifest, format: OutputFormat) -> Resul
         manifest.container.cache_purger.as_deref().unwrap_or("none"),
     );
 
-    let mut out = KeyValueSection::render_sections(&[container]);
-    out.push_str("\nOperation Handler Bindings\n--------------------------\n");
+    let mut out = KeyValueSection::render_sections_styled(&[container], theme);
+    push_sub_heading(&mut out, "Operation Handler Bindings", theme);
     if bindings.is_empty() {
         out.push_str("  (none)\n");
     } else {
         let mut tbl = Table::new(["Resource", "Operation", "Method", "Provider", "Processor"]);
         for (res, op, method, provider, processor) in bindings {
-            tbl.add_row([res, op, method, provider, processor]);
+            tbl.add_row([
+                res.to_owned(),
+                op.to_owned(),
+                theme.http_method(method),
+                provider.to_owned(),
+                processor.to_owned(),
+            ]);
         }
-        out.push_str(&tbl.render());
+        out.push_str(&tbl.render_styled(theme));
     }
     Ok(out)
 }
@@ -1192,6 +1242,20 @@ pub fn render_doctor_report(
     checks: &[DoctorCheck],
     format: OutputFormat,
 ) -> Result<(String, bool)> {
+    render_doctor_report_styled(checks, format, Theme::plain())
+}
+
+/// Renders a `veyrheim doctor` report styled with `theme` (JSON output is never styled) and
+/// returns `(output, all_ok)` where `all_ok` is `true` when no check has [`CheckStatus::Fail`].
+///
+/// # Errors
+///
+/// Returns an error if JSON serialization fails.
+pub fn render_doctor_report_styled(
+    checks: &[DoctorCheck],
+    format: OutputFormat,
+    theme: Theme,
+) -> Result<(String, bool)> {
     let all_ok = checks.iter().all(|c| c.status != CheckStatus::Fail);
 
     if format == OutputFormat::Json {
@@ -1207,13 +1271,19 @@ pub fn render_doctor_report(
 
     let mut table = Table::new(["Status", "Check", "Detail"]);
     for check in checks {
-        table.add_row([
-            check.status.label(),
-            check.name.as_str(),
-            check.detail.as_str(),
-        ]);
+        let badge = if theme.is_enabled() {
+            let glyph = match check.status {
+                CheckStatus::Pass => theme.success_bold("✓"),
+                CheckStatus::Warn => theme.warning_bold("!"),
+                CheckStatus::Fail => theme.error_bold("✗"),
+            };
+            format!("{glyph} {}", theme.status_badge(check.status.label()))
+        } else {
+            check.status.label().to_owned()
+        };
+        table.add_row([badge, check.name.clone(), check.detail.clone()]);
     }
-    let mut out = table.render();
+    let mut out = table.render_styled(theme);
     let passed = checks
         .iter()
         .filter(|c| c.status == CheckStatus::Pass)
@@ -1226,10 +1296,20 @@ pub fn render_doctor_report(
         .iter()
         .filter(|c| c.status == CheckStatus::Fail)
         .count();
-    let _ = writeln!(
-        out,
-        "\nSummary: {passed} passed, {warned} warning(s), {failed} failed"
-    );
+    let summary_text = format!("Summary: {passed} passed, {warned} warning(s), {failed} failed");
+    if theme.is_enabled() {
+        let console = Console::new(theme, false);
+        out.push('\n');
+        if failed > 0 {
+            out.push_str(&console.render_error(&summary_text));
+        } else if warned > 0 {
+            out.push_str(&console.render_warning(&summary_text));
+        } else {
+            out.push_str(&console.render_success(&summary_text));
+        }
+    } else {
+        let _ = writeln!(out, "\n{summary_text}");
+    }
     Ok((out, all_ok))
 }
 
@@ -1772,5 +1852,123 @@ mod tests {
         }];
         let (_, ok_fail) = render_doctor_report(&failing, OutputFormat::Json).unwrap();
         assert!(!ok_fail);
+    }
+
+    #[test]
+    fn styled_inspect_renderers_emit_ansi_only_when_colored_and_never_for_json() {
+        let manifest = sample_manifest();
+        let colored = Theme::colored();
+        let plain = Theme::plain();
+
+        // list
+        let list_colored = run_list_styled(colored);
+        assert!(list_colored.contains('\x1b'));
+        assert!(list_colored.contains("Tip:"));
+        assert!(!run_list_styled(plain).contains('\x1b'));
+
+        // about
+        let about_colored = render_about_styled(
+            None,
+            Some(&manifest),
+            &[],
+            None,
+            OutputFormat::Table,
+            colored,
+        )
+        .unwrap();
+        assert!(about_colored.contains('\x1b'));
+        assert!(about_colored.contains("Bookstore API"));
+        let about_json = render_about_styled(
+            None,
+            Some(&manifest),
+            &[],
+            None,
+            OutputFormat::Json,
+            colored,
+        )
+        .unwrap();
+        assert!(!about_json.contains('\x1b'));
+        assert!(serde_json::from_str::<Value>(&about_json).is_ok());
+
+        // route:list
+        let routes_colored = render_route_list_styled(
+            &manifest,
+            &RouteListFilter::default(),
+            OutputFormat::Table,
+            colored,
+        )
+        .unwrap();
+        assert!(routes_colored.contains('\x1b'));
+        assert!(routes_colored.contains("Showing 5 route(s)"));
+        let routes_json = render_route_list_styled(
+            &manifest,
+            &RouteListFilter::default(),
+            OutputFormat::Json,
+            colored,
+        )
+        .unwrap();
+        assert!(!routes_json.contains('\x1b'));
+
+        // route:match
+        let matched = match_route(&manifest, "GET", "/api/books/42");
+        let match_colored =
+            render_route_match_styled(&matched, OutputFormat::Table, colored).unwrap();
+        assert!(match_colored.contains('\x1b'));
+        let match_json = render_route_match_styled(&matched, OutputFormat::Json, colored).unwrap();
+        assert!(!match_json.contains('\x1b'));
+
+        // debug:resource (summary + detail)
+        let res_colored =
+            render_debug_resource_styled(&manifest, None, OutputFormat::Table, colored).unwrap();
+        assert!(res_colored.contains('\x1b'));
+        let res_detail_colored =
+            render_debug_resource_styled(&manifest, Some("Book"), OutputFormat::Table, colored)
+                .unwrap();
+        assert!(res_detail_colored.contains('\x1b'));
+        let res_json =
+            render_debug_resource_styled(&manifest, Some("Book"), OutputFormat::Json, colored)
+                .unwrap();
+        assert!(!res_json.contains('\x1b'));
+
+        // debug:security & debug:state
+        let sec_colored =
+            render_debug_security_styled(&manifest, OutputFormat::Table, colored).unwrap();
+        assert!(sec_colored.contains('\x1b'));
+        assert!(
+            !render_debug_security_styled(&manifest, OutputFormat::Json, colored)
+                .unwrap()
+                .contains('\x1b')
+        );
+
+        let state_colored =
+            render_debug_state_styled(&manifest, OutputFormat::Table, colored).unwrap();
+        assert!(state_colored.contains('\x1b'));
+        assert!(
+            !render_debug_state_styled(&manifest, OutputFormat::Json, colored)
+                .unwrap()
+                .contains('\x1b')
+        );
+
+        // doctor
+        let checks = vec![
+            DoctorCheck {
+                name: "Toolchain".to_owned(),
+                status: CheckStatus::Pass,
+                detail: "ok".to_owned(),
+            },
+            DoctorCheck {
+                name: "Env".to_owned(),
+                status: CheckStatus::Warn,
+                detail: "missing .env".to_owned(),
+            },
+        ];
+        let (doc_colored, ok) =
+            render_doctor_report_styled(&checks, OutputFormat::Table, colored).unwrap();
+        assert!(ok);
+        assert!(doc_colored.contains('\x1b'));
+        assert!(doc_colored.contains("✓"));
+        let (doc_json, _) =
+            render_doctor_report_styled(&checks, OutputFormat::Json, colored).unwrap();
+        assert!(!doc_json.contains('\x1b'));
     }
 }
