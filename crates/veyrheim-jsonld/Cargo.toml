@@ -10,5 +10,13 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[dependencies]
+serde_json.workspace = true
+veyrheim-core.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+serde.workspace = true
+
 [lints]
 workspace = true

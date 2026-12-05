@@ -1,0 +1,23 @@
+---
+source: crates/veyrheim-jsonld/tests/snapshots.rs
+expression: serialize_error(&err)
+---
+{
+  "@context": "/contexts/ConstraintViolation",
+  "@id": "/validation_errors/constraint_violation",
+  "@type": "ConstraintViolation",
+  "detail": "title: must not be empty\nprice: must be greater than zero",
+  "status": 422,
+  "title": "An error occurred",
+  "type": "/validation_errors/constraint_violation",
+  "violations": [
+    {
+      "message": "must not be empty",
+      "propertyPath": "title"
+    },
+    {
+      "message": "must be greater than zero",
+      "propertyPath": "price"
+    }
+  ]
+}
