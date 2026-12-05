@@ -1,27 +1,38 @@
-//! Real HTTP integration tests for the Bookstore example (`Author`, `Book`, `Review`) backed by
-//! SQLite in-memory.
+//! Real HTTP integration tests for the Bookstore example (`Author`, `Book`, `Review`) across
+//! SQLite (file-backed), PostgreSQL, and MySQL.
+
+mod common;
 
 use reqwest::header::{ACCEPT, CONTENT_LOCATION, CONTENT_TYPE, LINK, LOCATION};
 use reqwest::{Client, StatusCode};
+use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 use uuid::Uuid;
 
-async fn spawn_bookstore() -> (String, tokio::task::JoinHandle<()>) {
-    let db = bookstore::setup_database("sqlite::memory:")
-        .await
-        .expect("setup sqlite memory db");
-    let router = bookstore::build_router(&db).expect("build bookstore router");
+macro_rules! backend_tests {
+    ($sqlite:ident, $postgres:ident, $mysql:ident, $runner:ident) => {
+        #[tokio::test]
+        async fn $sqlite() {
+            common::with_isolated_database(common::TestBackend::Sqlite, $runner).await;
+        }
 
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind ephemeral port");
-    let addr = listener.local_addr().expect("local addr");
-    let handle = tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve");
-    });
+        #[tokio::test]
+        #[ignore = "requires TEST_POSTGRES_URL"]
+        async fn $postgres() {
+            common::with_isolated_database(common::TestBackend::Postgres, $runner).await;
+        }
 
-    (format!("http://{addr}"), handle)
+        #[tokio::test]
+        #[ignore = "requires TEST_MYSQL_URL"]
+        async fn $mysql() {
+            common::with_isolated_database(common::TestBackend::Mysql, $runner).await;
+        }
+    };
+}
+
+async fn spawn_bookstore(db: &DatabaseConnection) -> (String, common::ServerGuard) {
+    let router = bookstore::build_router(db).expect("build bookstore router");
+    common::spawn_router(router).await
 }
 
 fn assert_uuid_v7(raw: &str) -> Uuid {
@@ -58,13 +69,11 @@ async fn create_author(client: &Client, base: &str, name: &str) -> (Uuid, String
     (id, format!("/api/authors/{id}"))
 }
 
-#[tokio::test]
-async fn book_crud_put_patch_and_iri_validation_over_real_http() {
-    let (base, server) = spawn_bookstore().await;
+async fn run_book_crud_put_patch_and_iri_validation(db: DatabaseConnection) {
+    let (base, _server) = spawn_bookstore(&db).await;
     let client = Client::new();
     let (_, author_iri) = create_author(&client, &base, "Frank Herbert").await;
 
-    // 1. POST /api/books -> 201 Created with UUID v7 primary key + Location + Content-Location
     let resp = post_jsonld(
         &client,
         &format!("{base}/api/books"),
@@ -112,7 +121,6 @@ async fn book_crud_put_patch_and_iri_validation_over_real_http() {
         r#"["@id"]"# => "/api/books/[uuid-v7]",
     });
 
-    // 2. PATCH /api/books/{uuid} updates price and clears nullable summary
     let resp = client
         .patch(format!("{base}/api/books/{book_id}"))
         .header(ACCEPT, "application/ld+json")
@@ -127,7 +135,6 @@ async fn book_crud_put_patch_and_iri_validation_over_real_http() {
     assert_eq!(patched["summary"], Value::Null);
     assert_eq!(patched["title"], "Dune");
 
-    // 3. PUT /api/books/{uuid} replaces all writable fields while preserving id and published_at
     let original_published_at = patched["published_at"].clone();
     let resp = client
         .put(format!("{base}/api/books/{book_id}"))
@@ -152,7 +159,6 @@ async fn book_crud_put_patch_and_iri_validation_over_real_http() {
     assert_eq!(replaced["title"], "Dune (Collector Edition)");
     assert_eq!(replaced["published_at"], original_published_at);
 
-    // 4. DELETE /api/books/{uuid} -> 204, then GET -> 404
     let resp = client
         .delete(format!("{base}/api/books/{book_id}"))
         .send()
@@ -167,13 +173,17 @@ async fn book_crud_put_patch_and_iri_validation_over_real_http() {
         .await
         .expect("get deleted");
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-
-    server.abort();
 }
 
-#[tokio::test]
-async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_http() {
-    let (base, server) = spawn_bookstore().await;
+backend_tests!(
+    book_crud_put_patch_and_iri_validation_over_real_http,
+    book_crud_put_patch_and_iri_validation_over_real_http_postgres,
+    book_crud_put_patch_and_iri_validation_over_real_http_mysql,
+    run_book_crud_put_patch_and_iri_validation
+);
+
+async fn run_filters_ordering_subresources_pagination_modes_and_reviews(db: DatabaseConnection) {
+    let (base, _server) = spawn_bookstore(&db).await;
     let client = Client::new();
 
     let (herbert_id, herbert_iri) = create_author(&client, &base, "Frank Herbert").await;
@@ -212,7 +222,6 @@ async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_ht
         assert_eq!(resp.status(), StatusCode::CREATED);
     }
 
-    // 1. Paginated collection with hydra:search & query-preserving hydra:view
     let collection: Value = client
         .get(format!("{base}/api/books?page=1&itemsPerPage=2"))
         .header(ACCEPT, "application/ld+json")
@@ -229,7 +238,6 @@ async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_ht
         r#"["hydra:member"][]["@id"]"# => "/api/books/[uuid-v7]",
     });
 
-    // 2. Exhaustive filters: related author.name + range + exists + sparse fieldset + order
     let filtered: Value = client
         .get(format!(
             "{base}/api/books?author.name=herbert&price[gte]=15&exists[summary]=true&properties[]=title&properties[]=price"
@@ -247,7 +255,6 @@ async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_ht
     assert_eq!(member["price"], "19.99");
     assert!(!member.contains_key("published_year"));
 
-    // 3. Subresource /api/authors/{author_id}/books
     let author_books: Value = client
         .get(format!("{base}/api/authors/{herbert_id}/books"))
         .header(ACCEPT, "application/ld+json")
@@ -264,7 +271,6 @@ async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_ht
     assert_eq!(author_books["hydra:totalItems"], 1);
     assert_eq!(author_books["hydra:member"][0]["title"], "Dune");
 
-    // 4. Partial pagination omits hydra:totalItems
     let partial: Value = client
         .get(format!("{base}/api/books?partial=true&itemsPerPage=2"))
         .send()
@@ -275,13 +281,17 @@ async fn filters_ordering_subresources_pagination_modes_and_reviews_over_real_ht
         .expect("json");
     assert!(partial.get("hydra:totalItems").is_none());
     assert!(partial["hydra:view"]["hydra:next"].is_string());
-
-    server.abort();
 }
 
-#[tokio::test]
-async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
-    let (base, server) = spawn_bookstore().await;
+backend_tests!(
+    filters_ordering_subresources_pagination_modes_and_reviews_over_real_http,
+    filters_ordering_subresources_pagination_modes_and_reviews_over_real_http_postgres,
+    filters_ordering_subresources_pagination_modes_and_reviews_over_real_http_mysql,
+    run_filters_ordering_subresources_pagination_modes_and_reviews
+);
+
+async fn run_reviews_camel_case_embedded_book_and_subresource(db: DatabaseConnection) {
+    let (base, _server) = spawn_bookstore(&db).await;
     let client = Client::new();
     let (_, author_iri) = create_author(&client, &base, "Frank Herbert").await;
 
@@ -300,7 +310,6 @@ async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
     let book: Value = book_resp.json().await.expect("json");
     let dune_id = assert_uuid_v7(book["id"].as_str().unwrap());
 
-    // Reviews use camelCase and embed Book inline on POST & GET item
     let resp = post_jsonld(
         &client,
         &format!("{base}/api/reviews"),
@@ -318,7 +327,6 @@ async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
     assert_eq!(review["book"]["@id"], format!("/api/books/{dune_id}"));
     assert_eq!(review["book"]["title"], "Dune");
 
-    // Verify JSON keys preserve struct declaration order (not alphabetical)
     let review_keys: Vec<&str> = review
         .as_object()
         .expect("review object")
@@ -340,7 +348,6 @@ async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
         ]
     );
 
-    // Subresource /api/books/{book_id}/reviews
     let book_reviews: Value = client
         .get(format!("{base}/api/books/{dune_id}/reviews"))
         .send()
@@ -350,17 +357,20 @@ async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
         .await
         .expect("json");
     assert_eq!(book_reviews["hydra:totalItems"], 1);
-
-    server.abort();
 }
 
-#[tokio::test]
-async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() {
-    let (base, server) = spawn_bookstore().await;
+backend_tests!(
+    reviews_camel_case_embedded_book_and_subresource_over_real_http,
+    reviews_camel_case_embedded_book_and_subresource_over_real_http_postgres,
+    reviews_camel_case_embedded_book_and_subresource_over_real_http_mysql,
+    run_reviews_camel_case_embedded_book_and_subresource
+);
+
+async fn run_validation_iri_errors_content_negotiation_and_openapi(db: DatabaseConnection) {
+    let (base, _server) = spawn_bookstore(&db).await;
     let client = Client::new();
     let (_, author_iri) = create_author(&client, &base, "Frank Herbert").await;
 
-    // 1. Foreign IRI in write payload -> 400 Bad Request
     let resp = post_jsonld(
         &client,
         &format!("{base}/api/books"),
@@ -374,7 +384,6 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
     .await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 
-    // 2. Valid IRI route pointing to non-existent author -> 422 ConstraintViolation from processor
     let resp = post_jsonld(
         &client,
         &format!("{base}/api/books"),
@@ -391,7 +400,6 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
     assert_eq!(body["@type"], "ConstraintViolation");
     assert_eq!(body["violations"][0]["propertyPath"], "author");
 
-    // 3. Garde validation failure (empty title + negative price) -> 422 ConstraintViolation
     let resp = post_jsonld(
         &client,
         &format!("{base}/api/books"),
@@ -408,7 +416,6 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
     assert_eq!(body["@type"], "ConstraintViolation");
     assert!(body["violations"].as_array().unwrap().len() >= 2);
 
-    // 4. Strict Accept / Content-Type negotiation & browser Accept header
     let resp = client
         .get(format!("{base}/api/books"))
         .header(ACCEPT, "application/xml")
@@ -428,7 +435,6 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
         .expect("browser");
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // 5. OpenAPI 3.1 JSON & Swagger UI
     let spec: Value = client
         .get(format!("{base}/api/docs.json"))
         .send()
@@ -455,9 +461,14 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
             .to_ascii_lowercase()
             .contains("swagger")
     );
-
-    server.abort();
 }
+
+backend_tests!(
+    validation_iri_errors_content_negotiation_and_openapi_over_real_http,
+    validation_iri_errors_content_negotiation_and_openapi_over_real_http_postgres,
+    validation_iri_errors_content_negotiation_and_openapi_over_real_http_mysql,
+    run_validation_iri_errors_content_negotiation_and_openapi
+);
 
 async fn get_jsonld(client: &Client, url: &str) -> reqwest::Response {
     client
@@ -468,21 +479,18 @@ async fn get_jsonld(client: &Client, url: &str) -> reqwest::Response {
         .expect("get jsonld")
 }
 
-#[tokio::test]
-async fn hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http() {
-    let (base, server) = spawn_bookstore().await;
+async fn run_hydra_entrypoint_contexts_docs_schemas_and_ui_routes(db: DatabaseConnection) {
+    let (base, _server) = spawn_bookstore(&db).await;
     let client = Client::new();
     let expected_link =
         r#"</api/docs.jsonld>; rel="http://www.w3.org/ns/hydra/core#apiDocumentation""#;
 
-    // 1. Hydra Entrypoint at GET /api
     let resp = get_jsonld(&client, &format!("{base}/api")).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
     let entrypoint: Value = resp.json().await.expect("json");
     insta::assert_json_snapshot!("bookstore_entrypoint", entrypoint);
 
-    // 2. External @context documents
     let resp = get_jsonld(&client, &format!("{base}/api/contexts/Book")).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
@@ -501,7 +509,6 @@ async fn hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http() {
         assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
     }
 
-    // 3. Hydra ApiDocumentation at GET /api/docs.jsonld
     let resp = get_jsonld(&client, &format!("{base}/api/docs.jsonld")).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
@@ -519,12 +526,10 @@ async fn hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http() {
         assert!(class_titles.contains(&expected));
     }
 
-    // 4. Collection endpoint carries Hydra Link header
     let resp = get_jsonld(&client, &format!("{base}/api/books")).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
 
-    // 5. JSON Schema Draft 2020-12 endpoint
     let resp = client
         .get(format!("{base}/api/schemas/Book.json"))
         .send()
@@ -543,7 +548,6 @@ async fn hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http() {
     assert_eq!(schema["$id"], "/api/schemas/Book.json");
     assert_eq!(schema["title"], "Book.jsonld");
 
-    // 6. ReDoc & Scalar UIs served alongside Swagger UI
     for (path, needle) in [("/api/redoc", "redoc"), ("/api/scalar", "scalar")] {
         let resp = client
             .get(format!("{base}{path}"))
@@ -553,13 +557,17 @@ async fn hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http() {
         assert_eq!(resp.status(), StatusCode::OK, "GET {path}");
         assert!(resp.text().await.unwrap().to_lowercase().contains(needle));
     }
-
-    server.abort();
 }
 
-#[tokio::test]
-async fn landing_page_serves_html_and_links_to_live_api_sections() {
-    let (base, server) = spawn_bookstore().await;
+backend_tests!(
+    hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http,
+    hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http_postgres,
+    hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http_mysql,
+    run_hydra_entrypoint_contexts_docs_schemas_and_ui_routes
+);
+
+async fn run_landing_page_serves_html_and_links_to_live_api_sections(db: DatabaseConnection) {
+    let (base, _server) = spawn_bookstore(&db).await;
     let client = Client::new();
 
     let landing = client
@@ -617,6 +625,11 @@ async fn landing_page_serves_html_and_links_to_live_api_sections() {
             "linked documentation endpoint `{path}` must respond 200 OK"
         );
     }
-
-    server.abort();
 }
+
+backend_tests!(
+    landing_page_serves_html_and_links_to_live_api_sections,
+    landing_page_serves_html_and_links_to_live_api_sections_postgres,
+    landing_page_serves_html_and_links_to_live_api_sections_mysql,
+    run_landing_page_serves_html_and_links_to_live_api_sections
+);

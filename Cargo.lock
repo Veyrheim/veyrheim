@@ -519,6 +519,7 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
+ "dotenvy",
  "garde",
  "insta",
  "jsonwebtoken",

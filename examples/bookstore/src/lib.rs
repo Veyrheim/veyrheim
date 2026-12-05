@@ -12,14 +12,16 @@ pub mod quote;
 pub mod review;
 pub mod status;
 
+use std::path::Path;
+
 use axum::Router;
 use axum::routing::get;
 use chrono::Utc;
 use rust_decimal::Decimal;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, Database, DatabaseConnection, DbErr, EntityTrait,
-    PaginatorTrait, Schema,
+    ActiveModelTrait, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DbErr,
+    EntityTrait, PaginatorTrait, Schema,
 };
 use uuid::Uuid;
 use veyrheim::cache::{CachePurger, InMemoryCachePurger};
@@ -42,15 +44,150 @@ use crate::status::BookStatus;
 /// ```
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Connects to `database_url` (for example `"sqlite::memory:"`) and creates the `authors`,
-/// `books`, and `reviews` tables if they do not already exist.
+/// Loads environment variables from `.env.local` and `.env` (current working directory first,
+/// then the `bookstore` crate directory) without overwriting variables already set in the process
+/// environment.
+pub fn load_env() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let candidates = [
+        Path::new(".env.local").to_path_buf(),
+        Path::new(".env").to_path_buf(),
+        manifest_dir.join(".env.local"),
+        manifest_dir.join(".env"),
+    ];
+    for path in candidates {
+        if path.is_file() {
+            let _ = dotenvy::from_path(path);
+        }
+    }
+}
+
+/// Validates a `DATABASE_URL` and returns a normalized connection string.
+///
+/// Accepts file-backed SQLite (`sqlite://...` or `sqlite:...`), PostgreSQL (`postgres://`,
+/// `postgresql://`), and MySQL (`mysql://`, `mariadb://`). Rejects empty URLs, unsupported
+/// schemes, and in-memory SQLite (`:memory:` or `mode=memory`).
+///
+/// For file-backed SQLite URLs without an explicit `mode=` query parameter, `mode=rwc` is
+/// appended so the database file is created on first connection.
 ///
 /// # Errors
 ///
-/// Returns [`DbErr`] if connecting or running DDL fails.
+/// Returns [`DbErr::Custom`] if `database_url` is empty, uses `:memory:` SQLite, or uses an
+/// unsupported scheme.
+pub fn validate_database_url(database_url: &str) -> Result<String, DbErr> {
+    let trimmed = database_url.trim();
+    if trimmed.is_empty() {
+        return Err(DbErr::Custom(
+            "DATABASE_URL must not be empty. Configure a file-backed sqlite://, postgres://, or mysql:// URL."
+                .to_owned(),
+        ));
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("sqlite:") {
+        let rest = trimmed
+            .get(7..)
+            .unwrap_or_default()
+            .strip_prefix("//")
+            .unwrap_or_else(|| trimmed.get(7..).unwrap_or_default());
+        let (path_part, query_part) = match rest.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (rest, None),
+        };
+
+        let is_memory_query = query_part.is_some_and(|query| {
+            query
+                .split('&')
+                .any(|pair| pair.eq_ignore_ascii_case("mode=memory"))
+        });
+
+        if path_part.is_empty() || path_part.eq_ignore_ascii_case(":memory:") || is_memory_query {
+            return Err(DbErr::Custom(
+                "In-memory SQLite (:memory:) is not supported. Configure a file-backed sqlite:// URL (for example sqlite://bookstore.sqlite?mode=rwc), postgres://, or mysql://."
+                    .to_owned(),
+            ));
+        }
+
+        let has_mode = query_part.is_some_and(|query| {
+            query
+                .split('&')
+                .any(|pair| pair.to_ascii_lowercase().starts_with("mode="))
+        });
+
+        if has_mode {
+            return Ok(trimmed.to_owned());
+        }
+        let separator = if query_part.is_some() { '&' } else { '?' };
+        return Ok(format!("{trimmed}{separator}mode=rwc"));
+    }
+
+    if lower.starts_with("postgres://")
+        || lower.starts_with("postgresql://")
+        || lower.starts_with("mysql://")
+        || lower.starts_with("mariadb://")
+    {
+        return Ok(trimmed.to_owned());
+    }
+
+    Err(DbErr::Custom(format!(
+        "Unsupported DATABASE_URL `{trimmed}`. Supported backends: file-backed sqlite://, postgres://, postgresql://, mysql://, or mariadb://."
+    )))
+}
+
+/// Reads and validates `DATABASE_URL` from the current process environment.
+///
+/// # Errors
+///
+/// Returns [`DbErr::Custom`] if `DATABASE_URL` is unset or invalid.
+pub fn resolve_database_url() -> Result<String, DbErr> {
+    let raw = std::env::var("DATABASE_URL").map_err(|_| {
+        DbErr::Custom(
+            "DATABASE_URL is not set. Copy examples/bookstore/.env.example to .env or export a file-backed sqlite://, postgres://, or mysql:// URL."
+                .to_owned(),
+        )
+    })?;
+    validate_database_url(&raw)
+}
+
+fn sqlite_file_path(normalized_url: &str) -> Option<&str> {
+    if !normalized_url.to_ascii_lowercase().starts_with("sqlite:") {
+        return None;
+    }
+    let rest = normalized_url.get(7..)?;
+    let rest = rest.strip_prefix("//").unwrap_or(rest);
+    let path = rest.split('?').next()?;
+    if path.is_empty() { None } else { Some(path) }
+}
+
+/// Connects to `database_url` (file-backed SQLite, PostgreSQL, or MySQL) and creates the
+/// `authors`, `books`, and `reviews` tables if they do not already exist.
+///
+/// # Errors
+///
+/// Returns [`DbErr`] if `database_url` is invalid (including `:memory:` SQLite), if creating a
+/// SQLite parent directory fails, or if connecting or running DDL fails.
 pub async fn setup_database(database_url: &str) -> Result<DatabaseConnection, DbErr> {
-    let db = Database::connect(database_url).await?;
+    let normalized_url = validate_database_url(database_url)?;
+
+    if let Some(path) = sqlite_file_path(&normalized_url)
+        && let Some(parent) = Path::new(path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|err| {
+            DbErr::Custom(format!(
+                "Failed to create parent directory `{}` for SQLite database: {err}",
+                parent.display()
+            ))
+        })?;
+    }
+
+    let db = Database::connect(&normalized_url).await?;
     let backend = db.get_database_backend();
+    if backend == DatabaseBackend::Sqlite {
+        db.execute_unprepared("PRAGMA foreign_keys = ON").await?;
+    }
+
     let schema = Schema::new(backend);
 
     let mut create_authors = schema.create_table_from_entity(author::entity::Entity);

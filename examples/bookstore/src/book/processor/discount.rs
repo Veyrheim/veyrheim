@@ -60,8 +60,8 @@ impl Processor<Book, DiscountInput, DiscountOutput> for ApplyBookDiscountProcess
 
         Ok(Some(DiscountOutput {
             book: format!("/books/{}", prev.id),
-            original_price: prev.price,
-            discounted_price: new_price,
+            original_price: prev.price.normalize(),
+            discounted_price: new_price.normalize(),
             percent: input.percent,
         }))
     }

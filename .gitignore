@@ -3,4 +3,8 @@
 *.swp
 .DS_Store
 .env
+.env.local
+!examples/**/.env
+*.sqlite
+*.sqlite-*
 *.snap.new

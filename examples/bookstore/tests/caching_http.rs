@@ -1,6 +1,9 @@
-//! Real HTTP + SQLite integration tests for Bookstore HTTP caching and invalidation:
+//! Real HTTP integration tests for Bookstore HTTP caching and invalidation across SQLite
+//! (file-backed), PostgreSQL, and MySQL:
 //! - HTTP caching (`ETag`, `Cache-Control`, `Vary`, `Cache-Tags`, `If-None-Match` -> `304`)
 //! - Live HTTP Varnish/Souin `BAN` IRI cache invalidation (`VarnishBanPurger`)
+
+mod common;
 
 use std::sync::{Arc, Mutex};
 
@@ -10,14 +13,14 @@ use axum::routing::any;
 use bookstore::auth::DEFAULT_JWT_SECRET;
 use reqwest::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, LINK, VARY};
 use reqwest::{Client, StatusCode};
+use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 use veyrheim::cache::{DEFAULT_BAN_HEADER, VarnishBanPurger};
 
 async fn spawn_mock_varnish() -> (
     String,
     Arc<Mutex<Vec<(String, String)>>>,
-    tokio::task::JoinHandle<()>,
+    common::ServerGuard,
 ) {
     let ban_calls: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
     let ban_clone = Arc::clone(&ban_calls);
@@ -41,39 +44,27 @@ async fn spawn_mock_varnish() -> (
         }),
     );
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let handle = tokio::spawn(async move {
-        axum::serve(listener, mock_router).await.expect("serve");
-    });
-
-    (format!("http://{addr}/varnish"), ban_calls, handle)
+    let (base, guard) = common::spawn_router(mock_router).await;
+    (format!("{base}/varnish"), ban_calls, guard)
 }
 
-async fn spawn_cached_bookstore(varnish_url: String) -> (String, tokio::task::JoinHandle<()>) {
-    let db = bookstore::setup_database("sqlite::memory:")
-        .await
-        .expect("setup db");
-    bookstore::seed_sample_data(&db).await.expect("seed");
+async fn spawn_cached_bookstore(
+    db: &DatabaseConnection,
+    varnish_url: String,
+) -> (String, common::ServerGuard) {
+    bookstore::seed_sample_data(db).await.expect("seed");
     let purger = VarnishBanPurger::new(vec![varnish_url]);
-    let router = bookstore::build_app_with_cache_purger(&db, DEFAULT_JWT_SECRET, purger)
+    let router = bookstore::build_app_with_cache_purger(db, DEFAULT_JWT_SECRET, purger)
         .expect("build bookstore")
         .into_router();
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let handle = tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve");
-    });
-    (format!("http://{addr}"), handle)
+    common::spawn_router(router).await
 }
 
-#[tokio::test]
-async fn bookstore_http_caching_304_and_varnish_ban_over_real_http() {
-    let (varnish_url, ban_calls, mock_server) = spawn_mock_varnish().await;
-    let (base, api_server) = spawn_cached_bookstore(varnish_url).await;
+async fn run_bookstore_http_caching_304_and_varnish_ban(db: DatabaseConnection) {
+    let (varnish_url, ban_calls, _mock_server) = spawn_mock_varnish().await;
+    let (base, _api_server) = spawn_cached_bookstore(&db, varnish_url).await;
     let client = Client::new();
 
-    // 1. GET /api/books emits Cache-Control, Vary, ETag, Cache-Tags, and Hydra Link header
     let resp = client
         .get(format!("{base}/api/books"))
         .header(ACCEPT, "application/ld+json")
@@ -113,7 +104,6 @@ async fn bookstore_http_caching_304_and_varnish_ban_over_real_http() {
         .unwrap()
         .to_owned();
 
-    // 2. Conditional GET /api/books with If-None-Match -> 304 Not Modified
     let resp = client
         .get(format!("{base}/api/books"))
         .header(ACCEPT, "application/ld+json")
@@ -123,7 +113,6 @@ async fn bookstore_http_caching_304_and_varnish_ban_over_real_http() {
         .expect("304");
     assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
 
-    // 3. PATCH /api/books/{id} sends Varnish BAN
     let resp = client
         .patch(format!("{base}{dune_iri}"))
         .header(ACCEPT, "application/ld+json")
@@ -142,7 +131,6 @@ async fn bookstore_http_caching_304_and_varnish_ban_over_real_http() {
         assert!(bans[0].1.contains(&dune_iri));
     }
 
-    // 4. Subsequent GET /api/books with stale ETag returns 200 OK + fresh ETag
     let resp = client
         .get(format!("{base}/api/books"))
         .header(ACCEPT, "application/ld+json")
@@ -155,7 +143,33 @@ async fn bookstore_http_caching_304_and_varnish_ban_over_real_http() {
         resp.headers().get(ETAG).unwrap().to_str().unwrap(),
         col_etag
     );
+}
 
-    api_server.abort();
-    mock_server.abort();
+#[tokio::test]
+async fn bookstore_http_caching_304_and_varnish_ban_over_real_http() {
+    common::with_isolated_database(
+        common::TestBackend::Sqlite,
+        run_bookstore_http_caching_304_and_varnish_ban,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_POSTGRES_URL"]
+async fn bookstore_http_caching_304_and_varnish_ban_over_real_http_postgres() {
+    common::with_isolated_database(
+        common::TestBackend::Postgres,
+        run_bookstore_http_caching_304_and_varnish_ban,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_MYSQL_URL"]
+async fn bookstore_http_caching_304_and_varnish_ban_over_real_http_mysql() {
+    common::with_isolated_database(
+        common::TestBackend::Mysql,
+        run_bookstore_http_caching_304_and_varnish_ban,
+    )
+    .await;
 }

@@ -13,10 +13,11 @@ repository.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 chrono.workspace = true
+dotenvy.workspace = true
 garde.workspace = true
 jsonwebtoken.workspace = true
 rust_decimal.workspace = true
-sea-orm = { workspace = true, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "with-chrono", "with-rust_decimal", "with-uuid"] }
+sea-orm = { workspace = true, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "sqlx-postgres", "sqlx-mysql", "with-chrono", "with-rust_decimal", "with-uuid"] }
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true

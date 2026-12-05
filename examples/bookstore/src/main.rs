@@ -8,13 +8,17 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    bookstore::load_env();
+
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(env_filter).init();
 
-    let database_url =
-        std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".to_owned());
+    let database_url = bookstore::resolve_database_url()?;
+    let jwt_secret = std::env::var("JWT_SECRET")
+        .unwrap_or_else(|_| bookstore::auth::DEFAULT_JWT_SECRET.to_owned());
+
     let db = bookstore::setup_database(&database_url).await?;
-    let app = bookstore::build_app(&db)?;
+    let app = bookstore::build_app_with_jwt_secret(&db, jwt_secret)?;
     if app.handle_cli_hook().await? {
         return Ok(());
     }

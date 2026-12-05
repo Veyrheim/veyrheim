@@ -12,7 +12,7 @@ pub fn to_book(model: entity::Model) -> Book {
     Book {
         id: model.id,
         title: model.title,
-        price: model.price,
+        price: model.price.normalize(),
         summary: model.summary,
         published_year: model.published_year,
         author: Iri::from_id(model.author_id),

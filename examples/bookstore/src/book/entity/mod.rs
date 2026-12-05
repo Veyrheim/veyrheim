@@ -14,6 +14,7 @@ pub struct Model {
     /// Book title.
     pub title: String,
     /// Book price in store currency.
+    #[sea_orm(column_type = "Decimal(Some((19, 4)))")]
     pub price: Decimal,
     /// Optional synopsis.
     pub summary: Option<String>,

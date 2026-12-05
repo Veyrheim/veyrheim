@@ -1,38 +1,49 @@
-//! Real HTTP integration tests for Bookstore security and custom operations: HS256 JWT authentication,
-//! admin-protected custom typed DTO operation (`POST /books/{id}/discount`), non-SQL
-//! `FeaturedQuote` with property-level security, and the `BookStatus` enum resource.
+//! Real HTTP integration tests for Bookstore security and custom operations across SQLite
+//! (file-backed), PostgreSQL, and MySQL: HS256 JWT authentication, admin-protected custom typed
+//! DTO operation (`POST /books/{id}/discount`), non-SQL `FeaturedQuote` with property-level
+//! security, and the `BookStatus` enum resource.
+
+mod common;
 
 use bookstore::auth::{DEFAULT_JWT_SECRET, issue_token};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{Client, StatusCode};
+use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
-async fn spawn_seeded_bookstore() -> (String, tokio::task::JoinHandle<()>) {
-    let db = bookstore::setup_database("sqlite::memory:")
-        .await
-        .expect("setup sqlite memory db");
-    bookstore::seed_sample_data(&db)
-        .await
-        .expect("seed sample data");
-    let router = bookstore::build_app(&db)
-        .expect("build bookstore app")
-        .into_router();
+macro_rules! backend_tests {
+    ($sqlite:ident, $postgres:ident, $mysql:ident, $runner:ident) => {
+        #[tokio::test]
+        async fn $sqlite() {
+            common::with_isolated_database(common::TestBackend::Sqlite, $runner).await;
+        }
 
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind ephemeral port");
-    let addr = listener.local_addr().expect("local addr");
-    let handle = tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve");
-    });
+        #[tokio::test]
+        #[ignore = "requires TEST_POSTGRES_URL"]
+        async fn $postgres() {
+            common::with_isolated_database(common::TestBackend::Postgres, $runner).await;
+        }
 
-    (format!("http://{addr}"), handle)
+        #[tokio::test]
+        #[ignore = "requires TEST_MYSQL_URL"]
+        async fn $mysql() {
+            common::with_isolated_database(common::TestBackend::Mysql, $runner).await;
+        }
+    };
 }
 
-#[tokio::test]
-async fn jwt_auth_and_custom_discount_operation_over_real_http() {
-    let (base, server) = spawn_seeded_bookstore().await;
+async fn spawn_seeded_bookstore(db: &DatabaseConnection) -> (String, common::ServerGuard) {
+    bookstore::seed_sample_data(db)
+        .await
+        .expect("seed sample data");
+    let router = bookstore::build_app(db)
+        .expect("build bookstore app")
+        .into_router();
+    common::spawn_router(router).await
+}
+
+async fn run_jwt_auth_and_custom_discount_operation(db: DatabaseConnection) {
+    let (base, _server) = spawn_seeded_bookstore(&db).await;
     let client = Client::new();
 
     let user_jwt =
@@ -56,7 +67,6 @@ async fn jwt_auth_and_custom_discount_operation_over_real_http() {
     let dune_id = books["hydra:member"][0]["id"].as_str().expect("dune id");
     let discount_url = format!("{base}/api/books/{dune_id}/discount");
 
-    // Anonymous -> 401
     let resp = client
         .post(&discount_url)
         .header(ACCEPT, "application/ld+json")
@@ -67,7 +77,6 @@ async fn jwt_auth_and_custom_discount_operation_over_real_http() {
         .expect("anon discount");
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
-    // Malformed JWT -> 401
     let resp = client
         .post(&discount_url)
         .header(ACCEPT, "application/ld+json")
@@ -79,7 +88,6 @@ async fn jwt_auth_and_custom_discount_operation_over_real_http() {
         .expect("invalid jwt");
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
-    // ROLE_USER JWT -> 403 with custom security_message
     let resp = client
         .post(&discount_url)
         .header(ACCEPT, "application/ld+json")
@@ -96,7 +104,6 @@ async fn jwt_auth_and_custom_discount_operation_over_real_http() {
         "Administrator role required to apply catalog discounts."
     );
 
-    // ROLE_ADMIN JWT -> 200 OK & persists discounted price in SQLite
     let resp = client
         .post(&discount_url)
         .header(ACCEPT, "application/ld+json")
@@ -112,13 +119,17 @@ async fn jwt_auth_and_custom_discount_operation_over_real_http() {
     assert_eq!(discount["original_price"], "19.99");
     assert_eq!(discount["discounted_price"], "15.99");
     assert_eq!(discount["percent"], 20);
-
-    server.abort();
 }
 
-#[tokio::test]
-async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
-    let (base, server) = spawn_seeded_bookstore().await;
+backend_tests!(
+    jwt_auth_and_custom_discount_operation_over_real_http,
+    jwt_auth_and_custom_discount_operation_over_real_http_postgres,
+    jwt_auth_and_custom_discount_operation_over_real_http_mysql,
+    run_jwt_auth_and_custom_discount_operation
+);
+
+async fn run_non_sql_quotes_property_security_and_enum_statuses(db: DatabaseConnection) {
+    let (base, _server) = spawn_seeded_bookstore(&db).await;
     let client = Client::new();
     let admin_jwt = issue_token(
         DEFAULT_JWT_SECRET,
@@ -127,7 +138,6 @@ async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
     )
     .expect("admin jwt");
 
-    // Non-SQL FeaturedQuote hides `curated_by` from anonymous callers and exposes it to ROLE_ADMIN
     let anon_quote: Value = client
         .get(format!("{base}/api/quotes/fear"))
         .header(ACCEPT, "application/ld+json")
@@ -152,7 +162,6 @@ async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
         .expect("json");
     assert_eq!(admin_quote["curated_by"], "editor-alice");
 
-    // Read-only BookStatus enum resource
     let statuses: Value = client
         .get(format!("{base}/api/book-statuses"))
         .header(ACCEPT, "application/ld+json")
@@ -179,7 +188,6 @@ async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
         .expect("json");
     assert_eq!(status_item["label"], "OutOfPrint");
 
-    // OpenAPI 3.1 includes bearerAuth security scheme & new endpoints
     let spec: Value = client
         .get(format!("{base}/api/docs.json"))
         .send()
@@ -193,6 +201,11 @@ async fn non_sql_quotes_property_security_and_enum_statuses_over_real_http() {
     assert!(spec["paths"]["/api/books/{id}/discount"]["post"]["responses"]["403"].is_object());
     assert!(spec["paths"]["/api/book-statuses"]["get"].is_object());
     assert!(spec["paths"]["/api/quotes"]["get"].is_object());
-
-    server.abort();
 }
+
+backend_tests!(
+    non_sql_quotes_property_security_and_enum_statuses_over_real_http,
+    non_sql_quotes_property_security_and_enum_statuses_over_real_http_postgres,
+    non_sql_quotes_property_security_and_enum_statuses_over_real_http_mysql,
+    run_non_sql_quotes_property_security_and_enum_statuses
+);
