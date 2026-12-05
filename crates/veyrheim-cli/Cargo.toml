@@ -15,5 +15,19 @@ name = "veyrheim"
 path = "src/main.rs"
 doc = false
 
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+uuid.workspace = true
+veyrheim-core.workspace = true
+veyrheim-macros.workspace = true
+veyrheim-openapi.workspace = true
+
 [lints]
 workspace = true

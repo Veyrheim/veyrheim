@@ -1,0 +1,1047 @@
+//! Scaffolding generator for `veyrheim make:resource`.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+
+use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
+
+/// Supported primary identifier types for generated resources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IdType {
+    /// Time-ordered UUID v7 (`uuid::Uuid`).
+    #[default]
+    Uuid,
+    /// Signed 32-bit integer (`i32`).
+    I32,
+    /// Arbitrary string slug (`String`).
+    String,
+}
+
+impl IdType {
+    /// Parses a CLI identifier type argument (`uuid`, `i32`, or `string`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `raw` is not one of `uuid`, `i32`, or `string`.
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.to_ascii_lowercase().as_str() {
+            "uuid" => Ok(Self::Uuid),
+            "i32" | "int" | "integer" => Ok(Self::I32),
+            "string" | "str" => Ok(Self::String),
+            other => bail!("unsupported --id-type `{other}`; expected `uuid`, `i32`, or `string`"),
+        }
+    }
+
+    const fn rust_type(self) -> &'static str {
+        match self {
+            Self::Uuid => "Uuid",
+            Self::I32 => "i32",
+            Self::String => "String",
+        }
+    }
+}
+
+/// Supported standard CRUD operations for `make:resource`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationKind {
+    /// `GET /{collection}/{id}`
+    Get,
+    /// `GET /{collection}`
+    GetCollection,
+    /// `POST /{collection}`
+    Post,
+    /// `PUT /{collection}/{id}`
+    Put,
+    /// `PATCH /{collection}/{id}`
+    Patch,
+    /// `DELETE /{collection}/{id}`
+    Delete,
+}
+
+impl OperationKind {
+    /// All standard CRUD operations in canonical order.
+    pub const ALL: [Self; 6] = [
+        Self::Get,
+        Self::GetCollection,
+        Self::Post,
+        Self::Put,
+        Self::Patch,
+        Self::Delete,
+    ];
+
+    /// Parses a comma-separated list of operation names.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any token is unknown or the list is empty.
+    pub fn parse_csv(csv: &str) -> Result<Vec<Self>> {
+        let mut ops = Vec::new();
+        for token in csv.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let op = match token.to_ascii_lowercase().as_str() {
+                "get" => Self::Get,
+                "get_collection" | "collection" | "list" => Self::GetCollection,
+                "post" | "create" => Self::Post,
+                "put" | "replace" => Self::Put,
+                "patch" | "update" => Self::Patch,
+                "delete" | "remove" => Self::Delete,
+                other => bail!(
+                    "unknown operation `{other}`; expected one of: get, get_collection, post, put, patch, delete"
+                ),
+            };
+            if !ops.contains(&op) {
+                ops.push(op);
+            }
+        }
+        if ops.is_empty() {
+            bail!("at least one operation must be specified");
+        }
+        Ok(ops)
+    }
+}
+
+/// A parsed resource field specification (`name:Type`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldSpec {
+    /// Rust `snake_case` field name.
+    pub name: String,
+    /// Rust type expression (e.g. `String`, `Option<String>`, `i32`).
+    pub rust_type: String,
+}
+
+impl FieldSpec {
+    /// Parses a comma-separated field list such as `title:String,pages:i32,summary:Option<String>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a field lacks `:Type` or has an invalid Rust field name.
+    pub fn parse_csv(csv: &str) -> Result<Vec<Self>> {
+        let mut fields = Vec::new();
+        for raw in csv.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let Some((name, ty)) = raw.split_once(':') else {
+                bail!("invalid field `{raw}`; expected `name:Type` (e.g. `title:String`)");
+            };
+            let name = to_snake_case(name.trim());
+            let ty = ty.trim();
+            if !is_valid_rust_ident(&name) {
+                bail!("invalid Rust field identifier `{name}`");
+            }
+            if name == "id" {
+                bail!("field `id` is generated automatically; omit it from --fields");
+            }
+            if ty.is_empty() {
+                bail!("missing Rust type for field `{name}`");
+            }
+            fields.push(Self {
+                name,
+                rust_type: ty.to_owned(),
+            });
+        }
+        Ok(fields)
+    }
+
+    fn is_string(&self) -> bool {
+        self.rust_type == "String"
+    }
+
+    fn is_option(&self) -> bool {
+        self.rust_type.starts_with("Option<")
+    }
+}
+
+/// Configuration for `veyrheim make:resource`.
+#[derive(Debug, Clone)]
+pub struct MakeResourceOptions {
+    /// `PascalCase` resource name (e.g. `Article`).
+    pub name: String,
+    /// Optional explicit base route path (defaults to `/<plural-kebab-name>`).
+    pub path: Option<String>,
+    /// Parent directory where `<snake_name>/` will be created (defaults to `src`).
+    pub dir: PathBuf,
+    /// Primary identifier type.
+    pub id_type: IdType,
+    /// Selected CRUD operations.
+    pub operations: Vec<OperationKind>,
+    /// Non-ID resource properties.
+    pub fields: Vec<FieldSpec>,
+    /// Whether to generate SeaORM `entity/`, `mapper/`, and `veyrheim::seaorm` provider/processor skeletons.
+    pub seaorm: bool,
+    /// Overwrite existing files if present.
+    pub force: bool,
+}
+
+/// A file generated in memory prior to writing to disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedFile {
+    /// Path relative to the generation root.
+    pub relative_path: PathBuf,
+    /// UTF-8 file contents.
+    pub contents: String,
+}
+
+/// Renders all files for a new resource vertical slice without touching disk.
+///
+/// # Errors
+///
+/// Returns an error if the resource name is not a valid Rust identifier.
+pub fn generate_resource_files(opts: &MakeResourceOptions) -> Result<Vec<GeneratedFile>> {
+    let pascal = to_pascal_case(&opts.name);
+    if !is_valid_rust_ident(&pascal) {
+        bail!("invalid resource name `{}`", opts.name);
+    }
+    let snake = to_snake_case(&pascal);
+    let plural_kebab = pluralize(&to_kebab_case(&pascal));
+    let plural_snake = pluralize(&snake);
+    let base_path = opts
+        .path
+        .clone()
+        .unwrap_or_else(|| format!("/{plural_kebab}"));
+    let fields = if opts.fields.is_empty() {
+        vec![FieldSpec {
+            name: "name".to_owned(),
+            rust_type: "String".to_owned(),
+        }]
+    } else {
+        opts.fields.clone()
+    };
+
+    let root = PathBuf::from(&snake);
+    let mut files = vec![GeneratedFile {
+        relative_path: root.join("mod.rs"),
+        contents: render_resource_mod(&pascal, &snake, &base_path, opts, &fields),
+    }];
+
+    if opts.seaorm {
+        files.push(GeneratedFile {
+            relative_path: root.join("entity/mod.rs"),
+            contents: render_seaorm_entity(&pascal, &plural_snake, opts.id_type, &fields),
+        });
+        files.push(GeneratedFile {
+            relative_path: root.join("mapper/mod.rs"),
+            contents: render_seaorm_mapper(&pascal, &snake, &fields),
+        });
+        append_seaorm_providers(&mut files, &root, &pascal, &snake, opts);
+        append_seaorm_processors(&mut files, &root, &pascal, &snake, opts, &fields);
+    } else {
+        files.push(GeneratedFile {
+            relative_path: root.join("store.rs"),
+            contents: render_in_memory_store(&pascal, &snake, opts.id_type),
+        });
+        append_in_memory_providers(&mut files, &root, &pascal, opts);
+        append_in_memory_processors(&mut files, &root, &pascal, &snake, opts);
+    }
+
+    Ok(files)
+}
+
+/// Generates and writes a vertical resource slice to disk under `opts.dir`.
+///
+/// Returns the list of written file paths.
+///
+/// # Errors
+///
+/// Returns an error if validation fails, a target file already exists (without `--force`), or
+/// writing fails.
+pub fn create_resource(opts: &MakeResourceOptions) -> Result<Vec<PathBuf>> {
+    let files = generate_resource_files(opts)?;
+    write_generated_files(&opts.dir, &files, opts.force)
+}
+
+/// Writes `files` rooted at `base_dir`, refusing to overwrite existing files unless `force` is
+/// `true`.
+///
+/// # Errors
+///
+/// Returns an error on pre-existing files (when `!force`) or filesystem I/O errors.
+pub fn write_generated_files(
+    base_dir: &Path,
+    files: &[GeneratedFile],
+    force: bool,
+) -> Result<Vec<PathBuf>> {
+    if !force {
+        for file in files {
+            let full = base_dir.join(&file.relative_path);
+            if full.exists() {
+                bail!(
+                    "refusing to overwrite existing file `{}` (pass --force to overwrite)",
+                    full.display()
+                );
+            }
+        }
+    }
+
+    let mut written = Vec::with_capacity(files.len());
+    for file in files {
+        let full = base_dir.join(&file.relative_path);
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("create directory `{}`", parent.display()))?;
+        }
+        fs::write(&full, &file.contents)
+            .with_context(|| format!("write generated file `{}`", full.display()))?;
+        written.push(full);
+    }
+    Ok(written)
+}
+
+fn has_item_provider(ops: &[OperationKind]) -> bool {
+    ops.iter().any(|op| {
+        matches!(
+            op,
+            OperationKind::Get | OperationKind::Put | OperationKind::Patch | OperationKind::Delete
+        )
+    })
+}
+
+fn has_collection_provider(ops: &[OperationKind]) -> bool {
+    ops.contains(&OperationKind::GetCollection)
+}
+
+fn has_create(ops: &[OperationKind]) -> bool {
+    ops.contains(&OperationKind::Post)
+}
+
+fn has_update(ops: &[OperationKind]) -> bool {
+    ops.iter()
+        .any(|op| matches!(op, OperationKind::Put | OperationKind::Patch))
+}
+
+fn has_delete(ops: &[OperationKind]) -> bool {
+    ops.contains(&OperationKind::Delete)
+}
+
+fn render_resource_mod(
+    pascal: &str,
+    snake: &str,
+    base_path: &str,
+    opts: &MakeResourceOptions,
+    fields: &[FieldSpec],
+) -> String {
+    let mut s =
+        format!("//! `{pascal}` resource slice: API contract, providers, and processors.\n\n");
+    s.push_str(if opts.seaorm {
+        "pub mod entity;\npub mod mapper;\n"
+    } else {
+        "pub mod store;\n"
+    });
+    if has_create(&opts.operations) || has_update(&opts.operations) || has_delete(&opts.operations)
+    {
+        s.push_str("pub mod processor;\n");
+    }
+    if has_item_provider(&opts.operations) || has_collection_provider(&opts.operations) {
+        s.push_str("pub mod provider;\n");
+    }
+    s.push('\n');
+
+    if opts.id_type == IdType::Uuid {
+        s.push_str("use uuid::Uuid;\n");
+    }
+    s.push_str("use veyrheim::ApiResource;\n\n");
+    append_state_imports(&mut s, pascal, &opts.operations);
+
+    let _ = writeln!(s, "/// Public API contract for `{pascal}`.");
+    s.push_str("#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]\n");
+    s.push_str("#[garde(allow_unvalidated)]\n#[api(\n");
+    let _ = writeln!(s, "    short_name = \"{pascal}\",");
+    let _ = writeln!(s, "    path = \"{base_path}\",");
+    let _ = writeln!(s, "    description = \"{pascal} API resource.\",");
+    s.push_str("    validate,\n    operations(\n");
+    for op in &opts.operations {
+        let line = match op {
+            OperationKind::Get => format!("get(provider = {pascal}ItemProvider)"),
+            OperationKind::GetCollection => {
+                format!("get_collection(provider = {pascal}CollectionProvider)")
+            }
+            OperationKind::Post => format!("post(processor = Create{pascal}Processor)"),
+            OperationKind::Put => {
+                format!("put(provider = {pascal}ItemProvider, processor = Update{pascal}Processor)")
+            }
+            OperationKind::Patch => format!(
+                "patch(provider = {pascal}ItemProvider, processor = Update{pascal}Processor)"
+            ),
+            OperationKind::Delete => format!(
+                "delete(provider = {pascal}ItemProvider, processor = Delete{pascal}Processor)"
+            ),
+        };
+        let _ = writeln!(s, "        {line},");
+    }
+    s.push_str("    ),\n)]\n");
+    let _ = writeln!(s, "pub struct {pascal} {{");
+    let _ = writeln!(
+        s,
+        "    /// Canonical `{snake}` identifier.\n    #[api(read, identifier)]\n    pub id: {},",
+        opts.id_type.rust_type()
+    );
+    for field in fields {
+        s.push('\n');
+        let _ = writeln!(s, "    /// `{}` property.", field.name);
+        if field.is_string() {
+            s.push_str(
+                "    #[api(read, write, filter(search = \"partial\", case_insensitive), sortable)]\n",
+            );
+            s.push_str("    #[garde(length(min = 1))]\n");
+        } else if field.is_option() {
+            s.push_str("    #[api(read, write, filter(exists))]\n");
+        } else {
+            s.push_str("    #[api(read, write, sortable)]\n");
+        }
+        let _ = writeln!(s, "    pub {}: {},", field.name, field.rust_type);
+    }
+    s.push_str("}\n");
+    s
+}
+
+fn append_state_imports(s: &mut String, pascal: &str, ops: &[OperationKind]) {
+    let mut processor_imports = Vec::new();
+    if has_create(ops) {
+        processor_imports.push(format!("Create{pascal}Processor"));
+    }
+    if has_update(ops) {
+        processor_imports.push(format!("Update{pascal}Processor"));
+    }
+    if has_delete(ops) {
+        processor_imports.push(format!("Delete{pascal}Processor"));
+    }
+    if !processor_imports.is_empty() {
+        let _ = writeln!(
+            s,
+            "use self::processor::{{{}}};",
+            processor_imports.join(", ")
+        );
+    }
+
+    let mut provider_imports = Vec::new();
+    if has_collection_provider(ops) {
+        provider_imports.push(format!("{pascal}CollectionProvider"));
+    }
+    if has_item_provider(ops) {
+        provider_imports.push(format!("{pascal}ItemProvider"));
+    }
+    if !provider_imports.is_empty() {
+        let _ = writeln!(
+            s,
+            "use self::provider::{{{}}};",
+            provider_imports.join(", ")
+        );
+    }
+    s.push('\n');
+}
+
+fn render_in_memory_store(pascal: &str, snake: &str, id_type: IdType) -> String {
+    let id_ty = id_type.rust_type();
+    let atomic_import = if id_type == IdType::I32 {
+        "use std::sync::atomic::{AtomicI32, Ordering};\n"
+    } else {
+        ""
+    };
+    let uuid_import = if id_type == IdType::Uuid {
+        "use uuid::Uuid;\n"
+    } else {
+        ""
+    };
+    let next_id_field = if id_type == IdType::I32 {
+        "    next_id: Arc<AtomicI32>,\n"
+    } else {
+        ""
+    };
+    let next_id_body = match id_type {
+        IdType::Uuid => "Uuid::now_v7()",
+        IdType::I32 => "self.next_id.fetch_add(1, Ordering::Relaxed) + 1",
+        IdType::String => r#"format!("item-{}", self.len() + 1)"#,
+    };
+
+    format!(
+        r#"//! In-memory state store for [`crate::{snake}::{pascal}`].
+
+use std::collections::BTreeMap;
+{atomic_import}use std::sync::{{Arc, RwLock}};
+{uuid_import}
+use super::{pascal};
+
+/// Thread-safe in-memory store registered via `App::state({pascal}Store::default())`.
+#[derive(Clone, Default, Debug)]
+pub struct {pascal}Store {{
+    items: Arc<RwLock<BTreeMap<{id_ty}, {pascal}>>>,
+{next_id_field}}}
+
+impl {pascal}Store {{
+    /// Allocates a fresh identifier for newly created items.
+    pub fn next_id(&self) -> {id_ty} {{
+        {next_id_body}
+    }}
+
+    /// Looks up a [`{pascal}`] by identifier.
+    pub fn get(&self, id: &{id_ty}) -> Option<{pascal}> {{
+        self.items.read().expect("store lock").get(id).cloned()
+    }}
+
+    /// Returns all stored [`{pascal}`] items in identifier order.
+    pub fn all(&self) -> Vec<{pascal}> {{
+        self.items.read().expect("store lock").values().cloned().collect()
+    }}
+
+    /// Returns the number of stored items.
+    pub fn len(&self) -> usize {{
+        self.items.read().expect("store lock").len()
+    }}
+
+    /// Returns `true` when the store is empty.
+    pub fn is_empty(&self) -> bool {{
+        self.len() == 0
+    }}
+
+    /// Inserts or updates an item.
+    pub fn upsert(&self, item: {pascal}) -> {pascal} {{
+        self.items.write().expect("store lock").insert(item.id.clone(), item.clone());
+        item
+    }}
+
+    /// Removes an item by identifier.
+    pub fn remove(&self, id: &{id_ty}) {{
+        self.items.write().expect("store lock").remove(id);
+    }}
+}}
+"#
+    )
+}
+
+fn render_provider_mod(pascal: &str, want_item: bool, want_coll: bool, label: &str) -> String {
+    let mut s = format!("//! {label} state providers for [`super::{pascal}`].\n\n");
+    if want_coll {
+        s.push_str("pub mod collection;\n");
+    }
+    if want_item {
+        s.push_str("pub mod item;\n");
+    }
+    s.push('\n');
+    if want_coll {
+        let _ = writeln!(s, "pub use collection::{pascal}CollectionProvider;");
+    }
+    if want_item {
+        let _ = writeln!(s, "pub use item::{pascal}ItemProvider;");
+    }
+    s
+}
+
+fn render_processor_mod(
+    pascal: &str,
+    want_create: bool,
+    want_update: bool,
+    want_delete: bool,
+    label: &str,
+) -> String {
+    let mut s = format!("//! {label} state processors for [`super::{pascal}`].\n\n");
+    if want_create {
+        s.push_str("pub mod create;\n");
+    }
+    if want_delete {
+        s.push_str("pub mod delete;\n");
+    }
+    if want_update {
+        s.push_str("pub mod update;\n");
+    }
+    s.push('\n');
+    if want_create {
+        let _ = writeln!(s, "pub use create::Create{pascal}Processor;");
+    }
+    if want_delete {
+        let _ = writeln!(s, "pub use delete::Delete{pascal}Processor;");
+    }
+    if want_update {
+        let _ = writeln!(s, "pub use update::Update{pascal}Processor;");
+    }
+    s
+}
+
+fn append_in_memory_providers(
+    files: &mut Vec<GeneratedFile>,
+    root: &Path,
+    pascal: &str,
+    opts: &MakeResourceOptions,
+) {
+    let want_item = has_item_provider(&opts.operations);
+    let want_coll = has_collection_provider(&opts.operations);
+    if !want_item && !want_coll {
+        return;
+    }
+
+    files.push(GeneratedFile {
+        relative_path: root.join("provider/mod.rs"),
+        contents: render_provider_mod(pascal, want_item, want_coll, "In-memory"),
+    });
+
+    if want_item {
+        files.push(GeneratedFile {
+            relative_path: root.join("provider/item.rs"),
+            contents: format!(
+                r"//! Item state provider for [`{pascal}`].
+
+use veyrheim::{{ApiError, ItemContext, ItemProvider, provider}};
+
+use super::super::store::{pascal}Store;
+use super::super::{pascal};
+
+/// Loads a single [`{pascal}`] by identifier from [`{pascal}Store`].
+#[provider(store: {pascal}Store)]
+impl ItemProvider<{pascal}> for {pascal}ItemProvider {{
+    async fn provide(&self, ctx: &ItemContext<{pascal}>) -> Result<Option<{pascal}>, ApiError> {{
+        Ok(self.store.get(ctx.id()))
+    }}
+}}
+"
+            ),
+        });
+    }
+
+    if want_coll {
+        files.push(GeneratedFile {
+            relative_path: root.join("provider/collection.rs"),
+            contents: format!(
+                r"//! Collection state provider for [`{pascal}`].
+
+use veyrheim::{{ApiError, CollectionContext, CollectionProvider, Page, provider}};
+
+use super::super::store::{pascal}Store;
+use super::super::{pascal};
+
+/// Loads a paginated collection of [`{pascal}`] items from [`{pascal}Store`].
+#[provider(store: {pascal}Store)]
+impl CollectionProvider<{pascal}> for {pascal}CollectionProvider {{
+    async fn provide(
+        &self,
+        ctx: &CollectionContext<{pascal}>,
+    ) -> Result<Page<{pascal}>, ApiError> {{
+        let all = self.store.all();
+        let total = all.len() as u64;
+        let offset = usize::try_from(ctx.pagination().offset()).unwrap_or(usize::MAX);
+        let limit = usize::try_from(ctx.pagination().items_per_page()).unwrap_or(0);
+        let items: Vec<{pascal}> = all.into_iter().skip(offset).take(limit).collect();
+        Ok(Page::numbered(
+            items,
+            ctx.pagination().page(),
+            ctx.pagination().items_per_page(),
+            total,
+        ))
+    }}
+}}
+"
+            ),
+        });
+    }
+}
+
+fn append_in_memory_processors(
+    files: &mut Vec<GeneratedFile>,
+    root: &Path,
+    pascal: &str,
+    snake: &str,
+    opts: &MakeResourceOptions,
+) {
+    let want_create = has_create(&opts.operations);
+    let want_update = has_update(&opts.operations);
+    let want_delete = has_delete(&opts.operations);
+    if !want_create && !want_update && !want_delete {
+        return;
+    }
+
+    files.push(GeneratedFile {
+        relative_path: root.join("processor/mod.rs"),
+        contents: render_processor_mod(pascal, want_create, want_update, want_delete, "In-memory"),
+    });
+
+    if want_create {
+        files.push(GeneratedFile {
+            relative_path: root.join("processor/create.rs"),
+            contents: format!(
+                r"//! Create processor for [`{pascal}`].
+
+use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
+
+use super::super::store::{pascal}Store;
+use super::super::{pascal};
+
+/// Creates a new [`{pascal}`] in [`{pascal}Store`].
+#[processor(store: {pascal}Store)]
+impl Processor<{pascal}> for Create{pascal}Processor {{
+    async fn process(
+        &self,
+        mut {snake}: {pascal},
+        _ctx: &ProcessContext<{pascal}>,
+    ) -> Result<Option<{pascal}>, ApiError> {{
+        {snake}.id = self.store.next_id();
+        Ok(Some(self.store.upsert({snake})))
+    }}
+}}
+"
+            ),
+        });
+    }
+
+    if want_update {
+        files.push(GeneratedFile {
+            relative_path: root.join("processor/update.rs"),
+            contents: format!(
+                r"//! Update processor for [`{pascal}`].
+
+use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
+
+use super::super::store::{pascal}Store;
+use super::super::{pascal};
+
+/// Persists `PUT` and `PATCH` updates for [`{pascal}`].
+#[processor(store: {pascal}Store)]
+impl Processor<{pascal}> for Update{pascal}Processor {{
+    async fn process(
+        &self,
+        {snake}: {pascal},
+        _ctx: &ProcessContext<{pascal}>,
+    ) -> Result<Option<{pascal}>, ApiError> {{
+        Ok(Some(self.store.upsert({snake})))
+    }}
+}}
+"
+            ),
+        });
+    }
+
+    if want_delete {
+        files.push(GeneratedFile {
+            relative_path: root.join("processor/delete.rs"),
+            contents: format!(
+                r"//! Delete processor for [`{pascal}`].
+
+use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
+
+use super::super::store::{pascal}Store;
+use super::super::{pascal};
+
+/// Removes an existing [`{pascal}`] from [`{pascal}Store`].
+#[processor(store: {pascal}Store)]
+impl Processor<{pascal}> for Delete{pascal}Processor {{
+    async fn process(
+        &self,
+        {snake}: {pascal},
+        _ctx: &ProcessContext<{pascal}>,
+    ) -> Result<Option<{pascal}>, ApiError> {{
+        self.store.remove(&{snake}.id);
+        Ok(None)
+    }}
+}}
+"
+            ),
+        });
+    }
+}
+
+fn render_seaorm_entity(
+    pascal: &str,
+    table_name: &str,
+    id_type: IdType,
+    fields: &[FieldSpec],
+) -> String {
+    let mut s = format!(
+        r#"//! SeaORM entity for the `{table_name}` table.
+
+use sea_orm::entity::prelude::*;
+
+/// Database row model for [`super::{pascal}`].
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+#[sea_orm(table_name = "{table_name}")]
+pub struct Model {{
+"#
+    );
+    if id_type == IdType::I32 {
+        s.push_str("    /// Auto-increment primary key.\n    #[sea_orm(primary_key)]\n");
+    } else {
+        s.push_str(
+            "    /// Application-assigned primary key.\n    #[sea_orm(primary_key, auto_increment = false)]\n",
+        );
+    }
+    let _ = writeln!(s, "    pub id: {},", id_type.rust_type());
+    for field in fields {
+        let _ = writeln!(s, "    /// `{}` column.", field.name);
+        let _ = writeln!(s, "    pub {}: {},", field.name, field.rust_type);
+    }
+    s.push_str("}\n\n");
+    let _ = writeln!(s, "/// Relations for `{table_name}`.");
+    s.push_str("#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]\n");
+    s.push_str("pub enum Relation {}\n\nimpl ActiveModelBehavior for ActiveModel {}\n");
+    s
+}
+
+fn render_seaorm_mapper(pascal: &str, snake: &str, fields: &[FieldSpec]) -> String {
+    let mut s = format!(
+        r"//! Explicit mapping between SeaORM models/columns and [`{pascal}`].
+
+use super::{{{pascal}, {pascal}Filterable, entity}};
+
+/// Maps a SeaORM [`entity::Model`] into a [`{pascal}`] API resource.
+pub fn to_{snake}(model: entity::Model) -> {pascal} {{
+    {pascal} {{
+        id: model.id,
+"
+    );
+    for field in fields {
+        let _ = writeln!(s, "        {name}: model.{name},", name = field.name);
+    }
+    let _ = writeln!(
+        s,
+        r"    }}
+}}
+
+/// Exhaustive compile-time mapping from [`{pascal}Filterable`] to SeaORM columns.
+pub const fn {snake}_column(prop: {pascal}Filterable) -> entity::Column {{
+    match prop {{"
+    );
+    for field in fields {
+        let variant = to_pascal_case(&field.name);
+        let _ = writeln!(
+            s,
+            "        {pascal}Filterable::{variant} => entity::Column::{variant},"
+        );
+    }
+    s.push_str("    }\n}\n");
+    s
+}
+
+fn append_seaorm_providers(
+    files: &mut Vec<GeneratedFile>,
+    root: &Path,
+    pascal: &str,
+    snake: &str,
+    opts: &MakeResourceOptions,
+) {
+    let want_item = has_item_provider(&opts.operations);
+    let want_coll = has_collection_provider(&opts.operations);
+    if !want_item && !want_coll {
+        return;
+    }
+
+    files.push(GeneratedFile {
+        relative_path: root.join("provider/mod.rs"),
+        contents: render_provider_mod(pascal, want_item, want_coll, "SeaORM"),
+    });
+
+    if want_item {
+        let id_arg = if opts.id_type == IdType::String {
+            "ctx.id().clone()"
+        } else {
+            "*ctx.id()"
+        };
+        files.push(GeneratedFile {
+            relative_path: root.join("provider/item.rs"),
+            contents: format!(
+                r"//! Item state provider for [`{pascal}`].
+
+use sea_orm::{{DatabaseConnection, EntityTrait}};
+use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::{{ApiError, ItemContext, ItemProvider, provider}};
+
+use super::super::mapper::to_{snake};
+use super::super::{{{pascal}, entity}};
+
+/// Loads a single [`{pascal}`] row by primary key.
+#[provider(db: DatabaseConnection)]
+impl ItemProvider<{pascal}> for {pascal}ItemProvider {{
+    async fn provide(&self, ctx: &ItemContext<{pascal}>) -> Result<Option<{pascal}>, ApiError> {{
+        let row = entity::Entity::find_by_id({id_arg})
+            .one(&self.db)
+            .await
+            .into_api_error()?;
+        Ok(row.map(to_{snake}))
+    }}
+}}
+"
+            ),
+        });
+    }
+
+    if want_coll {
+        files.push(GeneratedFile {
+            relative_path: root.join("provider/collection.rs"),
+            contents: format!(
+                r"//! Collection state provider for [`{pascal}`].
+
+use sea_orm::{{DatabaseConnection, EntityTrait}};
+use veyrheim::seaorm::{{SeaOrmQueryExt, paginate}};
+use veyrheim::{{ApiError, CollectionContext, CollectionProvider, Page, provider}};
+
+use super::super::mapper::{{{snake}_column, to_{snake}}};
+use super::super::{{{pascal}, entity}};
+
+/// Loads a filtered, sorted, paginated collection of [`{pascal}`] rows.
+#[provider(db: DatabaseConnection)]
+impl CollectionProvider<{pascal}> for {pascal}CollectionProvider {{
+    async fn provide(
+        &self,
+        ctx: &CollectionContext<{pascal}>,
+    ) -> Result<Page<{pascal}>, ApiError> {{
+        let query = entity::Entity::find()
+            .apply_filters(ctx.filters(), {snake}_column)
+            .apply_order(ctx.order(), {snake}_column);
+        paginate(query, ctx.pagination(), &self.db, to_{snake}).await
+    }}
+}}
+"
+            ),
+        });
+    }
+}
+
+fn append_seaorm_processors(
+    files: &mut Vec<GeneratedFile>,
+    root: &Path,
+    pascal: &str,
+    snake: &str,
+    opts: &MakeResourceOptions,
+    fields: &[FieldSpec],
+) {
+    let want_create = has_create(&opts.operations);
+    let want_update = has_update(&opts.operations);
+    let want_delete = has_delete(&opts.operations);
+    if !want_create && !want_update && !want_delete {
+        return;
+    }
+
+    files.push(GeneratedFile {
+        relative_path: root.join("processor/mod.rs"),
+        contents: render_processor_mod(pascal, want_create, want_update, want_delete, "SeaORM"),
+    });
+
+    let mut set_fields = String::new();
+    for field in fields {
+        let _ = writeln!(
+            set_fields,
+            "            {name}: Set({snake}.{name}),",
+            name = field.name
+        );
+    }
+
+    if want_create {
+        files.push(GeneratedFile {
+            relative_path: root.join("processor/create.rs"),
+            contents: render_seaorm_create_processor(pascal, snake, opts.id_type, &set_fields),
+        });
+    }
+
+    if want_update {
+        files.push(GeneratedFile {
+            relative_path: root.join("processor/update.rs"),
+            contents: format!(
+                r"//! Update processor for [`{pascal}`].
+
+use sea_orm::ActiveValue::Set;
+use sea_orm::{{ActiveModelTrait, DatabaseConnection}};
+use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
+
+use super::super::mapper::to_{snake};
+use super::super::{{{pascal}, entity}};
+
+/// Updates an existing [`{pascal}`] row.
+#[processor(db: DatabaseConnection)]
+impl Processor<{pascal}> for Update{pascal}Processor {{
+    async fn process(
+        &self,
+        {snake}: {pascal},
+        _ctx: &ProcessContext<{pascal}>,
+    ) -> Result<Option<{pascal}>, ApiError> {{
+        let saved = entity::ActiveModel {{
+            id: Set({snake}.id),
+{set_fields}        }}
+        .update(&self.db)
+        .await
+        .into_api_error()?;
+        Ok(Some(to_{snake}(saved)))
+    }}
+}}
+"
+            ),
+        });
+    }
+
+    if want_delete {
+        files.push(GeneratedFile {
+            relative_path: root.join("processor/delete.rs"),
+            contents: format!(
+                r"//! Delete processor for [`{pascal}`].
+
+use sea_orm::{{DatabaseConnection, EntityTrait}};
+use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
+
+use super::super::{{{pascal}, entity}};
+
+/// Deletes an existing [`{pascal}`] row.
+#[processor(db: DatabaseConnection)]
+impl Processor<{pascal}> for Delete{pascal}Processor {{
+    async fn process(
+        &self,
+        {snake}: {pascal},
+        _ctx: &ProcessContext<{pascal}>,
+    ) -> Result<Option<{pascal}>, ApiError> {{
+        entity::Entity::delete_by_id({snake}.id)
+            .exec(&self.db)
+            .await
+            .into_api_error()?;
+        Ok(None)
+    }}
+}}
+"
+            ),
+        });
+    }
+}
+
+fn render_seaorm_create_processor(
+    pascal: &str,
+    snake: &str,
+    id_type: IdType,
+    set_fields: &str,
+) -> String {
+    let id_line = match id_type {
+        IdType::Uuid => "            id: Set(Uuid::now_v7()),\n",
+        IdType::I32 => "            id: NotSet,\n",
+        IdType::String => "            id: Set(uuid::Uuid::now_v7().to_string()),\n",
+    };
+    let active_val_import = if id_type == IdType::I32 {
+        "use sea_orm::ActiveValue::{NotSet, Set};\n"
+    } else {
+        "use sea_orm::ActiveValue::Set;\n"
+    };
+    let uuid_import = if id_type == IdType::Uuid {
+        "use uuid::Uuid;\n"
+    } else {
+        ""
+    };
+    format!(
+        r"//! Create processor for [`{pascal}`].
+
+{active_val_import}use sea_orm::{{ActiveModelTrait, DatabaseConnection}};
+{uuid_import}use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
+
+use super::super::mapper::to_{snake};
+use super::super::{{{pascal}, entity}};
+
+/// Inserts a new [`{pascal}`] row into the database.
+#[processor(db: DatabaseConnection)]
+impl Processor<{pascal}> for Create{pascal}Processor {{
+    async fn process(
+        &self,
+        {snake}: {pascal},
+        _ctx: &ProcessContext<{pascal}>,
+    ) -> Result<Option<{pascal}>, ApiError> {{
+        let saved = entity::ActiveModel {{
+{id_line}{set_fields}        }}
+        .insert(&self.db)
+        .await
+        .into_api_error()?;
+        Ok(Some(to_{snake}(saved)))
+    }}
+}}
+"
+    )
+}
