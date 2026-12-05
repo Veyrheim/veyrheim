@@ -4,11 +4,11 @@
 fn api_resource_macro_ui() {
     let t = trybuild::TestCases::new();
     t.pass("tests/ui/pass_basic.rs");
-    t.pass("tests/ui/pass_phase2_full.rs");
-    t.pass("tests/ui/pass_phase3_overrides.rs");
+    t.pass("tests/ui/pass_data_layer.rs");
+    t.pass("tests/ui/pass_operation_overrides.rs");
     t.pass("tests/ui/pass_provider_processor_macros.rs");
-    t.pass("tests/ui/pass_phase4_extensibility.rs");
-    t.pass("tests/ui/pass_phase5_cache.rs");
+    t.pass("tests/ui/pass_extensibility.rs");
+    t.pass("tests/ui/pass_cache.rs");
     t.compile_fail("tests/ui/fail_get_missing_provider.rs");
     t.compile_fail("tests/ui/fail_get_collection_missing_provider.rs");
     t.compile_fail("tests/ui/fail_post_with_provider.rs");

@@ -1,5 +1,5 @@
-//! End-to-end Phase 5 HTTP integration tests: HTTP caching (`ETag`, `Cache-Control`, `Vary`,
-//! `Cache-Tags`, `If-None-Match` -> `304 Not Modified`) and IRI-based cache purging via
+//! End-to-end HTTP caching integration tests: `ETag`, `Cache-Control`, `Vary`,
+//! `Cache-Tags`, `If-None-Match` -> `304 Not Modified`, and IRI-based cache purging via
 //! `App::cache_purger`.
 
 #![cfg(feature = "cache")]
@@ -121,7 +121,7 @@ async fn send_req(
         .unwrap()
 }
 
-fn build_phase5_router(cache_purger: InMemoryCachePurger) -> axum::Router {
+fn build_caching_router(cache_purger: InMemoryCachePurger) -> axum::Router {
     App::new()
         .provider(CatalogStore::default())
         .cache_purger(cache_purger)
@@ -133,7 +133,7 @@ fn build_phase5_router(cache_purger: InMemoryCachePurger) -> axum::Router {
 
 #[tokio::test]
 async fn http_caching_headers_and_304_not_modified() {
-    let router = build_phase5_router(InMemoryCachePurger::new());
+    let router = build_caching_router(InMemoryCachePurger::new());
 
     let resp = send_req(
         &router,
@@ -212,7 +212,7 @@ async fn http_caching_headers_and_304_not_modified() {
 #[tokio::test]
 async fn iri_cache_purging_and_hydra_link_headers() {
     let cache_purger = InMemoryCachePurger::new();
-    let router = build_phase5_router(cache_purger.clone());
+    let router = build_caching_router(cache_purger.clone());
 
     // POST -> cache purge + Hydra Link header
     let resp = send_req(

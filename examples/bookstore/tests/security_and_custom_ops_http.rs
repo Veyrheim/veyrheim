@@ -1,4 +1,4 @@
-//! Real HTTP integration tests for Phase 4 Bookstore features: HS256 JWT authentication,
+//! Real HTTP integration tests for Bookstore security and custom operations: HS256 JWT authentication,
 //! admin-protected custom typed DTO operation (`POST /books/{id}/discount`), non-SQL
 //! `FeaturedQuote` with property-level security, and the `BookStatus` enum resource.
 

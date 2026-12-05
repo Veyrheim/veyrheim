@@ -1,6 +1,6 @@
-# ADR 0004: Phase 2 Data Layer — Filters, `{Resource}Filterable`, Relations, Validation, Subresources, and `PUT`
+# ADR 0004: Data Layer — Filters, `{Resource}Filterable`, Relations, Validation, Subresources, and `PUT`
 
-- **Status:** Accepted (Phase 2)
+- **Status:** Accepted
 - **Date:** 2026-12-05
 - **Scope:** Typed filters and `{Resource}Filterable` exhaustive mapping, `Iri<T>` and `Embedded<T>` relations, `garde` validation with per-operation validation groups, subresources, name converters, named serialization groups, partial/cursor pagination, `hydra:search`, and `PUT`.
 

@@ -1,6 +1,6 @@
 # ADR 0002: JSON-LD Content Negotiation, `application/json` Alias, and `@context` Strategy
 
-- **Status:** Accepted (Phase 0)
+- **Status:** Accepted
 - **Date:** 2026-12-05
 - **Scope:** HTTP `Accept` and `Content-Type` negotiation rules, `application/json` compatibility behavior, and JSON-LD `@context` emission strategy.
 
@@ -10,10 +10,10 @@
 
 Veyrheim has a fixed scope decision: **JSON-LD + Hydra is the only format.** There is no plain JSON mode, no JSON:API, no HAL, and no multi-format serializer negotiation.
 
-Two practical questions must be settled before Phase 1 implementation:
+Two practical questions govern negotiation and context emission:
 
 1. How strictly should Veyrheim handle `Accept: application/json` and `Content-Type: application/json` headers from clients (such as `curl` snippets, generic HTTP libraries, or Swagger UI defaults)?
-2. How should `@context` be emitted across Phase 1 (MVP) and Phase 3 (full Hydra & `/contexts/{ShortName}`)?
+2. How should `@context` be emitted in JSON-LD responses?
 
 ---
 
@@ -52,18 +52,18 @@ Regardless of the choice below, **Veyrheim NEVER emits or expects plain non-JSON
 
 JSON-LD allows `@context` to be either an external IRI reference or an inline object:
 
-1. **External reference (default from Phase 3 onward):**
+1. **External reference (default):**
    - Item and collection responses emit `"@context": "/contexts/Book"`.
    - `GET /contexts/{ShortName}` serves the generated JSON-LD context document containing `@vocab`, `hydra`, and per-property IRI mappings (e.g. `"title": "https://schema.org/name"`).
    - Minimizes response payload size and enables HTTP caching of context documents.
-2. **Inline context (supported as an opt-in resource/app mode, and useful in Phase 1 MVP):**
+2. **Inline context (opt-in):**
    - Emits `"@context": { "@vocab": "...", "hydra": "http://www.w3.org/ns/hydra/core#", ... }` directly in each response.
    - Configurable via `App::new().jsonld_context_mode(ContextMode::External | ContextMode::Inline)` or per-resource attribute.
 
-### Phase 1 → Phase 3 Progression
+### Automatic Hydra Mounting
 
-- In **Phase 1 (MVP)**, responses emit `"@context": "/contexts/{ShortName}"` (matching the final wire format immediately so Phase 1 snapshots do not churn in Phase 3) OR inline `@context` when configured, with `ContextMode` already modeled cleanly in `veyrheim-jsonld`.
-- In **Phase 3**, `GET /contexts/{ShortName}`, `GET /` (Entrypoint), `GET /docs.jsonld` (`hydra:ApiDocumentation`), and the Hydra `Link` header are mounted automatically by `veyrheim-http`.
+- `veyrheim-jsonld` models `ContextMode` directly so responses emit either external `"/contexts/{ShortName}"` references or inline `@context` objects.
+- `veyrheim-http` automatically mounts `GET /contexts/{ShortName}`, `GET /` (Entrypoint), `GET /docs.jsonld` (`hydra:ApiDocumentation`), and attaches the RFC 8288 Hydra `Link` header on API responses.
 
 ---
 

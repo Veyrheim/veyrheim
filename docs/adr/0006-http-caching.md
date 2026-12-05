@@ -1,12 +1,11 @@
-# ADR 0006: Phase 5 HTTP Caching and IRI Cache Invalidation Architecture
+# ADR 0006: HTTP Caching and IRI Cache Invalidation Architecture
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
-- **Phase:** Phase 5 (HTTP Caching)
 
 ## Context
 
-Phase 5 adds production HTTP caching and IRI-based invalidation (`veyrheim-cache`) without coupling resources or persistence processors to caching proxies:
+Veyrheim provides production HTTP caching and IRI-based invalidation (`veyrheim-cache`) without coupling resources or persistence processors to caching proxies:
 
 - Emitting `ETag`, `Cache-Control`, `Vary`, `Last-Modified`, and `Cache-Tags` on `GET` responses, plus conditional `If-None-Match` (`304 Not Modified`) handling.
 - Extracting canonical IRIs from JSON-LD payloads and purging reverse proxies (such as Varnish or Souin) or in-memory caches after writes and deletes.

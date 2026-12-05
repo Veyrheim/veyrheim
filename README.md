@@ -139,21 +139,20 @@ veyrheim/
   - [ADR 0001: Core Architecture](docs/adr/0001-architecture.md)
   - [ADR 0002: Content Negotiation and JSON-LD `@context`](docs/adr/0002-content-negotiation-and-jsonld.md)
   - [ADR 0003: Validation Engine (`garde` vs `validator`)](docs/adr/0003-validation-crate.md)
-  - [ADR 0004: Phase 2 Data Layer Design](docs/adr/0004-phase2-data-layer.md)
-  - [ADR 0005: Phase 4 Extensibility and Security Architecture](docs/adr/0005-phase4-extensibility-and-security.md)
-  - [ADR 0006: Phase 5 HTTP Caching Architecture](docs/adr/0006-phase5-http-caching.md)
+  - [ADR 0004: Data Layer Design](docs/adr/0004-data-layer.md)
+  - [ADR 0005: Extensibility and Security Architecture](docs/adr/0005-extensibility-and-security.md)
+  - [ADR 0006: HTTP Caching Architecture](docs/adr/0006-http-caching.md)
 - [Framework Documentation (`docs/site/`)](docs/site/content/docs/index.mdx)
 - [Brand and Design System (`assets/brand/DESIGN_SYSTEM.md`)](assets/brand/DESIGN_SYSTEM.md)
 
-## Delivery roadmap
+## Capabilities
 
-- **Phase 0 (done).** Architecture ADRs, workspace skeleton, Makefile, CI, guide skeleton, README.
-- **Phase 1 (done).** MVP (`#[derive(ApiResource)]`, traits and contexts, registry with fail-fast `build()`, GET/GetCollection/POST/PATCH/DELETE, JSON-LD and `hydra:Collection`, Hydra errors, strict content negotiation, OpenAPI 3.1 and Swagger UI, initial `veyrheim-orm`, `bookstore` Book example with UUID v7 primary keys and real HTTP and SQLite integration tests, `trybuild` tests).
-- **Phase 2 (done).** All filters and `{Resource}Filterable` exhaustive mapping, `apply_filters` and `apply_order`, numbered/partial/cursor pagination, `hydra:search` and query-preserving `hydra:view`, validation and validation groups, `Iri<T>` and `Embedded<T>` (with `max_depth`), subresources, name converters (`camelCase` and `snake_case`), named serialization groups, `PUT`, and expanded `bookstore` (`Author`, `Book`, `Review`).
-- **Phase 3 (done).** Hydra Entrypoint (`/`), standalone `/contexts/{ShortName}` and `/contexts/{Entrypoint,Error,ConstraintViolation}`, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, operation overrides (`status`, `deprecated`, `sunset`), enriched OpenAPI 3.1 (Hydra view/search/violation schemas, examples, security schemes), JSON Schema Draft 2020-12 export (`/schemas/{ShortName}.json`), built-in ReDoc and Scalar UIs, and `#[provider]` / `#[processor]` impl macros with `App::state(...)` startup DI.
-- **Phase 4 (done).** Compile-time security expressions and typed guards (`security`, `security_post_denormalize`, property-level security), `SecurityVoter`, pluggable `Authenticator` and HS256 JWT example, `LifecycleHook` stages (`PreRead` to `PostProcess`), `App::decorate_*` provider and processor decoration, resource-level `provider` and `processor` shorthand, custom operations and per-operation `input`/`output` DTOs, zero-config enum resources, non-SQL provider example, async `messenger` dispatch (`202 Accepted`), and opt-in resource auto-discovery.
-- **Phase 5 (done).** HTTP caching (`veyrheim-cache`, `#[api(cache(...))]`, strong SHA-256 `ETag`, `If-None-Match` to `304 Not Modified`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`), and IRI/tag cache invalidation (`CachePurger`, `VarnishBanPurger`, `InMemoryCachePurger`).
-- **Phase 6 (done).** `veyrheim-test` (`TestClient`, JSON-LD/Hydra/JSON Schema Draft 2020-12 assertions, `InMemoryStore` and `StaticFixtureProvider`), `veyrheim-cli` (`veyrheim new`, `veyrheim make:resource`, `veyrheim generate:ts`), documentation site (`docs/site/`), and Criterion HTTP overhead benchmarks (`make bench`).
+- **Contracts and code generation.** `#[derive(ApiResource)]`, `#[provider]`, and `#[processor]` macros with fail-fast `App::build()` dependency validation, typed read/write/patch DTOs, named serialization groups, name converters (`camelCase` and `snake_case`), zero-config enum resources, custom operations with typed `input` and `output` DTOs, and opt-in resource auto-discovery.
+- **Data layer and querying.** Exhaustive `{Resource}Filterable` enums, `veyrheim-orm` query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`), numbered/partial/cursor pagination, `Iri<T>` and `Embedded<T>` relations with `max_depth`, typed subresources, `PUT` and RFC 7396 `PATCH`, and per-operation validation groups.
+- **Hypermedia and API docs.** Strict `application/ld+json` negotiation, Hydra Entrypoint (`/`), standalone `/contexts/*` documents, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, `hydra:view` and `hydra:search`, operation overrides (`status`, `deprecated`, `sunset`), OpenAPI 3.1, JSON Schema Draft 2020-12 (`/schemas/{ShortName}.json`), and built-in Swagger UI, ReDoc, and Scalar routes.
+- **Security and extensibility.** Compile-time `SecurityExpr` rules, typed guards (`security_fn`, `security_post_denormalize_fn`), property-level field redaction, `SecurityVoter`, pluggable `Authenticator`, `LifecycleHook` stages (`PreRead` to `PostProcess`), `App::decorate_*` provider and processor decoration, and async `messenger` dispatch (`202 Accepted`).
+- **HTTP caching and invalidation.** `veyrheim-cache`, `#[api(cache(...))]`, strong SHA-256 `ETag`, conditional `If-None-Match` returning `304 Not Modified`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`, and IRI-based purging (`CachePurger`, `VarnishBanPurger`, `InMemoryCachePurger`).
+- **Testing, CLI, and benchmarks.** `veyrheim-test` (`TestClient`, JSON-LD, Hydra, and JSON Schema Draft 2020-12 assertions, `InMemoryStore`, `StaticFixtureProvider`), `veyrheim-cli` (`veyrheim new`, `veyrheim make:resource`, `veyrheim generate:ts`), documentation site (`docs/site/`), reference `bookstore` example, and Criterion HTTP overhead benchmarks (`make bench`).
 
 ## Development
 

@@ -1,4 +1,4 @@
-//! Phase 2 in-memory pipeline tests: validation groups, PUT, Iri<T> route validation,
+//! In-memory data layer pipeline tests: validation groups, PUT, `Iri<T>` route validation,
 //! camelCase name converter, named groups, sparse fieldsets, subresources, custom filters,
 //! and partial/cursor pagination.
 

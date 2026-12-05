@@ -1,4 +1,4 @@
-//! Real HTTP + SQLite integration tests for Phase 5 Bookstore features:
+//! Real HTTP + SQLite integration tests for Bookstore HTTP caching and invalidation:
 //! - HTTP caching (`ETag`, `Cache-Control`, `Vary`, `Cache-Tags`, `If-None-Match` -> `304`)
 //! - Live HTTP Varnish/Souin `BAN` IRI cache invalidation (`VarnishBanPurger`)
 

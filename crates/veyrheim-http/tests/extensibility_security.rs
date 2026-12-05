@@ -1,4 +1,4 @@
-//! End-to-end Phase 4 tests: authentication, security rules, voters, `security_post_denormalize`,
+//! End-to-end extensibility and security tests: authentication, security rules, voters, `security_post_denormalize`,
 //! property-level security, resource shorthand, custom ops & typed input/output DTOs, enum
 //! resources, provider/processor decoration, lifecycle hooks, and async `messenger` dispatch.
 

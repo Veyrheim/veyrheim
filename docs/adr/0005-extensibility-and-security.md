@@ -1,12 +1,11 @@
-# ADR 0005 — Phase 4 Extensibility & Security Architecture
+# ADR 0005: Extensibility and Security Architecture
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
-- **Phase:** Phase 4 (Extensibility & Security)
 
 ## Context
 
-Phase 4 introduces Veyrheim's extensibility and security layers:
+Veyrheim provides extensibility and security layers:
 
 1. Per-resource, per-operation, and per-property security rules (`security`, `security_post_denormalize`, `security_message`).
 2. Custom authorization voters (`SecurityVoter`) and pluggable authentication (`Authenticator`).

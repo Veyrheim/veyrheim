@@ -1,6 +1,6 @@
 # ADR 0003: Validation Engine Selection (`garde` vs `validator`)
 
-- **Status:** Accepted (Phase 0)
+- **Status:** Accepted
 - **Date:** 2026-12-05
 - **Scope:** Validation library choice for `veyrheim-core` and user resources, error mapping to Hydra `ConstraintViolation`, and validation groups per operation.
 
@@ -35,7 +35,7 @@ Key requirements:
 
 ---
 
-## 3. Decision (Proposed)
+## 3. Decision
 
 **Select `garde` (`0.23.0`) as Veyrheim's default validation integration, wrapped behind a framework-owned `ValidateResource` trait in `veyrheim-core`.**
 
@@ -63,12 +63,12 @@ pub trait ValidateResource {
 
 - Resources without validation rules get a default no-op implementation automatically (or opt in via `#[derive(garde::Validate)]` + `#[garde(allow_unvalidated)]`).
 - `veyrheim-core` provides a clean adapter from `garde::Report` into `Vec<ConstraintViolation>` (and `ApiError::validation(...)`), keeping `garde` types out of `ApiError`'s public representation.
-- In Phase 2, `#[derive(ApiResource)]` supports operation-level `validation_groups = ["create"]` and passes `ValidationContext` through the pipeline.
+- `#[derive(ApiResource)]` supports operation-level `validation_groups = ["create"]` and passes `ValidationContext` through the pipeline.
 
 ### Trade-off Acknowledged
 
-- Users write `#[garde(...)]` instead of `#[validate(...)]` (note: the initial design sketch in the prompt used `#[validate(length(min = 1, max = 255))]` as an example).
-- If `validator` familiarity is preferred over `garde`'s nested context / `rust_decimal` / path ergonomics, `ValidateResource` makes swapping the backing crate straightforward before Phase 2.
+- Users write `#[garde(...)]` attributes on validated resource fields.
+- Because `ValidateResource` sits at the framework boundary, custom validation backends can still implement the trait directly without changing request handlers.
 
 ---
 

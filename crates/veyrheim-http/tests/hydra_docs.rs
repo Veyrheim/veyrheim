@@ -1,4 +1,4 @@
-//! End-to-end Phase 3 integration tests: Hydra Entrypoint, `/contexts/*`, `/docs.jsonld`,
+//! End-to-end integration tests: Hydra Entrypoint, `/contexts/*`, `/docs.jsonld`,
 //! RFC 8288 `Link` headers, operation overrides (`status`, `deprecated`, `sunset`), JSON Schema
 //! Draft 2020-12 endpoints, and Swagger UI / ReDoc / Scalar documentation UIs.
 

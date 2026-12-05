@@ -24,7 +24,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Authenticated caller identity exposed through operation contexts.
 ///
-/// Populated by pluggable authenticators (Phase 4); defaults to `None` for anonymous requests.
+/// Populated by pluggable authenticators; defaults to `None` for anonymous requests.
 ///
 /// # Examples
 ///
