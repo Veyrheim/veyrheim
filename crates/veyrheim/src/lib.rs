@@ -25,7 +25,7 @@ pub use veyrheim_macros as macros;
 pub use veyrheim_core::{
     ApiError, ApiResource, CollectionContext, CollectionProvider, ConstraintViolation, ItemContext,
     ItemProvider, Page, PageMode, PaginationConfig, PaginationInput, PatchField, Principal,
-    ProcessContext, Processor, ResourceMetadata, SingleId, StateRegistry, StatusCode,
+    ProcessContext, Processor, ResourceMetadata, SingleId, StateRegistry, StatusCode, Uuid,
 };
 pub use veyrheim_macros::ApiResource;
 

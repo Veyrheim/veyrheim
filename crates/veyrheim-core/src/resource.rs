@@ -34,7 +34,40 @@ macro_rules! impl_resource_id {
     };
 }
 
-impl_resource_id!(i16, i32, i64, u16, u32, u64, isize, usize, String);
+impl_resource_id!(
+    i16,
+    i32,
+    i64,
+    u16,
+    u32,
+    u64,
+    isize,
+    usize,
+    String,
+    uuid::Uuid
+);
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::StatusCode;
+
+    #[test]
+    fn parses_uuid_v7_single_id_and_rejects_malformed_uuid() {
+        let id = Uuid::now_v7();
+        assert_eq!(id.get_version_num(), 7);
+
+        let parsed = SingleId::<Uuid>::parse_single_segment(&id.to_string())
+            .expect("valid uuid v7 must parse");
+        assert_eq!(*parsed.id(), id);
+
+        let err = SingleId::<Uuid>::parse_single_segment("not-a-uuid")
+            .expect_err("malformed uuid must return 400");
+        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+    }
+}
 
 /// Marker trait for typed URI variable structures extracted from request paths.
 pub trait UriVariables: Clone + Debug + Send + Sync + 'static {

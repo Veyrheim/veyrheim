@@ -43,6 +43,7 @@ pub use state::{
     BoxFuture, CollectionContext, CollectionProvider, ErasedCollectionProvider, ErasedItemProvider,
     ErasedProcessor, ItemContext, ItemProvider, Principal, ProcessContext, Processor,
 };
+pub use uuid::Uuid;
 
 /// Internal re-exports consumed by code generated from `#[derive(ApiResource)]`.
 #[doc(hidden)]
