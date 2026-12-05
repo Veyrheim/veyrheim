@@ -4,9 +4,12 @@
 //! keeps its pure API contract at the root (`mod.rs`), with dedicated subfolders for `entity/`,
 //! `mapper/`, `provider/`, and `processor/`.
 
+pub mod auth;
 pub mod author;
 pub mod book;
+pub mod quote;
 pub mod review;
+pub mod status;
 
 use chrono::Utc;
 use rust_decimal::Decimal;
@@ -19,9 +22,12 @@ use uuid::Uuid;
 use veyrheim::openapi::OpenApiInfo;
 use veyrheim::{App, BuildError, BuiltApp};
 
+use crate::auth::{DEFAULT_JWT_SECRET, JwtAuthenticator, TracingLifecycleHook};
 use crate::author::Author;
 use crate::book::Book;
+use crate::quote::FeaturedQuote;
 use crate::review::Review;
+use crate::status::BookStatus;
 
 /// Bookstore example crate version.
 ///
@@ -171,14 +177,31 @@ pub async fn seed_sample_data(db: &DatabaseConnection) -> Result<(), DbErr> {
 ///
 /// Returns [`BuildError`] if any required provider or processor is missing.
 pub fn build_app(db: &DatabaseConnection) -> Result<BuiltApp, BuildError> {
+    build_app_with_jwt_secret(db, DEFAULT_JWT_SECRET)
+}
+
+/// Builds the bookstore [`BuiltApp`] using an explicit HS256 JWT signing secret.
+///
+/// # Errors
+///
+/// Returns [`BuildError`] if any required provider, processor, or shared state is missing.
+pub fn build_app_with_jwt_secret(
+    db: &DatabaseConnection,
+    jwt_secret: impl Into<String>,
+) -> Result<BuiltApp, BuildError> {
     App::new()
+        .authenticator(JwtAuthenticator::new(jwt_secret))
+        .hook(TracingLifecycleHook)
         .state(db.clone())
         .resource::<Author>()
         .resource::<Book>()
         .resource::<Review>()
+        .resource::<BookStatus>()
+        .resource::<FeaturedQuote>()
         .openapi_info(
             OpenApiInfo::new("Bookstore API", VERSION)
-                .with_description("Reference JSON-LD / Hydra API built with Veyrheim and SeaORM."),
+                .with_description("Reference JSON-LD / Hydra API built with Veyrheim and SeaORM.")
+                .with_bearer_jwt_auth("bearerAuth"),
         )
         .docs("/docs")
         .redoc("/redoc")

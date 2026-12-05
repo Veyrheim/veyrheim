@@ -12,7 +12,10 @@ use veyrheim::{ApiResource, Iri};
 
 use crate::author::Author;
 
-use self::processor::{CreateBookProcessor, DeleteBookProcessor, UpdateBookProcessor};
+use self::processor::{
+    ApplyBookDiscountProcessor, CreateBookProcessor, DeleteBookProcessor, DiscountInput,
+    DiscountOutput, UpdateBookProcessor,
+};
 use self::provider::{AuthorBooksCollectionProvider, BookCollectionProvider, BookItemProvider};
 
 /// Public API contract for a book resource.
@@ -49,6 +52,19 @@ use self::provider::{AuthorBooksCollectionProvider, BookCollectionProvider, Book
             uri_variables(author_id: Uuid),
             provider = AuthorBooksCollectionProvider,
             summary = "Retrieve books written by a specific author",
+        ),
+        custom(
+            name = "apply_discount",
+            method = "POST",
+            path = "/books/{id}/discount",
+            provider = BookItemProvider,
+            processor = ApplyBookDiscountProcessor,
+            input = DiscountInput,
+            output = DiscountOutput,
+            security = "is_granted('ROLE_ADMIN')",
+            security_message = "Administrator role required to apply catalog discounts.",
+            summary = "Apply a percentage discount to a book (ROLE_ADMIN)",
+            status = 200,
         ),
     ),
 )]

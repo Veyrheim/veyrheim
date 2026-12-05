@@ -8,5 +8,7 @@ expression: entrypoint
   "@type": "Entrypoint",
   "author": "/authors",
   "book": "/books",
-  "review": "/reviews"
+  "review": "/reviews",
+  "bookStatus": "/book-statuses",
+  "featuredQuote": "/quotes"
 }

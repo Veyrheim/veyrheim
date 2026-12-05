@@ -29,6 +29,8 @@ async fn main() -> Result<()> {
     tracing::info!("Authors JSON-LD: http://{addr}/authors");
     tracing::info!("Books JSON-LD:   http://{addr}/books");
     tracing::info!("Reviews JSON-LD: http://{addr}/reviews");
+    tracing::info!("Book Statuses:   http://{addr}/book-statuses");
+    tracing::info!("Quotes (no SQL): http://{addr}/quotes");
     axum::serve(listener, router).await?;
     Ok(())
 }
