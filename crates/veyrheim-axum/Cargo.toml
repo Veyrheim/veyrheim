@@ -26,12 +26,17 @@ utoipa-scalar = { workspace = true, optional = true }
 utoipa-swagger-ui = { workspace = true, optional = true }
 
 [dev-dependencies]
+criterion.workspace = true
 garde.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tower.workspace = true
 uuid.workspace = true
 veyrheim-macros.workspace = true
+
+[[bench]]
+name = "vs_raw_axum"
+harness = false
 
 [features]
 default = ["openapi"]

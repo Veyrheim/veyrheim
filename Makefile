@@ -11,7 +11,7 @@ PROD_LOG ?= bookstore=info,warn
 .PHONY: help \
         dev dev-books run-bookstore open-docs open-redoc open-scalar open-books smoke-bookstore \
         build-bookstore run-bookstore-prod \
-        test test-all test-no-default test-doc test-bookstore insta-review \
+        test test-all test-no-default test-doc test-bookstore insta-review bench bench-quick \
         fmt fmt-check clippy check build msrv ci \
         doc doc-open book book-serve \
         clean
@@ -133,6 +133,12 @@ test-bookstore: ## Run bookstore example integration tests
 
 insta-review: ## Review pending insta snapshots interactively (requires cargo-insta)
 	$(CARGO) insta review
+
+bench: ## Run Criterion benchmarks comparing Veyrheim against raw Axum
+	$(CARGO) bench -p veyrheim-axum --bench vs_raw_axum --all-features
+
+bench-quick: ## Run a fast Criterion benchmark pass comparing Veyrheim against raw Axum
+	$(CARGO) bench -p veyrheim-axum --bench vs_raw_axum --all-features -- --quick
 
 ##@ Quality & CI
 
