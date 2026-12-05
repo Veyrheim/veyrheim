@@ -20,8 +20,8 @@ providers and processors for your data sources, and Veyrheim handles:
 3. **Data access is explicit, per operation.** State providers and processors own all persistence
    and mapping between storage models and API resources.
 
-> **Project status:** Phase 4 (Extensibility & Security) complete — `#[provider]` / `#[processor]`
-> macros & `App::state` startup DI, security expressions + voters + JWT `Authenticator`, property
-> security, `LifecycleHook`s, `App::decorate_*`, custom ops with typed `input`/`output` DTOs, enum
-> resources, non-SQL providers, async `messenger` dispatch, and optional `inventory` auto-discovery.
+> **Project status:** Phase 5 (Real-Time & Caching) complete — Mercure JSON-LD publishing
+> decorator (`veyrheim-mercure`), HTTP caching (`ETag`, `Cache-Control`, `Vary`, `Last-Modified`,
+> `Cache-Tags`, `304 Not Modified`), and Varnish/Souin & in-memory IRI cache purgers
+> (`veyrheim-cache`).
 > See [`PARITY.md`](../../PARITY.md) for current milestone progress.

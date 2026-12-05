@@ -122,9 +122,9 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 
 | Feature | API Platform equivalent | Status | Crate | Tests | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Mercure publishing of JSON-LD payloads on create/update/delete | `mercure: true` | todo | `veyrheim-mercure` | — | Phase 5; implemented as a `Processor` decorator |
-| HTTP caching (`ETag`, `Last-Modified`, `Cache-Control`, `Vary`) | `cacheHeaders` | todo | `veyrheim-cache`, `veyrheim-axum` | — | Phase 5 |
-| Cache invalidation by IRI / tag | Varnish / Souin purger (`PurgerInterface`) | todo | `veyrheim-cache` | — | Phase 5 |
+| Mercure publishing of JSON-LD payloads on create/update/delete | `mercure: true` | done | `veyrheim-mercure`, `veyrheim-macros`, `veyrheim-axum` | [mercure_hub.rs](crates/veyrheim-mercure/tests/mercure_hub.rs), [phase5_mercure_cache.rs](crates/veyrheim-axum/tests/phase5_mercure_cache.rs), [phase5_http.rs](examples/bookstore/tests/phase5_http.rs) | Phase 5 (ADR 0006); `Processor` decorator + `#[api(mercure)]` + `Link: <hub>; rel="mercure"` + HS256 hub JWT |
+| HTTP caching (`ETag`, `Last-Modified`, `Cache-Control`, `Vary`) | `cacheHeaders` | done | `veyrheim-cache`, `veyrheim-macros`, `veyrheim-axum` | [cache_and_purger.rs](crates/veyrheim-cache/tests/cache_and_purger.rs), [phase5_mercure_cache.rs](crates/veyrheim-axum/tests/phase5_mercure_cache.rs), [phase5_http.rs](examples/bookstore/tests/phase5_http.rs) | Phase 5 (ADR 0006); strong SHA-256 `ETag`, `If-None-Match` -> `304`, `Last-Modified`, `Cache-Control`, `Vary`, `Cache-Tags` |
+| Cache invalidation by IRI / tag | Varnish / Souin purger (`PurgerInterface`) | done | `veyrheim-cache`, `veyrheim-axum` | [cache_and_purger.rs](crates/veyrheim-cache/tests/cache_and_purger.rs), [phase5_mercure_cache.rs](crates/veyrheim-axum/tests/phase5_mercure_cache.rs), [phase5_http.rs](examples/bookstore/tests/phase5_http.rs) | Phase 5; `CachePurger` trait, `VarnishBanPurger` (`BAN` + `ApiPlatform-Ban-Regex`), `InMemoryCachePurger`, and `App::cache_purger` |
 
 ## Extensibility
 
@@ -141,7 +141,7 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 | CLI project scaffolding (`veyrheim new`) | API Platform distribution installer | todo | `veyrheim-cli` | — | Phase 6 |
 | CLI resource + provider/processor generator (`veyrheim make:resource`) | MakerBundle | todo | `veyrheim-cli` | — | Phase 6; optional SeaORM skeleton mode |
 | TypeScript type & client generation from OpenAPI | API Platform Client Generator | todo | `veyrheim-cli` | — | Phase 6 |
-| mdBook user guide & benchmark suite vs hand-written Axum | API Platform docs | partial | `docs/guide` | — | Quickstart, Data Layer, Hydra & Docs, and Extensibility & Security chapters written; benchmarks in Phase 6 |
+| mdBook user guide & benchmark suite vs hand-written Axum | API Platform docs | partial | `docs/guide` | — | Quickstart, Data Layer, Hydra & Docs, Extensibility & Security, and Real-Time & Caching chapters written; benchmarks in Phase 6 |
 
 ---
 

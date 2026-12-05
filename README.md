@@ -75,6 +75,7 @@ veyrheim/
   - [ADR 0003 — Validation Engine (`garde` vs `validator`)](docs/adr/0003-validation-crate.md)
   - [ADR 0004 — Phase 2 Data Layer Design](docs/adr/0004-phase2-data-layer.md)
   - [ADR 0005 — Phase 4 Extensibility & Security Architecture](docs/adr/0005-phase4-extensibility-and-security.md)
+  - [ADR 0006 — Phase 5 Real-Time Mercure Publishing & HTTP Caching Architecture](docs/adr/0006-phase5-mercure-and-caching.md)
 - [Feature Parity Matrix (`PARITY.md`)](PARITY.md)
 - [User Guide (`docs/guide/`)](docs/guide/src/SUMMARY.md)
 
@@ -85,8 +86,8 @@ veyrheim/
 - **Phase 2 (done):** All filters & `{Resource}Filterable` exhaustive mapping, `apply_filters`/`apply_order`, numbered/partial/cursor pagination, `hydra:search` & query-preserving `hydra:view`, `garde` validation & validation groups, `Iri<T>`/`Embedded<T>` (with `max_depth`), subresources, name converters (`camelCase`/`snake_case`), named serialization groups, `PUT`, and expanded `bookstore` (`Author`, `Book`, `Review`).
 - **Phase 3 (done):** Hydra Entrypoint (`/`), standalone `/contexts/{ShortName}` + `/contexts/{Entrypoint,Error,ConstraintViolation}`, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, operation overrides (`status`, `deprecated`, `sunset`), enriched OpenAPI 3.1 (Hydra view/search/violation schemas, examples, security schemes), JSON Schema Draft 2020-12 export (`/schemas/{ShortName}.json`), built-in ReDoc & Scalar UIs, plus `#[provider]` / `#[processor]` impl macros with `App::state(...)` startup DI.
 - **Phase 4 (done):** Compile-time security expressions & typed guards (`security`, `security_post_denormalize`, property-level security), `SecurityVoter`, pluggable `Authenticator` + HS256 JWT example, `LifecycleHook` stages (`PreRead`..`PostProcess`), `App::decorate_*` provider/processor decoration, resource-level `provider`/`processor` shorthand, custom operations & per-operation `input`/`output` DTOs, zero-config enum resources, non-SQL provider example, async `messenger` dispatch (`202 Accepted`), and opt-in `inventory` auto-discovery.
-- **Phase 5 (next):** Mercure publishing decorator, HTTP caching (`ETag`, `Last-Modified`, `Cache-Control`, `Vary`) & IRI invalidation.
-- **Phase 6:** `veyrheim-test`, `veyrheim-cli`, TypeScript client generation, full mdBook guide, Axum baseline benchmarks.
+- **Phase 5 (done):** Mercure real-time JSON-LD publishing (`veyrheim-mercure`, `#[api(mercure)]`, `HttpMercurePublisher`, `InMemoryMercurePublisher`, `Link: <hub>; rel="mercure"`), HTTP caching (`veyrheim-cache`, `#[api(cache(...))]`, strong SHA-256 `ETag`, `If-None-Match` -> `304 Not Modified`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`), and IRI/tag cache invalidation (`CachePurger`, `VarnishBanPurger`, `InMemoryCachePurger`).
+- **Phase 6 (next):** `veyrheim-test`, `veyrheim-cli`, TypeScript client generation, full mdBook guide, Axum baseline benchmarks.
 
 ## Development
 
