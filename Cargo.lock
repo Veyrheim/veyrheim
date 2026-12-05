@@ -3870,15 +3870,28 @@ dependencies = [
  "utoipa-scalar",
  "utoipa-swagger-ui",
  "uuid",
+ "veyrheim-cache",
  "veyrheim-core",
  "veyrheim-jsonld",
  "veyrheim-macros",
+ "veyrheim-mercure",
  "veyrheim-openapi",
 ]
 
 [[package]]
 name = "veyrheim-cache"
 version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "reqwest",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "veyrheim-core",
+ "veyrheim-macros",
+]
 
 [[package]]
 name = "veyrheim-cli"
@@ -3920,6 +3933,20 @@ dependencies = [
 [[package]]
 name = "veyrheim-mercure"
 version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "jsonwebtoken",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "veyrheim-core",
+ "veyrheim-jsonld",
+ "veyrheim-macros",
+]
 
 [[package]]
 name = "veyrheim-openapi"
