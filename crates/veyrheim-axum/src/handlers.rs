@@ -32,7 +32,7 @@ use crate::negotiation::{
 };
 use crate::response::{
     apply_link_header, cached_jsonld_response, created_jsonld_response, empty_response,
-    finish_operation, jsonld_response,
+    finish_operation_with_prefix, jsonld_response,
 };
 
 /// Boxed `Send` HTTP response future returned by generated Axum handlers.
@@ -45,6 +45,10 @@ pub struct RuntimeConfig {
     pub negotiation: NegotiationConfig,
     /// JSON-LD `@context` mode.
     pub context_mode: ContextMode,
+    /// Normalized API route prefix (`""` or `"/api"`).
+    pub api_prefix: Arc<str>,
+    /// Canonical Hydra documentation path (for example `"/docs.jsonld"` or `"/api/docs.jsonld"`).
+    pub hydra_docs_path: Arc<str>,
     /// Pre-formatted RFC 8288 Hydra `Link` header (`</docs.jsonld>; rel="..."`).
     pub hydra_link_header: Option<HeaderValue>,
     /// Pre-formatted RFC 8288 Mercure discovery `Link` header (`<hub_url>; rel="mercure"`).
@@ -57,6 +61,27 @@ pub struct RuntimeConfig {
     pub security: SecurityEvaluator,
     /// Ordered [`veyrheim_core::LifecycleHook`] registry.
     pub hooks: HookRegistry,
+}
+
+impl RuntimeConfig {
+    /// Builds [`SerializeOptions`] inheriting this runtime's `@context` mode, API prefix, and
+    /// Hydra documentation path.
+    pub fn serialize_options<'a>(
+        &'a self,
+        operation_name: &'static str,
+        sparse_fields: Option<&'a [String]>,
+        hidden_properties: Option<&'a [&'static str]>,
+    ) -> SerializeOptions<'a> {
+        SerializeOptions {
+            context_mode: self.context_mode,
+            api_prefix: &self.api_prefix,
+            docs_jsonld_path: Some(&self.hydra_docs_path),
+            operation_name: Some(operation_name),
+            sparse_fields,
+            hidden_properties,
+            max_depth: None,
+        }
+    }
 }
 
 /// Runs the configured [`veyrheim_core::Authenticator`] against the incoming request headers.
@@ -284,7 +309,7 @@ fn make_get_handler<R: ApiResource>(
         let runtime = runtime.clone();
         Box::pin(async move {
             let link = runtime.hydra_link_header.clone();
-            finish_operation(
+            finish_operation_with_prefix(
                 handle_get(
                     headers,
                     &raw_id,
@@ -297,6 +322,7 @@ fn make_get_handler<R: ApiResource>(
                 .await,
                 metadata,
                 link.as_ref(),
+                &runtime.api_prefix,
             )
         })
     }
@@ -358,13 +384,11 @@ async fn handle_get<R: ApiResource>(
         .security
         .hidden_properties(R::METADATA, Some(&item), user.as_ref())
         .await;
-    let options = SerializeOptions {
-        context_mode: runtime.context_mode,
-        operation_name: Some(metadata.name),
-        sparse_fields: sparse_fields.as_deref(),
-        hidden_properties: (!hidden.is_empty()).then_some(hidden.as_slice()),
-        max_depth: None,
-    };
+    let options = runtime.serialize_options(
+        metadata.name,
+        sparse_fields.as_deref(),
+        (!hidden.is_empty()).then_some(hidden.as_slice()),
+    );
     let body = serialize_item_with_options(&item, &options)?;
     let cache_cfg = effective_cache_headers(metadata, R::METADATA, runtime);
     let mercure_link = mercure_link_for(R::METADATA, runtime);
@@ -406,7 +430,7 @@ fn make_get_collection_handler<R: ApiResource>(
         let runtime = runtime.clone();
         Box::pin(async move {
             let link = runtime.hydra_link_header.clone();
-            finish_operation(
+            finish_operation_with_prefix(
                 handle_get_collection(
                     headers,
                     raw_query.as_deref(),
@@ -419,6 +443,7 @@ fn make_get_collection_handler<R: ApiResource>(
                 .await,
                 metadata,
                 link.as_ref(),
+                &runtime.api_prefix,
             )
         })
     }
@@ -484,13 +509,11 @@ async fn handle_get_collection<R: ApiResource>(
         .security
         .hidden_properties(R::METADATA, None, user.as_ref())
         .await;
-    let options = SerializeOptions {
-        context_mode: runtime.context_mode,
-        operation_name: Some(metadata.name),
-        sparse_fields: sparse_fields.as_deref(),
-        hidden_properties: (!hidden.is_empty()).then_some(hidden.as_slice()),
-        max_depth: None,
-    };
+    let options = runtime.serialize_options(
+        metadata.name,
+        sparse_fields.as_deref(),
+        (!hidden.is_empty()).then_some(hidden.as_slice()),
+    );
     let body = serialize_collection_with_options(&page, R::METADATA.base_path, &query, &options)?;
     let cache_cfg = effective_cache_headers(metadata, R::METADATA, runtime);
     let mercure_link = mercure_link_for(R::METADATA, runtime);
@@ -521,7 +544,7 @@ fn make_subresource_collection_handler<R: ApiResource>(
         let runtime = runtime.clone();
         Box::pin(async move {
             let link = runtime.hydra_link_header.clone();
-            finish_operation(
+            finish_operation_with_prefix(
                 handle_subresource_collection(
                     headers,
                     &path_params,
@@ -535,6 +558,7 @@ fn make_subresource_collection_handler<R: ApiResource>(
                 .await,
                 metadata,
                 link.as_ref(),
+                &runtime.api_prefix,
             )
         })
     }
@@ -609,13 +633,11 @@ async fn handle_subresource_collection<R: ApiResource>(
         .security
         .hidden_properties(R::METADATA, None, user.as_ref())
         .await;
-    let options = SerializeOptions {
-        context_mode: runtime.context_mode,
-        operation_name: Some(metadata.name),
-        sparse_fields: sparse_fields.as_deref(),
-        hidden_properties: (!hidden.is_empty()).then_some(hidden.as_slice()),
-        max_depth: None,
-    };
+    let options = runtime.serialize_options(
+        metadata.name,
+        sparse_fields.as_deref(),
+        (!hidden.is_empty()).then_some(hidden.as_slice()),
+    );
     let body = serialize_collection_with_options(&page, &resolved_iri, &query, &options)?;
     let cache_cfg = effective_cache_headers(metadata, R::METADATA, runtime);
     let mercure_link = mercure_link_for(R::METADATA, runtime);
@@ -647,10 +669,11 @@ fn make_post_handler<R: ApiResource>(
         let runtime = runtime.clone();
         Box::pin(async move {
             let link = runtime.hydra_link_header.clone();
-            finish_operation(
+            finish_operation_with_prefix(
                 handle_post(headers, &body, metadata, processor, guards, &runtime).await,
                 metadata,
                 link.as_ref(),
+                &runtime.api_prefix,
             )
         })
     }
@@ -774,13 +797,11 @@ async fn serialize_secured_item<R: ApiResource>(
         .security
         .hidden_properties(R::METADATA, Some(item), user)
         .await;
-    let options = SerializeOptions {
-        context_mode: runtime.context_mode,
-        operation_name: Some(metadata.name),
+    let options = runtime.serialize_options(
+        metadata.name,
         sparse_fields,
-        hidden_properties: (!hidden.is_empty()).then_some(hidden.as_slice()),
-        max_depth: None,
-    };
+        (!hidden.is_empty()).then_some(hidden.as_slice()),
+    );
     serialize_item_with_options(item, &options)
 }
 
@@ -797,13 +818,14 @@ fn make_put_handler<R: ApiResource>(
         let runtime = runtime.clone();
         Box::pin(async move {
             let link = runtime.hydra_link_header.clone();
-            finish_operation(
+            finish_operation_with_prefix(
                 handle_item_write(
                     headers, &raw_id, &body, metadata, provider, processor, guards, &runtime, false,
                 )
                 .await,
                 metadata,
                 link.as_ref(),
+                &runtime.api_prefix,
             )
         })
     }
@@ -822,13 +844,14 @@ fn make_patch_handler<R: ApiResource>(
         let runtime = runtime.clone();
         Box::pin(async move {
             let link = runtime.hydra_link_header.clone();
-            finish_operation(
+            finish_operation_with_prefix(
                 handle_item_write(
                     headers, &raw_id, &body, metadata, provider, processor, guards, &runtime, true,
                 )
                 .await,
                 metadata,
                 link.as_ref(),
+                &runtime.api_prefix,
             )
         })
     }
@@ -1009,13 +1032,14 @@ fn make_delete_handler<R: ApiResource>(
         let runtime = runtime.clone();
         Box::pin(async move {
             let link = runtime.hydra_link_header.clone();
-            finish_operation(
+            finish_operation_with_prefix(
                 handle_delete(
                     headers, &raw_id, metadata, provider, processor, guards, &runtime,
                 )
                 .await,
                 metadata,
                 link.as_ref(),
+                &runtime.api_prefix,
             )
         })
     }

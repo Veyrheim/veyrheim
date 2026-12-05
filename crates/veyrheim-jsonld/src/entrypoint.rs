@@ -30,12 +30,22 @@ pub fn entrypoint_property_name(short_name: &str) -> String {
 /// Builds the JSON-LD / Hydra Entrypoint document served at `GET /`, linking to every registered
 /// resource's collection base path.
 pub fn build_entrypoint(resources: &[&'static ResourceMetadata]) -> Value {
+    build_entrypoint_at(resources, "/", "/contexts/Entrypoint")
+}
+
+/// Builds the JSON-LD / Hydra Entrypoint document served at `entrypoint_path` (for example
+/// `"/api"`) with `@context` set to `context_path` (for example `"/api/contexts/Entrypoint"`).
+pub fn build_entrypoint_at(
+    resources: &[&'static ResourceMetadata],
+    entrypoint_path: &str,
+    context_path: &str,
+) -> Value {
     let mut obj = Map::new();
     obj.insert(
         "@context".to_owned(),
-        Value::String("/contexts/Entrypoint".to_owned()),
+        Value::String(context_path.to_owned()),
     );
-    obj.insert("@id".to_owned(), Value::String("/".to_owned()));
+    obj.insert("@id".to_owned(), Value::String(entrypoint_path.to_owned()));
     obj.insert("@type".to_owned(), Value::String("Entrypoint".to_owned()));
 
     for resource in resources {

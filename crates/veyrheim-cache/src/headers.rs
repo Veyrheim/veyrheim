@@ -200,8 +200,12 @@ fn is_cacheable_iri(iri: &str) -> bool {
     iri.starts_with('/')
         && iri.len() > 1
         && !iri.starts_with("/contexts/")
+        && !iri.contains("/contexts/")
         && !iri.starts_with("/docs")
+        && !iri.ends_with("/docs.jsonld")
+        && !iri.ends_with("/docs.json")
         && !iri.starts_with("/schemas/")
+        && !iri.contains("/schemas/")
 }
 
 fn is_relation_iri(value: &str) -> bool {

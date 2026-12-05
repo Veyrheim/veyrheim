@@ -9,7 +9,9 @@ pub mod schema;
 pub use builder::{OpenApiInfo, build_openapi};
 pub use schema::{
     JSON_SCHEMA_DRAFT_2020_12, SchemaTarget, build_constraint_violation_json_schema,
-    build_hydra_error_json_schema, build_resource_json_schema,
+    build_constraint_violation_json_schema_with_prefix, build_hydra_error_json_schema,
+    build_hydra_error_json_schema_with_prefix, build_resource_json_schema,
+    build_resource_json_schema_with_prefix,
 };
 pub use utoipa;
 

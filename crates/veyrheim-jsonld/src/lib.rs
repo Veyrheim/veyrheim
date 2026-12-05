@@ -28,14 +28,16 @@ pub use collection::{serialize_collection, serialize_collection_with_options};
 pub use context::{
     ContextMode, HYDRA_API_DOCS_LINK_REL, HYDRA_VOCAB, build_constraint_violation_context_document,
     build_entrypoint_context_document, build_error_context_document, build_hydra_link_header,
-    build_inline_context_map, build_resource_context, build_resource_context_document,
+    build_inline_context_map, build_inline_context_map_with_docs, build_resource_context,
+    build_resource_context_document, build_resource_context_with_prefix, join_prefix,
+    normalize_prefix,
 };
 pub use docs::{HydraDocInfo, build_api_documentation};
-pub use entrypoint::{build_entrypoint, entrypoint_property_name};
-pub use error::serialize_error;
+pub use entrypoint::{build_entrypoint, build_entrypoint_at, entrypoint_property_name};
+pub use error::{serialize_error, serialize_error_with_prefix};
 pub use item::{
-    SerializeOptions, serialize_custom_dto, serialize_item, serialize_item_with_options,
-    serialize_member_item, serialize_member_item_with_options,
+    SerializeOptions, serialize_custom_dto, serialize_custom_dto_with_prefix, serialize_item,
+    serialize_item_with_options, serialize_member_item, serialize_member_item_with_options,
 };
 pub use search::build_hydra_search;
 

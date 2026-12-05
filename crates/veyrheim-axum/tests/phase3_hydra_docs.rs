@@ -408,3 +408,126 @@ async fn openapi_json_schema_redoc_and_scalar_routes() {
         assert!(read_text(resp).await.to_lowercase().contains("scalar"));
     }
 }
+
+#[derive(ApiResource, Default, Clone, Debug)]
+#[api(
+    crate = ::veyrheim_core,
+    short_name = "PrefixedItem",
+    path = "/api/items",
+    provider = PrefixedItemState,
+    operations(get, get_collection),
+)]
+struct PrefixedItem {
+    #[api(read, identifier)]
+    id: i32,
+    #[api(read)]
+    label: String,
+}
+
+#[derive(Clone)]
+struct PrefixedItemState;
+
+impl ItemProvider<PrefixedItem, veyrheim_core::SingleId<i32>> for PrefixedItemState {
+    fn provide(
+        &self,
+        ctx: &ItemContext<PrefixedItem, veyrheim_core::SingleId<i32>>,
+    ) -> impl std::future::Future<Output = Result<Option<PrefixedItem>, ApiError>> + Send {
+        std::future::ready(Ok((*ctx.id() == 1).then(|| PrefixedItem {
+            id: 1,
+            label: "Prefix Demo".to_owned(),
+        })))
+    }
+}
+
+impl CollectionProvider<PrefixedItem, ()> for PrefixedItemState {
+    fn provide(
+        &self,
+        _ctx: &CollectionContext<PrefixedItem, ()>,
+    ) -> impl std::future::Future<Output = Result<Page<PrefixedItem>, ApiError>> + Send {
+        std::future::ready(Ok(Page::numbered(
+            vec![PrefixedItem {
+                id: 1,
+                label: "Prefix Demo".to_owned(),
+            }],
+            1,
+            30,
+            1,
+        )))
+    }
+}
+
+#[tokio::test]
+async fn prefixed_api_mounts_entrypoint_contexts_docs_and_schemas_under_prefix() {
+    let builder = App::new()
+        .prefix("/api")
+        .provider(PrefixedItemState)
+        .resource::<PrefixedItem>();
+    #[cfg(feature = "openapi")]
+    let builder = builder
+        .openapi_info(veyrheim_openapi::OpenApiInfo::new("Prefixed API", "1.0.0"))
+        .docs("/docs");
+
+    let api_router = builder.build().expect("build prefixed app").into_router();
+    let router = axum::Router::new()
+        .route("/", axum::routing::get(|| async { "landing-ok" }))
+        .merge(api_router);
+
+    // `/` is now free for a web landing page
+    let root = get_path(&router, "/", Some("text/html")).await;
+    assert_eq!(root.status(), StatusCode::OK);
+    assert_eq!(read_text(root).await, "landing-ok");
+
+    // Hydra Entrypoint lives at `/api`
+    let entry = get_path(&router, "/api", Some("application/ld+json")).await;
+    assert_eq!(entry.status(), StatusCode::OK);
+    assert_hydra_link_header(entry.headers(), "/api/docs.jsonld");
+    let entry_json = read_json(entry).await;
+    assert_eq!(entry_json["@id"], "/api");
+    assert_eq!(entry_json["@context"], "/api/contexts/Entrypoint");
+    assert_eq!(entry_json["prefixedItem"], "/api/items");
+
+    // Item + 404 errors use `/api/contexts/*`
+    let item = get_path(&router, "/api/items/1", Some("application/ld+json")).await;
+    assert_eq!(item.status(), StatusCode::OK);
+    assert_hydra_link_header(item.headers(), "/api/docs.jsonld");
+    let item_json = read_json(item).await;
+    assert_eq!(item_json["@context"], "/api/contexts/PrefixedItem");
+    assert_eq!(item_json["@id"], "/api/items/1");
+
+    let missing = get_path(&router, "/api/items/999", Some("application/ld+json")).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let missing_json = read_json(missing).await;
+    assert_eq!(missing_json["@context"], "/api/contexts/Error");
+    assert_eq!(missing_json["@id"], "/api/errors/404");
+
+    // Context & Hydra docs live under `/api`
+    let ctx = get_path(
+        &router,
+        "/api/contexts/PrefixedItem",
+        Some("application/ld+json"),
+    )
+    .await;
+    assert_eq!(ctx.status(), StatusCode::OK);
+    let ctx_json = read_json(ctx).await;
+    assert_eq!(ctx_json["@context"]["@vocab"], "/api/docs.jsonld#");
+
+    let docs = get_path(&router, "/api/docs.jsonld", Some("application/ld+json")).await;
+    assert_eq!(docs.status(), StatusCode::OK);
+    let docs_json = read_json(docs).await;
+    assert_eq!(docs_json["@id"], "/api/docs.jsonld");
+    assert_eq!(docs_json["hydra:entrypoint"], "/api");
+
+    #[cfg(feature = "openapi")]
+    {
+        let openapi = get_path(&router, "/api/docs.json", None).await;
+        assert_eq!(openapi.status(), StatusCode::OK);
+        let spec = read_json(openapi).await;
+        assert!(spec["paths"]["/api"]["get"].is_object());
+        assert!(spec["paths"]["/api/items"]["get"].is_object());
+
+        let schema = get_path(&router, "/api/schemas/PrefixedItem.json", None).await;
+        assert_eq!(schema.status(), StatusCode::OK);
+        let schema_json = read_json(schema).await;
+        assert_eq!(schema_json["$id"], "/api/schemas/PrefixedItem.json");
+    }
+}

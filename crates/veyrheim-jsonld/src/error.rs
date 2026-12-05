@@ -3,6 +3,8 @@
 use serde_json::{Map, Value};
 use veyrheim_core::ApiError;
 
+use crate::context::join_prefix;
+
 /// Serializes an [`ApiError`] into a JSON-LD Hydra error document carrying RFC 9457 fields
 /// (`title`, `detail`, `status`, `type`) and optional `violations`.
 ///
@@ -18,12 +20,18 @@ use veyrheim_core::ApiError;
 /// assert_eq!(payload["detail"], "Book 42 was not found");
 /// ```
 pub fn serialize_error(error: &ApiError) -> Value {
+    serialize_error_with_prefix(error, "")
+}
+
+/// Serializes an [`ApiError`] into a JSON-LD Hydra error document with `@context` and `@id`
+/// prefixed by `api_prefix` (for example `"/api"` -> `"/api/contexts/Error"`).
+pub fn serialize_error_with_prefix(error: &ApiError, api_prefix: &str) -> Value {
     let mut obj = Map::new();
 
     if error.is_validation() {
         obj.insert(
             "@context".to_owned(),
-            Value::String("/contexts/ConstraintViolation".to_owned()),
+            Value::String(join_prefix(api_prefix, "/contexts/ConstraintViolation")),
         );
         obj.insert(
             "@id".to_owned(),
@@ -36,11 +44,14 @@ pub fn serialize_error(error: &ApiError) -> Value {
     } else {
         obj.insert(
             "@context".to_owned(),
-            Value::String("/contexts/Error".to_owned()),
+            Value::String(join_prefix(api_prefix, "/contexts/Error")),
         );
         obj.insert(
             "@id".to_owned(),
-            Value::String(format!("/errors/{}", error.status().as_u16())),
+            Value::String(join_prefix(
+                api_prefix,
+                &format!("/errors/{}", error.status().as_u16()),
+            )),
         );
         obj.insert("@type".to_owned(), Value::String("hydra:Error".to_owned()));
     }

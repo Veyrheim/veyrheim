@@ -3,7 +3,7 @@
 use serde_json::{Map, Value};
 use veyrheim_core::{ApiError, ApiResource, Page, PageMode, QueryParams};
 
-use crate::context::{ContextMode, build_resource_context};
+use crate::context::{ContextMode, build_resource_context_with_prefix, join_prefix};
 use crate::item::{SerializeOptions, serialize_member_item_with_options};
 use crate::search::build_hydra_search;
 
@@ -45,10 +45,19 @@ pub fn serialize_collection_with_options<R: ApiResource>(
         members.push(serialize_member_item_with_options(item, options)?);
     }
 
+    let docs_path = options.docs_jsonld_path.map_or_else(
+        || join_prefix(options.api_prefix, "/docs.jsonld"),
+        str::to_owned,
+    );
     let mut obj = Map::new();
     obj.insert(
         "@context".to_owned(),
-        build_resource_context(R::METADATA, options.context_mode),
+        build_resource_context_with_prefix(
+            R::METADATA,
+            options.context_mode,
+            options.api_prefix,
+            &docs_path,
+        ),
     );
     obj.insert("@id".to_owned(), Value::String(collection_iri.to_owned()));
     obj.insert(

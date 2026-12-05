@@ -6,6 +6,7 @@
 
 use serde_json::{Map, Value, json};
 use veyrheim_core::{PropertyMetadata, PropertyType, RelationKind, ResourceMetadata};
+use veyrheim_jsonld::join_prefix;
 
 /// Canonical JSON Schema Draft 2020-12 meta-schema URI.
 ///
@@ -34,25 +35,40 @@ pub enum SchemaTarget {
 
 /// Builds a standalone JSON Schema Draft 2020-12 document for `resource` and `target`.
 pub fn build_resource_json_schema(resource: &ResourceMetadata, target: SchemaTarget) -> Value {
+    build_resource_json_schema_with_prefix(resource, target, "")
+}
+
+/// Builds a standalone JSON Schema Draft 2020-12 document for `resource` and `target`, prefixing
+/// `$id` and `@context` examples with `api_prefix` (for example `"/api"`).
+pub fn build_resource_json_schema_with_prefix(
+    resource: &ResourceMetadata,
+    target: SchemaTarget,
+    api_prefix: &str,
+) -> Value {
     match target {
-        SchemaTarget::Item => build_item_json_schema(resource),
-        SchemaTarget::Collection => build_collection_json_schema(resource),
-        SchemaTarget::Write => build_write_json_schema(resource, false),
-        SchemaTarget::Patch => build_write_json_schema(resource, true),
+        SchemaTarget::Item => build_item_json_schema(resource, api_prefix),
+        SchemaTarget::Collection => build_collection_json_schema(resource, api_prefix),
+        SchemaTarget::Write => build_write_json_schema(resource, false, api_prefix),
+        SchemaTarget::Patch => build_write_json_schema(resource, true, api_prefix),
     }
 }
 
 /// Builds a standalone JSON Schema Draft 2020-12 document describing `hydra:Error`.
 pub fn build_hydra_error_json_schema() -> Value {
+    build_hydra_error_json_schema_with_prefix("")
+}
+
+/// Builds a standalone JSON Schema Draft 2020-12 document describing `hydra:Error` with `api_prefix`.
+pub fn build_hydra_error_json_schema_with_prefix(api_prefix: &str) -> Value {
     json!({
         "$schema": JSON_SCHEMA_DRAFT_2020_12,
-        "$id": "/schemas/HydraError.json",
+        "$id": join_prefix(api_prefix, "/schemas/HydraError.json"),
         "title": "HydraError",
         "description": "JSON-LD Hydra error response carrying RFC 9457 Problem Details fields.",
         "type": "object",
         "required": ["@type", "title", "detail", "status", "type"],
         "properties": {
-            "@context": { "type": "string", "examples": ["/contexts/Error"] },
+            "@context": { "type": "string", "examples": [join_prefix(api_prefix, "/contexts/Error")] },
             "@id": { "type": "string" },
             "@type": { "const": "hydra:Error" },
             "title": { "type": "string" },
@@ -65,15 +81,21 @@ pub fn build_hydra_error_json_schema() -> Value {
 
 /// Builds a standalone JSON Schema Draft 2020-12 document describing `ConstraintViolation`.
 pub fn build_constraint_violation_json_schema() -> Value {
+    build_constraint_violation_json_schema_with_prefix("")
+}
+
+/// Builds a standalone JSON Schema Draft 2020-12 document describing `ConstraintViolation` with
+/// `api_prefix`.
+pub fn build_constraint_violation_json_schema_with_prefix(api_prefix: &str) -> Value {
     json!({
         "$schema": JSON_SCHEMA_DRAFT_2020_12,
-        "$id": "/schemas/ConstraintViolation.json",
+        "$id": join_prefix(api_prefix, "/schemas/ConstraintViolation.json"),
         "title": "ConstraintViolation",
         "description": "JSON-LD Hydra validation error listing per-property constraint violations.",
         "type": "object",
         "required": ["@type", "title", "detail", "status", "type", "violations"],
         "properties": {
-            "@context": { "type": "string", "examples": ["/contexts/ConstraintViolation"] },
+            "@context": { "type": "string", "examples": [join_prefix(api_prefix, "/contexts/ConstraintViolation")] },
             "@id": { "type": "string" },
             "@type": { "const": "ConstraintViolation" },
             "title": { "type": "string" },
@@ -96,7 +118,7 @@ pub fn build_constraint_violation_json_schema() -> Value {
     })
 }
 
-fn build_item_json_schema(resource: &ResourceMetadata) -> Value {
+fn build_item_json_schema(resource: &ResourceMetadata, api_prefix: &str) -> Value {
     let mut doc = Map::new();
     doc.insert(
         "$schema".to_owned(),
@@ -104,7 +126,10 @@ fn build_item_json_schema(resource: &ResourceMetadata) -> Value {
     );
     doc.insert(
         "$id".to_owned(),
-        Value::String(format!("/schemas/{}.json", resource.short_name)),
+        Value::String(join_prefix(
+            api_prefix,
+            &format!("/schemas/{}.json", resource.short_name),
+        )),
     );
     doc.insert(
         "title".to_owned(),
@@ -115,14 +140,14 @@ fn build_item_json_schema(resource: &ResourceMetadata) -> Value {
     }
     doc.insert("type".to_owned(), Value::String("object".to_owned()));
 
-    let (properties, required) = build_item_properties(resource, true);
+    let (properties, required) = build_item_properties(resource, true, api_prefix);
     doc.insert("required".to_owned(), Value::Array(required));
     doc.insert("properties".to_owned(), Value::Object(properties));
     Value::Object(doc)
 }
 
-fn build_collection_json_schema(resource: &ResourceMetadata) -> Value {
-    let (member_props, member_required) = build_item_properties(resource, false);
+fn build_collection_json_schema(resource: &ResourceMetadata, api_prefix: &str) -> Value {
+    let (member_props, member_required) = build_item_properties(resource, false, api_prefix);
 
     let mut member_schema = Map::new();
     member_schema.insert("type".to_owned(), Value::String("object".to_owned()));
@@ -175,7 +200,7 @@ fn build_collection_json_schema(resource: &ResourceMetadata) -> Value {
 
     json!({
         "$schema": JSON_SCHEMA_DRAFT_2020_12,
-        "$id": format!("/schemas/HydraCollection.{}.json", resource.short_name),
+        "$id": join_prefix(api_prefix, &format!("/schemas/HydraCollection.{}.json", resource.short_name)),
         "title": format!("HydraCollection.{}", resource.short_name),
         "description": format!("Hydra collection of {} resources.", resource.short_name),
         "type": "object",
@@ -201,7 +226,7 @@ fn build_collection_json_schema(resource: &ResourceMetadata) -> Value {
     })
 }
 
-fn build_write_json_schema(resource: &ResourceMetadata, is_patch: bool) -> Value {
+fn build_write_json_schema(resource: &ResourceMetadata, is_patch: bool, api_prefix: &str) -> Value {
     let suffix = if is_patch { "Patch" } else { "Write" };
     let mut properties = Map::new();
     let mut required = Vec::new();
@@ -223,7 +248,10 @@ fn build_write_json_schema(resource: &ResourceMetadata, is_patch: bool) -> Value
     );
     doc.insert(
         "$id".to_owned(),
-        Value::String(format!("/schemas/{}{suffix}.json", resource.short_name)),
+        Value::String(join_prefix(
+            api_prefix,
+            &format!("/schemas/{}{suffix}.json", resource.short_name),
+        )),
     );
     doc.insert(
         "title".to_owned(),
@@ -241,6 +269,7 @@ fn build_write_json_schema(resource: &ResourceMetadata, is_patch: bool) -> Value
 fn build_item_properties(
     resource: &ResourceMetadata,
     include_context: bool,
+    api_prefix: &str,
 ) -> (Map<String, Value>, Vec<Value>) {
     let mut properties = Map::new();
     let mut required = Vec::new();
@@ -250,7 +279,10 @@ fn build_item_properties(
             "@context".to_owned(),
             json!({
                 "oneOf": [
-                    { "type": "string", "examples": [format!("/contexts/{}", resource.short_name)] },
+                    {
+                        "type": "string",
+                        "examples": [join_prefix(api_prefix, &format!("/contexts/{}", resource.short_name))]
+                    },
                     { "type": "object" }
                 ]
             }),

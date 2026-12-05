@@ -30,6 +30,42 @@ pub enum ContextMode {
     Inline,
 }
 
+/// Normalizes a route prefix such as `"api"`, `"/api"`, or `"/api/"` into `""` (empty) or
+/// `"/api"` (leading slash, no trailing slash).
+pub fn normalize_prefix(prefix: &str) -> String {
+    let trimmed = prefix.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("/{trimmed}")
+    }
+}
+
+/// Joins an optional API route prefix (such as `"/api"`) with a sub-path (such as `"/docs"` or
+/// `"/"`), avoiding double-prefixing if `path` already starts with `prefix`.
+pub fn join_prefix(prefix: &str, path: &str) -> String {
+    let norm_prefix = normalize_prefix(prefix);
+    let trimmed_path = path.trim();
+    let norm_path = if trimmed_path.is_empty() || trimmed_path == "/" {
+        "/".to_owned()
+    } else if trimmed_path.starts_with('/') {
+        trimmed_path.to_owned()
+    } else {
+        format!("/{trimmed_path}")
+    };
+
+    if norm_prefix.is_empty() {
+        return norm_path;
+    }
+    if norm_path == "/" {
+        return norm_prefix;
+    }
+    if norm_path == norm_prefix || norm_path.starts_with(&format!("{norm_prefix}/")) {
+        return norm_path;
+    }
+    format!("{norm_prefix}{norm_path}")
+}
+
 /// Formats the RFC 8288 `Link` header pointing to `docs_jsonld_path` (for example `"/docs.jsonld"`).
 ///
 /// # Examples
@@ -48,18 +84,43 @@ pub fn build_hydra_link_header(docs_jsonld_path: &str) -> String {
 
 /// Builds the JSON-LD `@context` value for a resource according to `mode`.
 pub fn build_resource_context(metadata: &ResourceMetadata, mode: ContextMode) -> Value {
+    build_resource_context_with_prefix(metadata, mode, "", "/docs.jsonld")
+}
+
+/// Builds the JSON-LD `@context` value for a resource using an explicit API route prefix (e.g.
+/// `"/api"`) and Hydra documentation path (e.g. `"/api/docs.jsonld"`).
+pub fn build_resource_context_with_prefix(
+    metadata: &ResourceMetadata,
+    mode: ContextMode,
+    api_prefix: &str,
+    docs_jsonld_path: &str,
+) -> Value {
     match mode {
-        ContextMode::External => Value::String(format!("/contexts/{}", metadata.short_name)),
-        ContextMode::Inline => Value::Object(build_inline_context_map(metadata)),
+        ContextMode::External => Value::String(join_prefix(
+            api_prefix,
+            &format!("/contexts/{}", metadata.short_name),
+        )),
+        ContextMode::Inline => Value::Object(build_inline_context_map_with_docs(
+            metadata,
+            docs_jsonld_path,
+        )),
     }
 }
 
 /// Builds the compact inline `@context` map for a resource.
 pub fn build_inline_context_map(metadata: &ResourceMetadata) -> Map<String, Value> {
+    build_inline_context_map_with_docs(metadata, "/docs.jsonld")
+}
+
+/// Builds the compact inline `@context` map for a resource referencing `docs_jsonld_path`.
+pub fn build_inline_context_map_with_docs(
+    metadata: &ResourceMetadata,
+    docs_jsonld_path: &str,
+) -> Map<String, Value> {
     let mut ctx = Map::new();
     ctx.insert(
         "@vocab".to_owned(),
-        Value::String("/docs.jsonld#".to_owned()),
+        Value::String(format!("{docs_jsonld_path}#")),
     );
     ctx.insert("hydra".to_owned(), Value::String(HYDRA_VOCAB.to_owned()));
     for prop in metadata.properties {

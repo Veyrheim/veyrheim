@@ -25,6 +25,7 @@ use veyrheim_core::{
 };
 use veyrheim_jsonld::{
     HYDRA_API_DOCS_LINK_REL, JSONLD_MEDIA_TYPE, MERGE_PATCH_MEDIA_TYPE, entrypoint_property_name,
+    join_prefix, normalize_prefix,
 };
 
 /// Metadata placed in the top-level OpenAPI `info` object, together with optional security scheme
@@ -52,6 +53,10 @@ pub struct OpenApiInfo {
     pub description: Option<String>,
     /// Security schemes emitted under `components.securitySchemes`.
     pub security_schemes: Vec<(String, SecurityScheme)>,
+    /// Optional API route prefix (for example `"/api"`) applied to Entrypoint and `@context` examples.
+    pub api_prefix: String,
+    /// Hydra Entrypoint path documented in OpenAPI (defaults to `"/"`, or `api_prefix` when set).
+    pub entrypoint_path: String,
 }
 
 impl fmt::Debug for OpenApiInfo {
@@ -65,6 +70,8 @@ impl fmt::Debug for OpenApiInfo {
             .field("title", &self.title)
             .field("version", &self.version)
             .field("description", &self.description)
+            .field("api_prefix", &self.api_prefix)
+            .field("entrypoint_path", &self.entrypoint_path)
             .field("security_schemes", &scheme_names)
             .finish()
     }
@@ -78,7 +85,28 @@ impl OpenApiInfo {
             version: version.into(),
             description: None,
             security_schemes: Vec::new(),
+            api_prefix: String::new(),
+            entrypoint_path: "/".to_owned(),
         }
+    }
+
+    /// Sets an API route prefix (for example `"/api"`), updating `@context` examples and moving
+    /// the documented Hydra Entrypoint to that prefix when it is still `"/"`.
+    #[must_use]
+    pub fn with_api_prefix(mut self, prefix: impl Into<String>) -> Self {
+        let norm = normalize_prefix(&prefix.into());
+        if self.entrypoint_path == "/" && !norm.is_empty() {
+            self.entrypoint_path.clone_from(&norm);
+        }
+        self.api_prefix = norm;
+        self
+    }
+
+    /// Overrides the documented Hydra Entrypoint path (for example `"/api"`).
+    #[must_use]
+    pub fn with_entrypoint_path(mut self, path: impl Into<String>) -> Self {
+        self.entrypoint_path = path.into();
+        self
     }
 
     /// Sets the optional OpenAPI description.
@@ -141,12 +169,18 @@ pub fn build_openapi(info: &OpenApiInfo, resources: &[&'static ResourceMetadata]
 
     let known_resources: HashSet<&str> = resources.iter().map(|r| r.short_name).collect();
 
+    let api_prefix = &info.api_prefix;
+    let entrypoint_path = &info.entrypoint_path;
+
     let mut components = ComponentsBuilder::new()
-        .schema("HydraEntrypoint", build_entrypoint_schema(resources))
-        .schema("HydraError", build_hydra_error_schema())
+        .schema(
+            "HydraEntrypoint",
+            build_entrypoint_schema(resources, api_prefix, entrypoint_path),
+        )
+        .schema("HydraError", build_hydra_error_schema(api_prefix))
         .schema(
             "HydraConstraintViolation",
-            build_constraint_violation_schema(),
+            build_constraint_violation_schema(api_prefix),
         )
         .schema("HydraPartialCollectionView", build_hydra_view_schema())
         .schema("HydraIriTemplateMapping", build_hydra_mapping_schema())
@@ -157,7 +191,7 @@ pub fn build_openapi(info: &OpenApiInfo, resources: &[&'static ResourceMetadata]
     }
 
     let mut paths = PathsBuilder::new().path(
-        "/",
+        entrypoint_path,
         PathItem::new(UtoipaMethod::Get, build_entrypoint_operation()),
     );
 
@@ -171,13 +205,13 @@ pub fn build_openapi(info: &OpenApiInfo, resources: &[&'static ResourceMetadata]
         components = components
             .schema(
                 &read_schema_name,
-                build_read_schema(resource, &known_resources),
+                build_read_schema(resource, &known_resources, api_prefix),
             )
             .schema(&write_schema_name, build_write_schema(resource, false))
             .schema(&patch_schema_name, build_write_schema(resource, true))
             .schema(
                 &collection_schema_name,
-                build_collection_schema(resource, &read_schema_name),
+                build_collection_schema(resource, &read_schema_name, api_prefix),
             );
 
         for op in resource.operations {
@@ -225,7 +259,11 @@ fn build_entrypoint_operation() -> utoipa::openapi::path::Operation {
         .build()
 }
 
-fn build_entrypoint_schema(resources: &[&'static ResourceMetadata]) -> Schema {
+fn build_entrypoint_schema(
+    resources: &[&'static ResourceMetadata],
+    api_prefix: &str,
+    entrypoint_path: &str,
+) -> Schema {
     let mut obj = ObjectBuilder::new()
         .description(Some(
             "Hydra API Entrypoint linking to top-level resource collections.",
@@ -234,13 +272,13 @@ fn build_entrypoint_schema(resources: &[&'static ResourceMetadata]) -> Schema {
             "@context",
             ObjectBuilder::new()
                 .schema_type(SchemaType::Type(Type::String))
-                .examples(["/contexts/Entrypoint"]),
+                .examples([join_prefix(api_prefix, "/contexts/Entrypoint")]),
         )
         .property(
             "@id",
             ObjectBuilder::new()
                 .schema_type(SchemaType::Type(Type::String))
-                .examples(["/"]),
+                .examples([entrypoint_path]),
         )
         .property(
             "@type",
@@ -266,8 +304,12 @@ fn build_entrypoint_schema(resources: &[&'static ResourceMetadata]) -> Schema {
     Schema::Object(obj.build())
 }
 
-fn build_read_schema(resource: &ResourceMetadata, known_resources: &HashSet<&str>) -> Schema {
-    let context_example = format!("/contexts/{}", resource.short_name);
+fn build_read_schema(
+    resource: &ResourceMetadata,
+    known_resources: &HashSet<&str>,
+    api_prefix: &str,
+) -> Schema {
+    let context_example = join_prefix(api_prefix, &format!("/contexts/{}", resource.short_name));
     let id_example = format!(
         "{}/019501a0-0000-7000-8000-000000000001",
         resource.base_path
@@ -329,7 +371,11 @@ fn build_write_schema(resource: &ResourceMetadata, is_patch: bool) -> Schema {
     Schema::Object(obj.build())
 }
 
-fn build_collection_schema(resource: &ResourceMetadata, member_schema_name: &str) -> Schema {
+fn build_collection_schema(
+    resource: &ResourceMetadata,
+    member_schema_name: &str,
+    api_prefix: &str,
+) -> Schema {
     let members = ArrayBuilder::new()
         .items(Ref::from_schema_name(member_schema_name))
         .build();
@@ -343,7 +389,10 @@ fn build_collection_schema(resource: &ResourceMetadata, member_schema_name: &str
             "@context",
             ObjectBuilder::new()
                 .schema_type(SchemaType::Type(Type::String))
-                .examples([format!("/contexts/{}", resource.short_name)]),
+                .examples([join_prefix(
+                    api_prefix,
+                    &format!("/contexts/{}", resource.short_name),
+                )]),
         )
         .property(
             "@id",
@@ -470,7 +519,7 @@ fn build_hydra_search_schema() -> Schema {
     )
 }
 
-fn build_hydra_error_schema() -> Schema {
+fn build_hydra_error_schema(api_prefix: &str) -> Schema {
     let obj = ObjectBuilder::new()
         .description(Some(
             "JSON-LD Hydra error response carrying RFC 9457 Problem Details fields.",
@@ -479,7 +528,7 @@ fn build_hydra_error_schema() -> Schema {
             "@context",
             ObjectBuilder::new()
                 .schema_type(SchemaType::Type(Type::String))
-                .examples(["/contexts/Error"]),
+                .examples([join_prefix(api_prefix, "/contexts/Error")]),
         )
         .property(
             "@id",
@@ -519,7 +568,7 @@ fn build_hydra_error_schema() -> Schema {
     Schema::Object(obj)
 }
 
-fn build_constraint_violation_schema() -> Schema {
+fn build_constraint_violation_schema(api_prefix: &str) -> Schema {
     let violation_item = ObjectBuilder::new()
         .property(
             "propertyPath",
@@ -544,7 +593,7 @@ fn build_constraint_violation_schema() -> Schema {
                 "@context",
                 ObjectBuilder::new()
                     .schema_type(SchemaType::Type(Type::String))
-                    .examples(["/contexts/ConstraintViolation"]),
+                    .examples([join_prefix(api_prefix, "/contexts/ConstraintViolation")]),
             )
             .property(
                 "@id",

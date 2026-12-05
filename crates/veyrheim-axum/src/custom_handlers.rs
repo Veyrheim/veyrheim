@@ -17,13 +17,15 @@ use veyrheim_core::{
     parse_sparse_fields,
 };
 use veyrheim_jsonld::{
-    SerializeOptions, serialize_collection_with_options, serialize_custom_dto,
+    serialize_collection_with_options, serialize_custom_dto_with_prefix,
     serialize_item_with_options,
 };
 
 use crate::handlers::{BoxHandlerFuture, RuntimeConfig, authenticate_request, run_hook};
 use crate::negotiation::{ExpectedContentType, check_accept, check_content_type};
-use crate::response::{created_jsonld_response, empty_response, finish_operation, jsonld_response};
+use crate::response::{
+    created_jsonld_response, empty_response, finish_operation_with_prefix, jsonld_response,
+};
 
 /// Builds the Axum [`MethodRouter`] for a `TypedWrite` (`POST` / `PUT` / `PATCH` with custom
 /// `input` and/or `output` DTO).
@@ -42,7 +44,7 @@ pub fn make_typed_write_route<R: ApiResource>(
             let runtime = runtime.clone();
             Box::pin(async move {
                 let link = runtime.hydra_link_header.clone();
-                finish_operation(
+                finish_operation_with_prefix(
                     handle_typed_write(
                         headers,
                         Some(&raw_id),
@@ -56,6 +58,7 @@ pub fn make_typed_write_route<R: ApiResource>(
                     .await,
                     metadata,
                     link.as_ref(),
+                    &runtime.api_prefix,
                 )
             }) as BoxHandlerFuture
         };
@@ -67,13 +70,14 @@ pub fn make_typed_write_route<R: ApiResource>(
             let runtime = runtime.clone();
             Box::pin(async move {
                 let link = runtime.hydra_link_header.clone();
-                finish_operation(
+                finish_operation_with_prefix(
                     handle_typed_write(
                         headers, None, &body, metadata, provider, processor, guards, &runtime,
                     )
                     .await,
                     metadata,
                     link.as_ref(),
+                    &runtime.api_prefix,
                 )
             }) as BoxHandlerFuture
         };
@@ -102,7 +106,7 @@ pub fn make_custom_route<R: ApiResource>(
         let runtime = runtime.clone();
         Box::pin(async move {
             let link = runtime.hydra_link_header.clone();
-            finish_operation(
+            finish_operation_with_prefix(
                 handle_custom(
                     headers,
                     &path_params,
@@ -119,6 +123,7 @@ pub fn make_custom_route<R: ApiResource>(
                 .await,
                 metadata,
                 link.as_ref(),
+                &runtime.api_prefix,
             )
         }) as BoxHandlerFuture
     };
@@ -393,13 +398,11 @@ async fn handle_custom_item_get<R: ApiResource>(
         .await;
     let query = QueryParams::parse(raw_query);
     let sparse_fields = parse_sparse_fields(&query, R::METADATA)?;
-    let options = SerializeOptions {
-        context_mode: runtime.context_mode,
-        operation_name: Some(metadata.name),
-        sparse_fields: sparse_fields.as_deref(),
-        hidden_properties: (!hidden.is_empty()).then_some(hidden.as_slice()),
-        max_depth: None,
-    };
+    let options = runtime.serialize_options(
+        metadata.name,
+        sparse_fields.as_deref(),
+        (!hidden.is_empty()).then_some(hidden.as_slice()),
+    );
     let payload = serialize_item_with_options(&item, &options)?;
     Ok(jsonld_response(metadata.status_code, &payload))
 }
@@ -450,13 +453,11 @@ async fn handle_custom_collection_get<R: ApiResource>(
         .security
         .hidden_properties(R::METADATA, None, user.as_ref())
         .await;
-    let options = SerializeOptions {
-        context_mode: runtime.context_mode,
-        operation_name: Some(metadata.name),
-        sparse_fields: sparse_fields.as_deref(),
-        hidden_properties: (!hidden.is_empty()).then_some(hidden.as_slice()),
-        max_depth: None,
-    };
+    let options = runtime.serialize_options(
+        metadata.name,
+        sparse_fields.as_deref(),
+        (!hidden.is_empty()).then_some(hidden.as_slice()),
+    );
     let payload =
         serialize_collection_with_options(&page, metadata.uri_template, &query, &options)?;
     Ok(jsonld_response(metadata.status_code, &payload))
@@ -526,13 +527,11 @@ async fn encode_typed_result<R: ApiResource>(
                 .security
                 .hidden_properties(R::METADATA, Some(&resource), user)
                 .await;
-            let options = SerializeOptions {
-                context_mode: runtime.context_mode,
-                operation_name: Some(metadata.name),
-                sparse_fields: None,
-                hidden_properties: (!hidden.is_empty()).then_some(hidden.as_slice()),
-                max_depth: None,
-            };
+            let options = runtime.serialize_options(
+                metadata.name,
+                None,
+                (!hidden.is_empty()).then_some(hidden.as_slice()),
+            );
             let payload = serialize_item_with_options(&resource, &options)?;
             if metadata.method == HttpMethod::Post {
                 Ok(created_jsonld_response(
@@ -545,7 +544,13 @@ async fn encode_typed_result<R: ApiResource>(
             }
         }
         Some(TypedResult::CustomDto(dto_val)) => {
-            let payload = serialize_custom_dto(R::METADATA, dto_val, runtime.context_mode);
+            let payload = serialize_custom_dto_with_prefix(
+                R::METADATA,
+                dto_val,
+                runtime.context_mode,
+                &runtime.api_prefix,
+                &runtime.hydra_docs_path,
+            );
             Ok(jsonld_response(metadata.status_code, &payload))
         }
         None => {

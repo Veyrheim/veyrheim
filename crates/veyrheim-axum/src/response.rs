@@ -7,7 +7,7 @@ use http::header::{CONTENT_LOCATION, CONTENT_TYPE, LINK, LOCATION};
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode as HttpStatusCode};
 use serde_json::Value;
 use veyrheim_core::{ApiError, CacheHeadersConfig, OperationMetadata, StatusCode};
-use veyrheim_jsonld::serialize_error;
+use veyrheim_jsonld::serialize_error_with_prefix;
 
 const JSONLD_CONTENT_TYPE_VALUE: &str = "application/ld+json; charset=utf-8";
 const HEADER_DEPRECATION: HeaderName = HeaderName::from_static("deprecation");
@@ -173,7 +173,13 @@ pub fn apply_operation_headers(resp: &mut Response, op: &OperationMetadata) {
 
 /// Converts an [`ApiError`] into a JSON-LD `hydra:Error` / `ConstraintViolation` HTTP response.
 pub fn error_response(error: &ApiError) -> Response {
-    let payload = serialize_error(error);
+    error_response_with_prefix(error, "")
+}
+
+/// Converts an [`ApiError`] into a JSON-LD `hydra:Error` / `ConstraintViolation` HTTP response
+/// whose `@context` and `@id` are prefixed with `api_prefix` (for example `"/api"`).
+pub fn error_response_with_prefix(error: &ApiError, api_prefix: &str) -> Response {
+    let payload = serialize_error_with_prefix(error, api_prefix);
     let bytes = serde_json::to_vec(&payload).unwrap_or_else(|_| {
         format!(
             r#"{{"@type":"hydra:Error","title":"{}","detail":"{}","status":{}}}"#,
@@ -194,9 +200,19 @@ pub fn error_response(error: &ApiError) -> Response {
 /// Converts a handler [`Result<Response, ApiError>`] into a final HTTP [`Response`], attaching the
 /// Hydra `Link` header on both success and error responses.
 pub fn finish(result: Result<Response, ApiError>, link_header: Option<&HeaderValue>) -> Response {
+    finish_with_prefix(result, link_header, "")
+}
+
+/// Converts a handler [`Result<Response, ApiError>`] into a final HTTP [`Response`] using
+/// `api_prefix` for error `@context` / `@id` IRIs.
+pub fn finish_with_prefix(
+    result: Result<Response, ApiError>,
+    link_header: Option<&HeaderValue>,
+    api_prefix: &str,
+) -> Response {
     let mut resp = match result {
         Ok(resp) => resp,
-        Err(err) => error_response(&err),
+        Err(err) => error_response_with_prefix(&err, api_prefix),
     };
     apply_hydra_link_header(&mut resp, link_header);
     resp
@@ -209,12 +225,23 @@ pub fn finish_operation(
     op: &OperationMetadata,
     link_header: Option<&HeaderValue>,
 ) -> Response {
+    finish_operation_with_prefix(result, op, link_header, "")
+}
+
+/// Finalizes a resource operation handler result using `api_prefix` for error `@context` / `@id`
+/// IRIs.
+pub fn finish_operation_with_prefix(
+    result: Result<Response, ApiError>,
+    op: &OperationMetadata,
+    link_header: Option<&HeaderValue>,
+    api_prefix: &str,
+) -> Response {
     let mut resp = match result {
         Ok(mut resp) => {
             apply_operation_headers(&mut resp, op);
             resp
         }
-        Err(err) => error_response(&err),
+        Err(err) => error_response_with_prefix(&err, api_prefix),
     };
     apply_hydra_link_header(&mut resp, link_header);
     resp

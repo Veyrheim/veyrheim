@@ -25,7 +25,7 @@ use veyrheim_core::{
     ApiError, ApiResource, BoxFuture, ErasedProcessor, HttpMethod, MercureMetadata, ProcessContext,
     Processor,
 };
-use veyrheim_jsonld::{ContextMode, serialize_item};
+use veyrheim_jsonld::{ContextMode, SerializeOptions, serialize_item_with_options};
 
 /// RFC 8288 `Link` relation name for Mercure hub discovery.
 pub const MERCURE_LINK_REL: &str = "mercure";
@@ -334,6 +334,10 @@ pub struct MercureOptions {
     pub extra_topics: Vec<String>,
     /// JSON-LD `@context` mode used when serializing update payloads.
     pub context_mode: ContextMode,
+    /// Optional API route prefix (for example `"/api"`) prepended to `/contexts/{ShortName}`.
+    pub api_prefix: String,
+    /// Optional Hydra documentation path used when `context_mode` is `Inline`.
+    pub docs_jsonld_path: Option<String>,
     /// When `true`, publishing failures are logged via `tracing::warn!` without failing the HTTP
     /// write response. Defaults to `false` (surfaces hub errors).
     pub fail_open: bool,
@@ -347,6 +351,8 @@ impl Default for MercureOptions {
             include_collection: true,
             extra_topics: Vec::new(),
             context_mode: ContextMode::External,
+            api_prefix: String::new(),
+            docs_jsonld_path: None,
             fail_open: false,
         }
     }
@@ -513,7 +519,15 @@ fn build_update_for_result<R: ApiResource>(
         (iri.clone(), json!({ "@id": iri }))
     } else if let Some(saved) = result {
         let iri = saved.iri();
-        let value = serialize_item(saved, options.context_mode)?;
+        let value = serialize_item_with_options(
+            saved,
+            &SerializeOptions {
+                context_mode: options.context_mode,
+                api_prefix: &options.api_prefix,
+                docs_jsonld_path: options.docs_jsonld_path.as_deref(),
+                ..SerializeOptions::default()
+            },
+        )?;
         (iri, value)
     } else {
         return Ok(None);

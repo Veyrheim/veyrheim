@@ -18,15 +18,15 @@ use veyrheim_core::{
 };
 use veyrheim_jsonld::{
     ContextMode, HydraDocInfo, build_api_documentation,
-    build_constraint_violation_context_document, build_entrypoint,
+    build_constraint_violation_context_document, build_entrypoint_at,
     build_entrypoint_context_document, build_error_context_document, build_hydra_link_header,
-    build_resource_context_document,
+    build_resource_context_document, join_prefix, normalize_prefix,
 };
 
 use crate::decorate::DecoratorRegistry;
 use crate::handlers::{RuntimeConfig, mount_resource_operations};
 use crate::negotiation::{NegotiationConfig, check_accept};
-use crate::response::{finish, jsonld_bytes_response};
+use crate::response::{finish_with_prefix, jsonld_bytes_response};
 
 struct GlobalProcessorHooks {
     #[cfg(feature = "cache")]
@@ -105,6 +105,7 @@ pub struct App {
     hooks: HookRegistry,
     negotiation: NegotiationConfig,
     context_mode: ContextMode,
+    api_prefix: String,
     default_cache_headers: Option<CacheHeadersConfig>,
     #[cfg(feature = "cache")]
     cache_purger: Option<Arc<dyn veyrheim_cache::ErasedCachePurger>>,
@@ -115,6 +116,7 @@ pub struct App {
     #[cfg(feature = "mercure")]
     mercure_publisher: Option<Arc<dyn veyrheim_mercure::ErasedMercurePublisher>>,
     entrypoint_path: Option<String>,
+    entrypoint_disabled: bool,
     hydra_docs_path: Option<String>,
     hydra_docs_info: Option<HydraDocInfo>,
     #[cfg(feature = "openapi")]
@@ -146,6 +148,7 @@ impl App {
             hooks: HookRegistry::new(),
             negotiation: NegotiationConfig::default(),
             context_mode: ContextMode::default(),
+            api_prefix: String::new(),
             default_cache_headers: None,
             #[cfg(feature = "cache")]
             cache_purger: None,
@@ -155,7 +158,8 @@ impl App {
             mercure_base_url: None,
             #[cfg(feature = "mercure")]
             mercure_publisher: None,
-            entrypoint_path: Some("/".to_owned()),
+            entrypoint_path: None,
+            entrypoint_disabled: false,
             hydra_docs_path: None,
             hydra_docs_info: None,
             #[cfg(feature = "openapi")]
@@ -285,7 +289,7 @@ impl App {
             |registry, decorators, global_hooks, runtime, routes| {
                 let mut resolved = R::resolve_operations(registry)?;
                 decorators.apply(&mut resolved);
-                apply_global_processor_hooks(&mut resolved, global_hooks, runtime.context_mode);
+                apply_global_processor_hooks(&mut resolved, global_hooks, runtime);
                 mount_resource_operations(resolved, runtime, routes);
                 Ok(())
             },
@@ -369,17 +373,35 @@ impl App {
         self
     }
 
-    /// Overrides the HTTP path where the Hydra Entrypoint is served (defaults to `"/"`).
+    /// Configures a route prefix (for example `"/api"`) applied to all framework-managed API
+    /// endpoints: Hydra Entrypoint (`GET /api`), standalone `@context` documents
+    /// (`/api/contexts/*`), Hydra API documentation (`/api/docs.jsonld` + `Link` header),
+    /// OpenAPI & documentation UIs (`/api/docs`, `/api/docs.json`, `/api/redoc`, `/api/scalar`),
+    /// JSON Schemas (`/api/schemas/*.json`), and JSON-LD `@context` references in responses.
+    ///
+    /// Freeing `"/"` lets you mount a web landing page or frontend shell alongside the API.
+    /// Resource `#[api(path = "/api/...")]` declarations should include the same prefix so
+    /// compile-time `Iri<T>` parsing and serialization match the mounted routes.
     #[must_use]
-    pub fn entrypoint_path(mut self, path: impl Into<String>) -> Self {
-        self.entrypoint_path = Some(path.into());
+    pub fn prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.api_prefix = normalize_prefix(&prefix.into());
         self
     }
 
-    /// Disables automatic mounting of the Hydra Entrypoint route (`GET /`).
+    /// Overrides the HTTP path where the Hydra Entrypoint is served (defaults to `"/"`, or the
+    /// configured [`App::prefix`] when set).
+    #[must_use]
+    pub fn entrypoint_path(mut self, path: impl Into<String>) -> Self {
+        self.entrypoint_path = Some(path.into());
+        self.entrypoint_disabled = false;
+        self
+    }
+
+    /// Disables automatic mounting of the Hydra Entrypoint route.
     #[must_use]
     pub fn disable_entrypoint(mut self) -> Self {
         self.entrypoint_path = None;
+        self.entrypoint_disabled = true;
         self
     }
 
@@ -439,8 +461,10 @@ impl App {
     /// Returns [`BuildError::MissingBindings`] listing **every** unregistered provider or
     /// processor referenced by any operation.
     pub fn build(mut self) -> Result<BuiltApp, BuildError> {
+        let resolved_entrypoint = self.resolve_entrypoint_path();
         let hydra_docs_path = self.resolve_hydra_docs_path();
-        let hydra_doc_info = self.resolve_hydra_doc_info(&hydra_docs_path);
+        let hydra_doc_info =
+            self.resolve_hydra_doc_info(&hydra_docs_path, resolved_entrypoint.as_deref());
         let hydra_link_header =
             HeaderValue::from_str(&build_hydra_link_header(&hydra_docs_path)).ok();
         #[cfg(feature = "mercure")]
@@ -453,6 +477,8 @@ impl App {
         let runtime = RuntimeConfig {
             negotiation: self.negotiation,
             context_mode: self.context_mode,
+            api_prefix: Arc::from(self.api_prefix.as_str()),
+            hydra_docs_path: Arc::from(hydra_docs_path.as_str()),
             hydra_link_header,
             mercure_link_header,
             default_cache_headers: self.default_cache_headers,
@@ -500,7 +526,8 @@ impl App {
         router = mount_hydra_routes(
             router,
             &self.resources,
-            self.entrypoint_path.as_deref(),
+            &self.api_prefix,
+            resolved_entrypoint.as_deref(),
             &hydra_docs_path,
             &hydra_docs,
             &occupied_paths,
@@ -509,7 +536,8 @@ impl App {
 
         #[cfg(feature = "openapi")]
         let openapi = {
-            let (updated_router, spec) = self.mount_openapi_and_schemas(router, &runtime);
+            let (updated_router, spec) =
+                self.mount_openapi_and_schemas(router, resolved_entrypoint.as_deref(), &runtime);
             router = updated_router;
             spec
         };
@@ -523,27 +551,44 @@ impl App {
         })
     }
 
+    fn resolve_entrypoint_path(&self) -> Option<String> {
+        if self.entrypoint_disabled {
+            return None;
+        }
+        Some(match &self.entrypoint_path {
+            Some(explicit) => join_prefix(&self.api_prefix, explicit),
+            None => join_prefix(&self.api_prefix, "/"),
+        })
+    }
+
     fn resolve_hydra_docs_path(&self) -> String {
         if let Some(explicit) = &self.hydra_docs_path {
-            return explicit.clone();
+            return join_prefix(&self.api_prefix, explicit);
         }
         #[cfg(feature = "openapi")]
         if let Some(docs_path) = &self.docs_path {
-            let trimmed = docs_path.trim_end_matches('/');
-            let base = if trimmed.is_empty() { "/docs" } else { trimmed };
+            let prefixed = join_prefix(&self.api_prefix, docs_path);
+            let trimmed = prefixed.trim_end_matches('/');
+            let base = if trimmed.is_empty() {
+                join_prefix(&self.api_prefix, "/docs")
+            } else {
+                trimmed.to_owned()
+            };
             return format!("{base}.jsonld");
         }
-        "/docs.jsonld".to_owned()
+        join_prefix(&self.api_prefix, "/docs.jsonld")
     }
 
-    fn resolve_hydra_doc_info(&self, hydra_docs_path: &str) -> HydraDocInfo {
+    fn resolve_hydra_doc_info(
+        &self,
+        hydra_docs_path: &str,
+        entrypoint_path: Option<&str>,
+    ) -> HydraDocInfo {
         if let Some(explicit) = &self.hydra_docs_info {
             return explicit.clone();
         }
-        let entrypoint = self
-            .entrypoint_path
-            .clone()
-            .unwrap_or_else(|| "/".to_owned());
+        let entrypoint =
+            entrypoint_path.map_or_else(|| join_prefix(&self.api_prefix, "/"), ToOwned::to_owned);
 
         #[cfg(feature = "openapi")]
         {
@@ -565,9 +610,10 @@ impl App {
     fn mount_openapi_and_schemas(
         &self,
         mut router: Router,
+        entrypoint_path: Option<&str>,
         runtime: &RuntimeConfig,
     ) -> (Router, Option<veyrheim_openapi::utoipa::openapi::OpenApi>) {
-        router = mount_json_schema_routes(router, &self.resources, runtime);
+        router = mount_json_schema_routes(router, &self.resources, &self.api_prefix, runtime);
 
         let needs_spec = self.docs_path.is_some() || self.has_redoc() || self.has_scalar();
 
@@ -575,25 +621,40 @@ impl App {
             return (router, None);
         }
 
-        let spec = veyrheim_openapi::build_openapi(&self.openapi_info, &self.resources);
+        let mut openapi_info = self.openapi_info.clone();
+        if openapi_info.api_prefix.is_empty() && !self.api_prefix.is_empty() {
+            openapi_info = openapi_info.with_api_prefix(&self.api_prefix);
+        }
+        if let Some(entry) = entrypoint_path {
+            openapi_info = openapi_info.with_entrypoint_path(entry);
+        }
+
+        let spec = veyrheim_openapi::build_openapi(&openapi_info, &self.resources);
 
         if let Some(docs_path) = &self.docs_path {
-            let trimmed = docs_path.trim_end_matches('/');
-            let ui_path = if trimmed.is_empty() { "/docs" } else { trimmed };
+            let prefixed = join_prefix(&self.api_prefix, docs_path);
+            let trimmed = prefixed.trim_end_matches('/');
+            let ui_path = if trimmed.is_empty() {
+                join_prefix(&self.api_prefix, "/docs")
+            } else {
+                trimmed.to_owned()
+            };
             let spec_path = format!("{ui_path}.json");
-            router = mount_openapi_routes(router, ui_path, &spec_path, &spec);
+            router = mount_openapi_routes(router, &ui_path, &spec_path, &spec);
         }
 
         #[cfg(feature = "redoc")]
         if let Some(redoc_path) = &self.redoc_path {
             use utoipa_redoc::{Redoc, Servable};
-            router = router.merge(Redoc::with_url(redoc_path.clone(), spec.clone()));
+            let path = join_prefix(&self.api_prefix, redoc_path);
+            router = router.merge(Redoc::with_url(path, spec.clone()));
         }
 
         #[cfg(feature = "scalar")]
         if let Some(scalar_path) = &self.scalar_path {
             use utoipa_scalar::{Scalar, Servable};
-            router = router.merge(Scalar::with_url(scalar_path.clone(), spec.clone()));
+            let path = join_prefix(&self.api_prefix, scalar_path);
+            router = router.merge(Scalar::with_url(path, spec.clone()));
         }
 
         (router, Some(spec))
@@ -629,10 +690,10 @@ impl App {
 fn apply_global_processor_hooks<R: ApiResource>(
     resolved: &mut veyrheim_core::ResolvedResourceOperations<R>,
     hooks: &GlobalProcessorHooks,
-    context_mode: ContextMode,
+    runtime: &RuntimeConfig,
 ) {
     #[cfg(not(any(feature = "cache", feature = "mercure")))]
-    let _ = (resolved, hooks, context_mode);
+    let _ = (resolved, hooks, runtime);
 
     #[cfg(any(feature = "cache", feature = "mercure"))]
     for op in &mut resolved.operations {
@@ -672,7 +733,9 @@ fn apply_global_processor_hooks<R: ApiResource>(
         {
             let mut options = veyrheim_mercure::MercureOptions::from_metadata(meta);
             options.base_url.clone_from(&hooks.mercure_base_url);
-            options.context_mode = context_mode;
+            options.context_mode = runtime.context_mode;
+            options.api_prefix = runtime.api_prefix.to_string();
+            options.docs_jsonld_path = Some(runtime.hydra_docs_path.to_string());
             let inner = Arc::clone(processor_slot);
             *processor_slot = Arc::new(veyrheim_mercure::ErasedMercureDecorator::new(
                 inner,
@@ -682,47 +745,50 @@ fn apply_global_processor_hooks<R: ApiResource>(
         }
 
         #[cfg(not(feature = "mercure"))]
-        let _ = context_mode;
+        let _ = runtime;
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mount_hydra_routes(
     mut router: Router,
     resources: &[&'static ResourceMetadata],
+    api_prefix: &str,
     entrypoint_path: Option<&str>,
     hydra_docs_path: &str,
     hydra_docs: &Value,
     occupied_paths: &[String],
     runtime: &RuntimeConfig,
 ) -> Router {
+    let entrypoint_ctx = join_prefix(api_prefix, "/contexts/Entrypoint");
     if let Some(entry_path) = entrypoint_path
         && !occupied_paths.iter().any(|p| p == entry_path)
     {
-        let doc = build_entrypoint(resources);
+        let doc = build_entrypoint_at(resources, entry_path, &entrypoint_ctx);
         router = mount_static_jsonld(router, entry_path, &doc, runtime);
     }
 
     router = mount_static_jsonld(
         router,
-        "/contexts/Entrypoint",
+        &entrypoint_ctx,
         &build_entrypoint_context_document(resources, hydra_docs_path),
         runtime,
     );
     router = mount_static_jsonld(
         router,
-        "/contexts/Error",
+        &join_prefix(api_prefix, "/contexts/Error"),
         &build_error_context_document(hydra_docs_path),
         runtime,
     );
     router = mount_static_jsonld(
         router,
-        "/contexts/ConstraintViolation",
+        &join_prefix(api_prefix, "/contexts/ConstraintViolation"),
         &build_constraint_violation_context_document(hydra_docs_path),
         runtime,
     );
 
     for resource in resources {
-        let path = format!("/contexts/{}", resource.short_name);
+        let path = join_prefix(api_prefix, &format!("/contexts/{}", resource.short_name));
         let doc = build_resource_context_document(resource, hydra_docs_path);
         router = mount_static_jsonld(router, &path, &doc, runtime);
     }
@@ -738,16 +804,18 @@ fn mount_static_jsonld(router: Router, path: &str, doc: &Value, runtime: &Runtim
     let bytes: Arc<[u8]> = Arc::from(serde_json::to_vec(doc).unwrap_or_else(|_| b"{}".to_vec()));
     let negotiation = runtime.negotiation;
     let link_header = runtime.hydra_link_header.clone();
+    let api_prefix = Arc::clone(&runtime.api_prefix);
 
     router.route(
         path,
         get(move |headers: HeaderMap| {
             let bytes = Arc::clone(&bytes);
             let link_header = link_header.clone();
+            let api_prefix = Arc::clone(&api_prefix);
             async move {
                 let res = check_accept(&headers, negotiation)
                     .map(|()| jsonld_bytes_response(StatusCode::OK, bytes.to_vec()));
-                finish(res, link_header.as_ref())
+                finish_with_prefix(res, link_header.as_ref(), &api_prefix)
             }
         }),
     )
@@ -757,29 +825,33 @@ fn mount_static_jsonld(router: Router, path: &str, doc: &Value, runtime: &Runtim
 fn mount_json_schema_routes(
     mut router: Router,
     resources: &[&'static ResourceMetadata],
+    api_prefix: &str,
     runtime: &RuntimeConfig,
 ) -> Router {
     use veyrheim_openapi::{
-        SchemaTarget, build_constraint_violation_json_schema, build_hydra_error_json_schema,
-        build_resource_json_schema,
+        SchemaTarget, build_constraint_violation_json_schema_with_prefix,
+        build_hydra_error_json_schema_with_prefix, build_resource_json_schema_with_prefix,
     };
 
     for resource in resources {
-        let path = format!("/schemas/{}.json", resource.short_name);
-        let doc = build_resource_json_schema(resource, SchemaTarget::Item);
+        let path = join_prefix(
+            api_prefix,
+            &format!("/schemas/{}.json", resource.short_name),
+        );
+        let doc = build_resource_json_schema_with_prefix(resource, SchemaTarget::Item, api_prefix);
         router = mount_static_schema_json(router, &path, &doc, runtime);
     }
 
     router = mount_static_schema_json(
         router,
-        "/schemas/HydraError.json",
-        &build_hydra_error_json_schema(),
+        &join_prefix(api_prefix, "/schemas/HydraError.json"),
+        &build_hydra_error_json_schema_with_prefix(api_prefix),
         runtime,
     );
     router = mount_static_schema_json(
         router,
-        "/schemas/ConstraintViolation.json",
-        &build_constraint_violation_json_schema(),
+        &join_prefix(api_prefix, "/schemas/ConstraintViolation.json"),
+        &build_constraint_violation_json_schema_with_prefix(api_prefix),
         runtime,
     );
 

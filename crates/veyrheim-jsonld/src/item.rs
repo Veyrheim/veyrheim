@@ -3,13 +3,19 @@
 use serde_json::{Map, Value};
 use veyrheim_core::{ApiError, ApiResource};
 
-use crate::context::{ContextMode, build_resource_context, build_resource_type};
+use crate::context::{
+    ContextMode, build_resource_context_with_prefix, build_resource_type, join_prefix,
+};
 
 /// Options controlling JSON-LD item and collection serialization.
 #[derive(Debug, Default, Clone)]
 pub struct SerializeOptions<'a> {
     /// `@context` emission mode (`External` or `Inline`).
     pub context_mode: ContextMode,
+    /// Optional API route prefix (for example `"/api"`) prepended to `/contexts/{ShortName}`.
+    pub api_prefix: &'a str,
+    /// Optional Hydra documentation path (defaults to `"{api_prefix}/docs.jsonld"`).
+    pub docs_jsonld_path: Option<&'a str>,
     /// Active operation name (used to select per-operation normalization groups).
     pub operation_name: Option<&'a str>,
     /// Optional sparse fieldset whitelist (`?properties[]=...`).
@@ -27,6 +33,18 @@ pub fn serialize_custom_dto(
     value: Value,
     context_mode: ContextMode,
 ) -> Value {
+    serialize_custom_dto_with_prefix(metadata, value, context_mode, "", "/docs.jsonld")
+}
+
+/// Wraps a custom per-operation output DTO JSON value using an explicit API route prefix and
+/// Hydra documentation path.
+pub fn serialize_custom_dto_with_prefix(
+    metadata: &veyrheim_core::ResourceMetadata,
+    value: Value,
+    context_mode: ContextMode,
+    api_prefix: &str,
+    docs_jsonld_path: &str,
+) -> Value {
     let Value::Object(fields) = value else {
         return value;
     };
@@ -36,7 +54,7 @@ pub fn serialize_custom_dto(
     let mut obj = Map::with_capacity(fields.len() + 2);
     obj.insert(
         "@context".to_owned(),
-        build_resource_context(metadata, context_mode),
+        build_resource_context_with_prefix(metadata, context_mode, api_prefix, docs_jsonld_path),
     );
     if !fields.contains_key("@type") {
         obj.insert("@type".to_owned(), build_resource_type(metadata));
@@ -77,10 +95,19 @@ pub fn serialize_item_with_options<R: ApiResource>(
     resource: &R,
     options: &SerializeOptions<'_>,
 ) -> Result<Value, ApiError> {
+    let docs_path = options.docs_jsonld_path.map_or_else(
+        || join_prefix(options.api_prefix, "/docs.jsonld"),
+        str::to_owned,
+    );
     let mut obj = Map::new();
     obj.insert(
         "@context".to_owned(),
-        build_resource_context(R::METADATA, options.context_mode),
+        build_resource_context_with_prefix(
+            R::METADATA,
+            options.context_mode,
+            options.api_prefix,
+            &docs_path,
+        ),
     );
     insert_item_body(resource, options, &mut obj)?;
     Ok(Value::Object(obj))
