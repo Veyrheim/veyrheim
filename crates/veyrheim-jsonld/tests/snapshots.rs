@@ -57,7 +57,6 @@ impl ApiResource for SampleAuthor {
         property_filter_enabled: false,
         max_depth: Some(1),
         security: None,
-        mercure: None,
         cache_headers: None,
     };
 
@@ -189,7 +188,6 @@ impl ApiResource for SampleBook {
         property_filter_enabled: true,
         max_depth: None,
         security: None,
-        mercure: None,
         cache_headers: None,
     };
 

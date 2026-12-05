@@ -69,7 +69,7 @@ pub enum Vote {
 
 /// Custom authorization voter consulted by [`SecurityEvaluator`] for `is_granted('ATTR')` rules.
 ///
-/// Analogous to Symfony's `VoterInterface`. Implementors can write plain `async fn vote(...)`.
+/// Implementors can write plain `async fn vote(...)`.
 pub trait SecurityVoter: Send + Sync + 'static {
     /// Returns `true` if this voter participates in decisions for `(attribute, resource_type)`.
     fn supports(&self, attribute: &str, resource_type: &'static str) -> bool;

@@ -2,7 +2,6 @@ msrv = "1.94"
 doc-valid-idents = [
     "JSON-LD",
     "OpenAPI",
-    "SeaORM",
     "ReDoc",
     "GraphQL",
     "TypeScript",

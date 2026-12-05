@@ -4,7 +4,7 @@ use chrono::Utc;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, DatabaseConnection};
 use uuid::Uuid;
-use veyrheim::seaorm::{SeaOrmResultExt, ensure_iri_exists};
+use veyrheim::orm::{OrmResultExt, ensure_iri_exists};
 use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
 use crate::book;

@@ -41,7 +41,7 @@ pub struct Book {
 }
 ```
 
-`#[derive(ApiResource)]` generates `BookFilterable` and `BookFilters`. Inside your SeaORM
+`#[derive(ApiResource)]` generates `BookFilterable` and `BookFilters`. Inside your ORM
 provider, map `BookFilterable` with an **exhaustive `match`**:
 
 ```rust title="src/book/mapper/mod.rs"
@@ -67,7 +67,7 @@ with `400 Bad Request` as a `hydra:Error` **before** your provider is called.
 
 - **`Iri<T>`** serializes as `"/api/authors/<uuid-v7>"` and route-validates incoming write
   payloads (`400` on malformed or foreign IRIs such as `"/api/books/<uuid>"`). Verify database
-  existence explicitly inside processors via `veyrheim::seaorm::ensure_iri_exists` (returning
+  existence explicitly inside processors via `veyrheim::orm::ensure_iri_exists` (returning
   `422 ConstraintViolation`).
 - **`Embedded<T>`** lets providers choose between `Embedded::loaded(resource)` (serialized inline)
   and `Embedded::reference(iri)` (serialized as an IRI string). Set `#[api(max_depth = 1)]` to

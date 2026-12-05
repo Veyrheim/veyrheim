@@ -4,7 +4,7 @@
 //!
 //! - `veyrheim new` — scaffold a new Veyrheim Edition 2024 project (`scaffold_project`).
 //! - `veyrheim make:resource` — generate a pure API resource contract plus explicit provider and
-//!   processor skeletons (with optional `--seaorm` entity/mapper/query helpers)
+//!   processor skeletons (with optional `--orm` entity/mapper/query helpers)
 //!   (`scaffold_resource`).
 //! - `veyrheim generate:ts` — generate TypeScript interfaces and a typed JSON-LD / Hydra `fetch`
 //!   client from an OpenAPI 3.1 JSON document (`ts_codegen`).

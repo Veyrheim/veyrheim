@@ -23,7 +23,6 @@ use sea_orm::{
 };
 use uuid::Uuid;
 use veyrheim::cache::{CachePurger, InMemoryCachePurger};
-use veyrheim::mercure::MercurePublisher;
 use veyrheim::openapi::OpenApiInfo;
 use veyrheim::{App, BuildError, BuiltApp};
 
@@ -213,25 +212,21 @@ pub fn build_app_with_jwt_secret(
         .build()
 }
 
-/// Builds the bookstore [`BuiltApp`] with explicit Mercure publishing and HTTP cache purger
-/// backends (for example `HttpMercurePublisher` and `VarnishBanPurger`).
+/// Builds the bookstore [`BuiltApp`] with an explicit HTTP cache purger backend (for example
+/// `VarnishBanPurger`).
 ///
 /// # Errors
 ///
 /// Returns [`BuildError`] if any required provider, processor, or shared state is missing.
-pub fn build_app_with_realtime<M, C>(
+pub fn build_app_with_cache_purger<C>(
     db: &DatabaseConnection,
     jwt_secret: impl Into<String>,
-    mercure_hub_url: impl Into<String>,
-    mercure_publisher: M,
     cache_purger: C,
 ) -> Result<BuiltApp, BuildError>
 where
-    M: MercurePublisher,
     C: CachePurger,
 {
     base_app_builder(db, jwt_secret)
-        .mercure(mercure_hub_url, mercure_publisher)
         .cache_purger(cache_purger)
         .build()
 }
@@ -249,7 +244,7 @@ fn base_app_builder(db: &DatabaseConnection, jwt_secret: impl Into<String>) -> A
         .resource::<FeaturedQuote>()
         .openapi_info(
             OpenApiInfo::new("Bookstore API", VERSION)
-                .with_description("Reference JSON-LD / Hydra API built with Veyrheim and SeaORM.")
+                .with_description("Reference JSON-LD / Hydra API built with Veyrheim.")
                 .with_bearer_jwt_auth("bearerAuth"),
         )
         .docs("/docs")

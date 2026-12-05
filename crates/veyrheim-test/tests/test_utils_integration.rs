@@ -4,8 +4,8 @@
 use garde::Validate;
 use serde_json::json;
 use uuid::Uuid;
-use veyrheim_axum::App;
 use veyrheim_core::{ApiError, AuthRequest, Authenticator, Principal};
+use veyrheim_http::App;
 use veyrheim_macros::ApiResource;
 use veyrheim_test::{InMemoryStore, StaticFixtureProvider, TestClient};
 

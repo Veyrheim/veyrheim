@@ -1,10 +1,10 @@
 //! Testing utilities, JSON-LD/Hydra assertions, and in-memory fakes for **Veyrheim**.
 //!
-//! Inspired by PHP API Platform's `ApiTestCase`, `veyrheim-test` lets you test full JSON-LD /
-//! Hydra APIs in-process without spinning up a database or network socket:
+//! `veyrheim-test` lets you test full JSON-LD / Hydra APIs in-process without spinning up a
+//! database or network socket:
 //!
 //! - [`TestClient`] & [`TestResponse`] — ergonomic JSON-LD / Merge Patch request builder and
-//!   chainable assertions wrapping an `axum::Router` or [`veyrheim_axum::BuiltApp`].
+//!   chainable assertions wrapping an HTTP router or [`veyrheim_http::BuiltApp`].
 //! - JSON-LD, Hydra, and JSON Schema Draft 2020-12 assertions ([`assert_json_contains`],
 //!   [`assert_matches_resource_schema`], [`assert_matches_collection_schema`],
 //!   [`assert_hydra_collection`], [`assert_hydra_view`], [`assert_hydra_error`],

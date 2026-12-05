@@ -1,7 +1,7 @@
 //! Delete processor for [`Author`].
 
 use sea_orm::{DatabaseConnection, EntityTrait};
-use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::orm::OrmResultExt;
 use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
 use crate::author::{Author, entity};

@@ -36,9 +36,9 @@ pub enum Command {
         /// Name of the starter resource (defaults to `Item`).
         #[arg(long, default_value = "Item")]
         resource: String,
-        /// Include SeaORM entity, mapper, and SQLite bootstrap boilerplate.
+        /// Include ORM entity, mapper, and SQLite bootstrap boilerplate.
         #[arg(long)]
-        seaorm: bool,
+        orm: bool,
         /// Default HTTP listening port in `src/main.rs`.
         #[arg(long, default_value_t = 3000)]
         port: u16,
@@ -67,9 +67,9 @@ pub enum Command {
         /// Comma-separated field definitions (`title:String,pages:i32,summary:Option<String>`).
         #[arg(long)]
         fields: Option<String>,
-        /// Generate SeaORM entity, mapper, and `veyrheim::seaorm` provider/processor skeletons.
+        /// Generate ORM entity, mapper, and `veyrheim::orm` provider/processor skeletons.
         #[arg(long)]
-        seaorm: bool,
+        orm: bool,
         /// Overwrite existing files if present.
         #[arg(long)]
         force: bool,
@@ -104,10 +104,10 @@ pub async fn execute(cli: Cli) -> Result<String> {
             name,
             dir,
             resource,
-            seaorm,
+            orm,
             port,
             force,
-        } => run_new(&name, dir, resource, seaorm, port, force),
+        } => run_new(&name, dir, resource, orm, port, force),
         Command::MakeResource {
             name,
             path,
@@ -115,18 +115,9 @@ pub async fn execute(cli: Cli) -> Result<String> {
             id_type,
             operations,
             fields,
-            seaorm,
+            orm,
             force,
-        } => run_make_resource(
-            name,
-            path,
-            dir,
-            &id_type,
-            &operations,
-            fields,
-            seaorm,
-            force,
-        ),
+        } => run_make_resource(name, path, dir, &id_type, &operations, fields, orm, force),
         Command::GenerateTs {
             input,
             output,
@@ -140,7 +131,7 @@ fn run_new(
     name: &str,
     dir: Option<PathBuf>,
     resource: String,
-    seaorm: bool,
+    orm: bool,
     port: u16,
     force: bool,
 ) -> Result<String> {
@@ -149,7 +140,7 @@ fn run_new(
         name: name.to_owned(),
         destination: destination.clone(),
         resource,
-        seaorm,
+        orm,
         port,
         force,
     })?;
@@ -170,7 +161,7 @@ fn run_make_resource(
     id_type: &str,
     operations: &str,
     fields: Option<String>,
-    seaorm: bool,
+    orm: bool,
     force: bool,
 ) -> Result<String> {
     let id_type = IdType::parse(id_type)?;
@@ -188,11 +179,11 @@ fn run_make_resource(
         id_type,
         operations,
         fields,
-        seaorm,
+        orm,
         force,
     })?;
-    let state_hint = if seaorm {
-        "  // Ensure `.state(db)` (sea_orm::DatabaseConnection) is registered on App".to_owned()
+    let state_hint = if orm {
+        "  // Ensure `.state(db)` (DatabaseConnection) is registered on App".to_owned()
     } else {
         format!("  .state({snake}::store::{pascal}Store::default())")
     };

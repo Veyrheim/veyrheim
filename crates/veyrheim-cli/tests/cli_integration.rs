@@ -93,7 +93,7 @@ fn make_resource_generates_clean_in_memory_slice() {
         operations: OperationKind::ALL.to_vec(),
         fields: FieldSpec::parse_csv("title:String,body:String,summary:Option<String>")
             .expect("parse fields"),
-        seaorm: false,
+        orm: false,
         force: false,
     })
     .expect("generate files");
@@ -128,8 +128,8 @@ fn make_resource_generates_clean_in_memory_slice() {
 }
 
 #[test]
-fn make_resource_generates_seaorm_slice_with_entity_and_mapper() {
-    let tmp = unique_temp_dir("seaorm-res");
+fn make_resource_generates_orm_slice_with_entity_and_mapper() {
+    let tmp = unique_temp_dir("orm-res");
     let written = create_resource(&MakeResourceOptions {
         name: "Category".to_owned(),
         path: None,
@@ -137,10 +137,10 @@ fn make_resource_generates_seaorm_slice_with_entity_and_mapper() {
         id_type: IdType::Uuid,
         operations: OperationKind::parse_csv("get,get_collection,post,delete").expect("parse ops"),
         fields: FieldSpec::parse_csv("name:String,description:Option<String>").expect("fields"),
-        seaorm: true,
+        orm: true,
         force: false,
     })
-    .expect("create seaorm resource");
+    .expect("create orm resource");
 
     assert!(tmp.join("category/mod.rs").exists());
     assert!(tmp.join("category/entity/mod.rs").exists());
@@ -162,7 +162,7 @@ fn make_resource_generates_seaorm_slice_with_entity_and_mapper() {
         id_type: IdType::Uuid,
         operations: vec![OperationKind::Get],
         fields: Vec::new(),
-        seaorm: true,
+        orm: true,
         force: false,
     })
     .unwrap_err();
@@ -180,7 +180,7 @@ fn new_project_scaffolds_complete_project_tree() {
         name: "AcmeApi".to_owned(),
         destination: project_dir.clone(),
         resource: "Widget".to_owned(),
-        seaorm: true,
+        orm: true,
         port: 4000,
         force: false,
     })
@@ -197,7 +197,7 @@ fn new_project_scaffolds_complete_project_tree() {
     let cargo_toml = fs::read_to_string(project_dir.join("Cargo.toml")).expect("read Cargo.toml");
     assert!(cargo_toml.contains("name = \"acme-api\""));
     assert!(cargo_toml.contains("edition = \"2024\""));
-    assert!(cargo_toml.contains("sea-orm"));
+    assert!(cargo_toml.contains("\"orm\""));
 
     let main_rs = fs::read_to_string(project_dir.join("src/main.rs")).expect("read main.rs");
     assert!(main_rs.contains("127.0.0.1:4000"));

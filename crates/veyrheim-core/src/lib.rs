@@ -55,9 +55,9 @@ pub use hooks::{
     LifecycleHook, MessageDispatcher,
 };
 pub use metadata::{
-    CacheHeadersConfig, FilterKind, FilterMetadata, HttpMethod, MercureMetadata, OperationKind,
-    OperationMetadata, PaginationConfig, PropertyMetadata, PropertyType, RelationKind,
-    ResourceMetadata, UriVariableMetadata,
+    CacheHeadersConfig, FilterKind, FilterMetadata, HttpMethod, OperationKind, OperationMetadata,
+    PaginationConfig, PropertyMetadata, PropertyType, RelationKind, ResourceMetadata,
+    UriVariableMetadata,
 };
 pub use pagination::{Page, PageMode, PaginationInput};
 pub use patch::PatchField;

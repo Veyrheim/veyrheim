@@ -52,7 +52,7 @@ Regardless of the choice below, **Veyrheim NEVER emits or expects plain non-JSON
 
 JSON-LD allows `@context` to be either an external IRI reference or an inline object:
 
-1. **External reference (API Platform 4 default, target default from Phase 3 onward):**
+1. **External reference (default from Phase 3 onward):**
    - Item and collection responses emit `"@context": "/contexts/Book"`.
    - `GET /contexts/{ShortName}` serves the generated JSON-LD context document containing `@vocab`, `hydra`, and per-property IRI mappings (e.g. `"title": "https://schema.org/name"`).
    - Minimizes response payload size and enables HTTP caching of context documents.
@@ -63,7 +63,7 @@ JSON-LD allows `@context` to be either an external IRI reference or an inline ob
 ### Phase 1 → Phase 3 Progression
 
 - In **Phase 1 (MVP)**, responses emit `"@context": "/contexts/{ShortName}"` (matching the final wire format immediately so Phase 1 snapshots do not churn in Phase 3) OR inline `@context` when configured, with `ContextMode` already modeled cleanly in `veyrheim-jsonld`.
-- In **Phase 3**, `GET /contexts/{ShortName}`, `GET /` (Entrypoint), `GET /docs.jsonld` (`hydra:ApiDocumentation`), and the Hydra `Link` header are mounted automatically by `veyrheim-axum`.
+- In **Phase 3**, `GET /contexts/{ShortName}`, `GET /` (Entrypoint), `GET /docs.jsonld` (`hydra:ApiDocumentation`), and the Hydra `Link` header are mounted automatically by `veyrheim-http`.
 
 ---
 

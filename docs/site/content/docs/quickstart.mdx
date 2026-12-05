@@ -4,7 +4,7 @@ description: Declare a Veyrheim API resource, write explicit providers and proce
 ---
 
 This guide walks through declaring a Veyrheim API resource, implementing explicit state providers
-and processors, and mounting a JSON-LD / Hydra API with Swagger UI, ReDoc, and Scalar on Axum.
+and processors, and mounting a JSON-LD / Hydra API with Swagger UI, ReDoc, and Scalar.
 
 ## 1. Declare the API Resource Contract
 
@@ -53,11 +53,11 @@ At compile time, `#[derive(ApiResource)]` generates:
 ## 2. Implement Explicit Providers & Processors
 
 Providers and processors own all data access and mapping (SQL, HTTP, or in-memory). With
-`#[veyrheim::provider(...)]`, `#[veyrheim::processor(...)]`, and `veyrheim-seaorm`:
+`#[veyrheim::provider(...)]`, `#[veyrheim::processor(...)]`, and `veyrheim-orm`:
 
 ```rust title="src/book/provider/item.rs"
 use sea_orm::{DatabaseConnection, EntityTrait};
-use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::orm::OrmResultExt;
 use veyrheim::{ApiError, ItemContext, ItemProvider, provider};
 
 #[provider(db: DatabaseConnection)]
@@ -74,7 +74,7 @@ impl ItemProvider<Book> for BookItemProvider {
 
 ```rust title="src/book/provider/collection.rs"
 use sea_orm::{DatabaseConnection, EntityTrait, QueryOrder};
-use veyrheim::seaorm::paginate;
+use veyrheim::orm::paginate;
 use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
 
 #[provider(db: DatabaseConnection)]
@@ -123,8 +123,8 @@ binding.
 make dev
 ```
 
-This launches the seeded Bookstore example (UUID v7 primary keys, SQLite + non-SQL providers, JWT
-auth, caching, and Mercure support) and opens the landing page at `http://127.0.0.1:3000/`:
+This launches the seeded Bookstore example (UUID v7 primary keys, SQLite and non-SQL providers, JWT
+auth, and HTTP caching) and opens the landing page at `http://127.0.0.1:3000/`:
 
 - `GET http://127.0.0.1:3000/` — Bookstore editorial landing page with live JSON-LD shelf
 - `GET http://127.0.0.1:3000/api` — Hydra API Entrypoint

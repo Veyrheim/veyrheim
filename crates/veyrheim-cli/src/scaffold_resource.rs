@@ -166,8 +166,8 @@ pub struct MakeResourceOptions {
     pub operations: Vec<OperationKind>,
     /// Non-ID resource properties.
     pub fields: Vec<FieldSpec>,
-    /// Whether to generate SeaORM `entity/`, `mapper/`, and `veyrheim::seaorm` provider/processor skeletons.
-    pub seaorm: bool,
+    /// Whether to generate ORM `entity/`, `mapper/`, and `veyrheim::orm` provider/processor skeletons.
+    pub orm: bool,
     /// Overwrite existing files if present.
     pub force: bool,
 }
@@ -213,17 +213,17 @@ pub fn generate_resource_files(opts: &MakeResourceOptions) -> Result<Vec<Generat
         contents: render_resource_mod(&pascal, &snake, &base_path, opts, &fields),
     }];
 
-    if opts.seaorm {
+    if opts.orm {
         files.push(GeneratedFile {
             relative_path: root.join("entity/mod.rs"),
-            contents: render_seaorm_entity(&pascal, &plural_snake, opts.id_type, &fields),
+            contents: render_orm_entity(&pascal, &plural_snake, opts.id_type, &fields),
         });
         files.push(GeneratedFile {
             relative_path: root.join("mapper/mod.rs"),
-            contents: render_seaorm_mapper(&pascal, &snake, &fields),
+            contents: render_orm_mapper(&pascal, &snake, &fields),
         });
-        append_seaorm_providers(&mut files, &root, &pascal, &snake, opts);
-        append_seaorm_processors(&mut files, &root, &pascal, &snake, opts, &fields);
+        append_orm_providers(&mut files, &root, &pascal, &snake, opts);
+        append_orm_processors(&mut files, &root, &pascal, &snake, opts, &fields);
     } else {
         files.push(GeneratedFile {
             relative_path: root.join("store.rs"),
@@ -321,7 +321,7 @@ fn render_resource_mod(
 ) -> String {
     let mut s =
         format!("//! `{pascal}` resource slice: API contract, providers, and processors.\n\n");
-    s.push_str(if opts.seaorm {
+    s.push_str(if opts.orm {
         "pub mod entity;\npub mod mapper;\n"
     } else {
         "pub mod store;\n"
@@ -735,14 +735,14 @@ impl Processor<{pascal}> for Delete{pascal}Processor {{
     }
 }
 
-fn render_seaorm_entity(
+fn render_orm_entity(
     pascal: &str,
     table_name: &str,
     id_type: IdType,
     fields: &[FieldSpec],
 ) -> String {
     let mut s = format!(
-        r#"//! SeaORM entity for the `{table_name}` table.
+        r#"//! ORM entity for the `{table_name}` table.
 
 use sea_orm::entity::prelude::*;
 
@@ -771,13 +771,13 @@ pub struct Model {{
     s
 }
 
-fn render_seaorm_mapper(pascal: &str, snake: &str, fields: &[FieldSpec]) -> String {
+fn render_orm_mapper(pascal: &str, snake: &str, fields: &[FieldSpec]) -> String {
     let mut s = format!(
-        r"//! Explicit mapping between SeaORM models/columns and [`{pascal}`].
+        r"//! Explicit mapping between ORM models/columns and [`{pascal}`].
 
 use super::{{{pascal}, {pascal}Filterable, entity}};
 
-/// Maps a SeaORM [`entity::Model`] into a [`{pascal}`] API resource.
+/// Maps an ORM [`entity::Model`] into a [`{pascal}`] API resource.
 pub fn to_{snake}(model: entity::Model) -> {pascal} {{
     {pascal} {{
         id: model.id,
@@ -791,7 +791,7 @@ pub fn to_{snake}(model: entity::Model) -> {pascal} {{
         r"    }}
 }}
 
-/// Exhaustive compile-time mapping from [`{pascal}Filterable`] to SeaORM columns.
+/// Exhaustive compile-time mapping from [`{pascal}Filterable`] to ORM columns.
 pub const fn {snake}_column(prop: {pascal}Filterable) -> entity::Column {{
     match prop {{"
     );
@@ -806,7 +806,7 @@ pub const fn {snake}_column(prop: {pascal}Filterable) -> entity::Column {{
     s
 }
 
-fn append_seaorm_providers(
+fn append_orm_providers(
     files: &mut Vec<GeneratedFile>,
     root: &Path,
     pascal: &str,
@@ -821,7 +821,7 @@ fn append_seaorm_providers(
 
     files.push(GeneratedFile {
         relative_path: root.join("provider/mod.rs"),
-        contents: render_provider_mod(pascal, want_item, want_coll, "SeaORM"),
+        contents: render_provider_mod(pascal, want_item, want_coll, "ORM"),
     });
 
     if want_item {
@@ -836,7 +836,7 @@ fn append_seaorm_providers(
                 r"//! Item state provider for [`{pascal}`].
 
 use sea_orm::{{DatabaseConnection, EntityTrait}};
-use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::orm::OrmResultExt;
 use veyrheim::{{ApiError, ItemContext, ItemProvider, provider}};
 
 use super::super::mapper::to_{snake};
@@ -865,7 +865,7 @@ impl ItemProvider<{pascal}> for {pascal}ItemProvider {{
                 r"//! Collection state provider for [`{pascal}`].
 
 use sea_orm::{{DatabaseConnection, EntityTrait}};
-use veyrheim::seaorm::{{SeaOrmQueryExt, paginate}};
+use veyrheim::orm::{{OrmQueryExt, paginate}};
 use veyrheim::{{ApiError, CollectionContext, CollectionProvider, Page, provider}};
 
 use super::super::mapper::{{{snake}_column, to_{snake}}};
@@ -890,7 +890,7 @@ impl CollectionProvider<{pascal}> for {pascal}CollectionProvider {{
     }
 }
 
-fn append_seaorm_processors(
+fn append_orm_processors(
     files: &mut Vec<GeneratedFile>,
     root: &Path,
     pascal: &str,
@@ -907,7 +907,7 @@ fn append_seaorm_processors(
 
     files.push(GeneratedFile {
         relative_path: root.join("processor/mod.rs"),
-        contents: render_processor_mod(pascal, want_create, want_update, want_delete, "SeaORM"),
+        contents: render_processor_mod(pascal, want_create, want_update, want_delete, "ORM"),
     });
 
     let mut set_fields = String::new();
@@ -922,7 +922,7 @@ fn append_seaorm_processors(
     if want_create {
         files.push(GeneratedFile {
             relative_path: root.join("processor/create.rs"),
-            contents: render_seaorm_create_processor(pascal, snake, opts.id_type, &set_fields),
+            contents: render_orm_create_processor(pascal, snake, opts.id_type, &set_fields),
         });
     }
 
@@ -934,7 +934,7 @@ fn append_seaorm_processors(
 
 use sea_orm::ActiveValue::Set;
 use sea_orm::{{ActiveModelTrait, DatabaseConnection}};
-use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::orm::OrmResultExt;
 use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
 
 use super::super::mapper::to_{snake};
@@ -969,7 +969,7 @@ impl Processor<{pascal}> for Update{pascal}Processor {{
                 r"//! Delete processor for [`{pascal}`].
 
 use sea_orm::{{DatabaseConnection, EntityTrait}};
-use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::orm::OrmResultExt;
 use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
 
 use super::super::{{{pascal}, entity}};
@@ -995,7 +995,7 @@ impl Processor<{pascal}> for Delete{pascal}Processor {{
     }
 }
 
-fn render_seaorm_create_processor(
+fn render_orm_create_processor(
     pascal: &str,
     snake: &str,
     id_type: IdType,
@@ -1020,7 +1020,7 @@ fn render_seaorm_create_processor(
         r"//! Create processor for [`{pascal}`].
 
 {active_val_import}use sea_orm::{{ActiveModelTrait, DatabaseConnection}};
-{uuid_import}use veyrheim::seaorm::SeaOrmResultExt;
+{uuid_import}use veyrheim::orm::OrmResultExt;
 use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
 
 use super::super::mapper::to_{snake};

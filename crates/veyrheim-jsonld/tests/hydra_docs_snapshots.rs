@@ -80,7 +80,6 @@ const AUTHOR_META: ResourceMetadata = ResourceMetadata {
     property_filter_enabled: false,
     max_depth: None,
     security: None,
-    mercure: None,
     cache_headers: None,
 };
 
@@ -193,7 +192,6 @@ const BOOK_META: ResourceMetadata = ResourceMetadata {
     property_filter_enabled: false,
     max_depth: None,
     security: None,
-    mercure: None,
     cache_headers: None,
 };
 

@@ -1,6 +1,6 @@
 //! Standalone JSON Schema (Draft 2020-12) generation for JSON-LD / Hydra resources and errors.
 //!
-//! This module is Veyrheim's compile-time-metadata equivalent of API Platform's `SchemaFactory`.
+//! Generates JSON Schema Draft 2020-12 documents directly from compile-time `ResourceMetadata`.
 //! Generated schemas can be served over HTTP (e.g. `GET /schemas/{ShortName}.json`), exported for
 //! client code generation, or used by test suites to validate JSON-LD payloads.
 

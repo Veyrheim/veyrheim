@@ -8,7 +8,7 @@ use thiserror::Error;
 /// Transport-agnostic HTTP status code wrapper.
 ///
 /// `veyrheim-core` intentionally avoids depending on the `http` crate; HTTP transport adapters
-/// such as `veyrheim-axum` convert [`StatusCode`] via [`StatusCode::as_u16`].
+/// such as `veyrheim-http` convert [`StatusCode`] via [`StatusCode::as_u16`].
 ///
 /// # Examples
 ///

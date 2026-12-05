@@ -15,6 +15,6 @@ make docs-check     # Type-check and build static export into docs/site/out
 ## Content Layout
 
 - `content/docs/index.mdx` & `quickstart.mdx` — Getting started
-- `content/docs/guides/` — Data layer, Hydra/OpenAPI, security/hooks, Mercure/caching
-- `content/docs/tooling/` — `veyrheim-test`, `veyrheim-cli`, Axum benchmarks
-- `content/docs/architecture/` — Workspace overview, ADR index, API Platform parity matrix
+- `content/docs/guides/` — Data layer, Hydra/OpenAPI, security/hooks, HTTP caching
+- `content/docs/tooling/` — `veyrheim-test`, `veyrheim-cli`, HTTP benchmarks
+- `content/docs/architecture/` — Workspace overview, ADR index

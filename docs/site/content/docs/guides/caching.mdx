@@ -1,0 +1,57 @@
+---
+title: HTTP Caching & Cache Invalidation
+description: Strong SHA-256 ETags, 304 Not Modified, Cache-Control, Vary, Cache-Tags, and IRI-based HTTP BAN invalidation.
+---
+
+Veyrheim provides RFC 9110 HTTP caching with IRI-based proxy invalidation (`veyrheim-cache`) as an
+opt-in feature, keeping transport and proxy concerns out of your resource contracts.
+
+## HTTP caching (`ETag`, `Cache-Control`, `Vary`, `Cache-Tags`)
+
+Enable the `cache` feature and declare caching directives globally (`App::default_cache_headers`),
+per resource, or per operation:
+
+```rust
+#[api(
+    short_name = "Book",
+    path = "/api/books",
+    cache(
+        max_age = 30,
+        shared_max_age = 120,
+        stale_while_revalidate = 60,
+        public = true,
+        vary = ["Accept", "Authorization"],
+        etag = true,
+    ),
+)]
+```
+
+On `GET` item, collection, and subresource requests, Veyrheim:
+
+- Computes an RFC 9110 strong SHA-256 `ETag` over the serialized JSON-LD bytes.
+- Evaluates `If-None-Match` and returns `304 Not Modified` with an empty body when unchanged.
+- Emits `Cache-Control`, `Vary`, and `Cache-Tags` containing every canonical IRI represented in the
+  payload (`/api/books`, `/api/books/{id}`, `/api/authors/{author_id}`).
+
+## IRI-based cache invalidation (`CachePurger`)
+
+Register a `CachePurger` via `App::cache_purger(...)` to purge affected IRIs automatically after
+every `POST`, `PUT`, `PATCH`, or `DELETE`:
+
+```rust
+use veyrheim::cache::VarnishBanPurger;
+
+let purger = VarnishBanPurger::new(vec!["http://varnish:80".to_owned()]);
+
+let app = App::new()
+    .prefix("/api")
+    .state(db.clone())
+    .cache_purger(purger)
+    .resource::<Book>()
+    .build()?;
+```
+
+`VarnishBanPurger` sends an HTTP `BAN` request with
+`Veyrheim-Ban-Regex: (^|,)(/api/authors/...|/api/books|/api/books/...)(,|$)` (or a custom header
+configured via `with_ban_header(...)`) compatible with Varnish and Souin caches. For unit and
+integration tests, use `InMemoryCachePurger`.

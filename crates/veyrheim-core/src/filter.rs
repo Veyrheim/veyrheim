@@ -11,7 +11,7 @@ use crate::{ApiError, ApiResource, Iri, ResourceId, ResourceMetadata};
 
 /// Percent-decoded HTTP query string key/value pairs preserving original declaration order.
 ///
-/// Handles both plain keys (`title=Dune`) and bracketed API Platform keys (`order[title]=asc`,
+/// Handles both plain keys (`title=Dune`) and bracketed filter keys (`order[title]=asc`,
 /// `price[gte]=10`, `exists[summary]=true`, `properties[]=title`).
 ///
 /// # Examples
@@ -434,7 +434,7 @@ impl<T: FilterValueType> RangeFilter<T> {
     }
 }
 
-/// Null-value semantics for [`DateFilter`] (matching API Platform's `DateFilter`).
+/// Null-value semantics for [`DateFilter`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DateNullManagement {
     /// Exclude `NULL` rows when filtering by date.
@@ -775,7 +775,7 @@ pub fn parse_sparse_fields(
 }
 
 /// Active filter condition paired with a [`ResourceFilters::Filterable`] variant for generic
-/// provider helpers such as `veyrheim_seaorm::SeaOrmQueryExt::apply_filters`.
+/// provider helpers such as `veyrheim_orm::OrmQueryExt::apply_filters`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FilterCondition {
     /// String search filter.

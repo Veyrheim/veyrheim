@@ -22,7 +22,7 @@ export const metadata: Metadata = {
     template: '%s — Veyrheim',
   },
   description:
-    'A compile-time JSON-LD and Hydra REST API framework for Rust (Edition 2024) inspired by PHP API Platform.',
+    'A compile-time JSON-LD and Hydra REST API framework for Rust (Edition 2024).',
 };
 
 export default function Layout({ children }: LayoutProps<'/'>) {

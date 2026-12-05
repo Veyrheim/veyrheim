@@ -14,7 +14,7 @@ const GUIDE_SECTIONS = [
     title: 'Filters, relations & validation',
     href: '/docs/guides/data-layer',
     description:
-      'Exhaustive Filterable column enums, Iri and Embedded relations, subresources, garde validation, and pagination modes.',
+      'Exhaustive Filterable column enums, Iri and Embedded relations, subresources, validation groups, and pagination modes.',
   },
   {
     index: '03',
@@ -32,17 +32,17 @@ const GUIDE_SECTIONS = [
   },
   {
     index: '05',
-    title: 'Real-time Mercure & HTTP caching',
-    href: '/docs/guides/realtime-and-caching',
+    title: 'HTTP caching & cache invalidation',
+    href: '/docs/guides/caching',
     description:
-      'Mercure JSON-LD publishing, strong SHA-256 ETags, 304 Not Modified, Cache-Tags, and Varnish BAN invalidation.',
+      'Strong SHA-256 ETags, 304 Not Modified, Cache-Control, Vary, Cache-Tags, and IRI-based HTTP BAN purging.',
   },
   {
     index: '06',
     title: 'Testing, CLI & benchmarks',
     href: '/docs/tooling/testing',
     description:
-      'In-process TestClient with schema assertions, veyrheim new / make:resource / generate:ts, and Criterion Axum benchmarks.',
+      'In-process TestClient with schema assertions, veyrheim new / make:resource / generate:ts, and Criterion HTTP benchmarks.',
   },
 ];
 
@@ -61,9 +61,9 @@ export default function HomePage() {
           </h1>
 
           <p className="mt-6 text-base sm:text-[1.0625rem] leading-[1.68] text-fd-muted-foreground">
-            Inspired by PHP API Platform, Veyrheim turns pure Rust resource contracts into Axum
-            pipelines, Hydra hypermedia responses, OpenAPI 3.1 docs, real-time Mercure streams, and
-            HTTP-cached endpoints — with zero ORM attributes on your resources.
+            Veyrheim turns pure Rust resource contracts into HTTP pipelines, Hydra hypermedia
+            responses, OpenAPI 3.1 docs, and HTTP-cached endpoints with zero ORM attributes on your
+            resources.
           </p>
 
           <div className="mt-8 flex flex-wrap gap-3">
@@ -92,7 +92,7 @@ export default function HomePage() {
             </span>
             <span>
               <strong className="font-semibold text-fd-foreground">Overhead</strong> &lt;1 µs vs raw
-              Axum
+              HTTP router
             </span>
           </div>
         </div>
@@ -115,7 +115,6 @@ export default function HomePage() {
               {'    '}path = <span className="text-[#8FD4B0]">&quot;/api/books&quot;</span>,{'\n'}
               {'    '}types = [<span className="text-[#8FD4B0]">&quot;https://schema.org/Book&quot;</span>],{'\n'}
               {'    '}cache(etag, max_age = 30, shared_max_age = 120),{'\n'}
-              {'    '}mercure,{'\n'}
               {'    '}operations({'\n'}
               {'        '}get(provider = <span className="text-[#F4E3C1]">BookItemProvider</span>),{'\n'}
               {'        '}get_collection(provider ={' '}
@@ -170,7 +169,7 @@ export default function HomePage() {
             Explore the framework
           </h2>
           <p className="text-sm sm:text-base text-fd-muted-foreground">
-            Full documentation, architecture decision records, and API Platform parity notes.
+            Full documentation, architecture decision records, and workspace guides.
           </p>
         </div>
 

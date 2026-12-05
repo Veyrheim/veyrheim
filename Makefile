@@ -135,11 +135,11 @@ test-bookstore: ## Run bookstore example integration tests
 insta-review: ## Review pending insta snapshots interactively (requires cargo-insta)
 	$(CARGO) insta review
 
-bench: ## Run Criterion benchmarks comparing Veyrheim against raw Axum
-	$(CARGO) bench -p veyrheim-axum --bench vs_raw_axum --all-features
+bench: ## Run Criterion benchmarks comparing Veyrheim against a raw HTTP router
+	$(CARGO) bench -p veyrheim-http --bench http_overhead --all-features
 
-bench-quick: ## Run a fast Criterion benchmark pass comparing Veyrheim against raw Axum
-	$(CARGO) bench -p veyrheim-axum --bench vs_raw_axum --all-features -- --quick
+bench-quick: ## Run a fast Criterion benchmark pass comparing Veyrheim against a raw HTTP router
+	$(CARGO) bench -p veyrheim-http --bench http_overhead --all-features -- --quick
 
 ##@ Quality & CI
 

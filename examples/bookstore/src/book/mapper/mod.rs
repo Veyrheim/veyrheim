@@ -1,4 +1,4 @@
-//! Explicit mapping between SeaORM `books` models/columns and the [`Book`] API resource.
+//! Explicit mapping between ORM `books` models/columns and the [`Book`] API resource.
 
 use sea_orm::IntoSimpleExpr;
 use sea_orm::sea_query::SimpleExpr;
@@ -7,7 +7,7 @@ use veyrheim::Iri;
 use crate::author;
 use crate::book::{Book, BookFilterable, entity};
 
-/// Maps a SeaORM [`entity::Model`] into a [`Book`] API resource.
+/// Maps an ORM [`entity::Model`] into a [`Book`] API resource.
 pub fn to_book(model: entity::Model) -> Book {
     Book {
         id: model.id,
@@ -20,7 +20,7 @@ pub fn to_book(model: entity::Model) -> Book {
     }
 }
 
-/// Exhaustive compile-time property → SeaORM column mapping.
+/// Exhaustive compile-time property → ORM column mapping.
 ///
 /// Adding any new `filter(...)`, `sortable`, or `related_filter(...)` attribute on [`Book`] causes
 /// a compile error here until explicitly mapped.

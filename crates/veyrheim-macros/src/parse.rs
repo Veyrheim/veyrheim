@@ -107,24 +107,6 @@ pub struct SpannedType {
     pub attr_span: Span,
 }
 
-/// Parsed Mercure configuration from `#[api(mercure)]` or `#[api(mercure(...))]`.
-#[derive(Debug, Clone)]
-pub struct ParsedMercure {
-    pub private: bool,
-    pub include_collection: bool,
-    pub topics: Vec<String>,
-}
-
-impl Default for ParsedMercure {
-    fn default() -> Self {
-        Self {
-            private: false,
-            include_collection: true,
-            topics: Vec::new(),
-        }
-    }
-}
-
 /// Parsed HTTP cache header directives from `#[api(cache)]` or `#[api(cache(...))]`.
 #[derive(Debug, Clone)]
 pub struct ParsedCacheHeaders {
@@ -320,7 +302,6 @@ pub struct ParsedResource {
     pub property_filter_enabled: bool,
     pub max_depth: Option<usize>,
     pub security: Option<ParsedSecurityExpr>,
-    pub mercure: Option<ParsedMercure>,
     pub cache_headers: Option<ParsedCacheHeaders>,
     pub validation_mode: ValidationMode,
     pub related_filters: Vec<ParsedRelatedFilter>,
@@ -406,7 +387,6 @@ pub fn parse_resource(input: &DeriveInput) -> syn::Result<ParsedResource> {
         property_filter_enabled: state.property_filter_enabled,
         max_depth: state.max_depth,
         security: state.security,
-        mercure: state.mercure,
         cache_headers: state.cache_headers,
         validation_mode,
         related_filters: state.related_filters,
@@ -486,7 +466,6 @@ struct StructAttrState {
     default_processor: Option<SpannedType>,
     security: Option<ParsedSecurityExpr>,
     security_message: Option<String>,
-    mercure: Option<ParsedMercure>,
     cache_headers: Option<ParsedCacheHeaders>,
     related_filters: Vec<ParsedRelatedFilter>,
     custom_filters: Vec<ParsedCustomFilter>,
@@ -527,10 +506,6 @@ fn parse_struct_api_attr(attr: &syn::Attribute, state: &mut StructAttrState) -> 
                 state.security_message = Some(meta.value()?.parse::<LitStr>()?.value());
                 Ok(())
             }
-            "mercure" => {
-                state.mercure = parse_mercure_attr(&meta)?;
-                Ok(())
-            }
             "cache" => {
                 state.cache_headers = parse_cache_attr(&meta)?;
                 Ok(())
@@ -552,7 +527,7 @@ fn parse_struct_api_attr(attr: &syn::Attribute, state: &mut StructAttrState) -> 
             other => Err(meta.error(format!(
                 "unknown `#[api(...)]` resource attribute `{other}`; expected one of: \
                  `short_name`, `path`, `types`, `description`, `provider`, `processor`, \
-                 `security`, `security_message`, `mercure`, `cache`, `pagination`, `order`, \
+                 `security`, `security_message`, `cache`, `pagination`, `order`, \
                  `name_converter`, `property_filter`, `max_depth`, `validate`, `related_filter`, \
                  `custom_filter`, `operations`, `crate`"
             ))),
@@ -603,42 +578,6 @@ fn parse_struct_core_meta(
         _ => return Ok(false),
     }
     Ok(true)
-}
-
-pub(crate) fn parse_mercure_attr(
-    meta: &syn::meta::ParseNestedMeta<'_>,
-) -> syn::Result<Option<ParsedMercure>> {
-    if meta.input.peek(Token![=]) {
-        let enabled = meta.value()?.parse::<LitBool>()?.value();
-        return Ok(enabled.then(ParsedMercure::default));
-    }
-    if !meta.input.peek(syn::token::Paren) {
-        return Ok(Some(ParsedMercure::default()));
-    }
-    let mut cfg = ParsedMercure::default();
-    meta.parse_nested_meta(|arg| {
-        let Some(key) = arg.path.get_ident() else {
-            return Err(arg.error("expected a `mercure(...)` option identifier"));
-        };
-        match key.to_string().as_str() {
-            "private" => {
-                cfg.private = parse_optional_bool(&arg)?;
-                Ok(())
-            }
-            "include_collection" => {
-                cfg.include_collection = parse_optional_bool(&arg)?;
-                Ok(())
-            }
-            "topics" => {
-                cfg.topics = parse_string_array(&arg)?;
-                Ok(())
-            }
-            other => Err(arg.error(format!(
-                "unknown `mercure(...)` option `{other}`; expected `private`, `include_collection`, or `topics`"
-            ))),
-        }
-    })?;
-    Ok(Some(cfg))
 }
 
 pub(crate) fn parse_cache_attr(

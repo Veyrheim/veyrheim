@@ -25,7 +25,7 @@ Query filtering and sorting must be:
    - `entries(&self) -> Vec<(Self::Filterable, FilterCondition)>`
 3. **`OrderSpec<{Resource}Filterable>`** parsing `?order[field]=asc|desc` and falling back to `#[api(order(...))]`.
 
-In `veyrheim-seaorm`, `SeaOrmQueryExt` exposes:
+In `veyrheim-orm`, `OrmQueryExt` exposes:
 
 ```rust,ignore
 entity::book::Entity::find()
@@ -59,7 +59,7 @@ where `book_column` accepts `Fn(R::Filterable) -> C` for any `C: sea_orm::IntoSi
 - Wraps `T::Id` with `PhantomData<fn() -> T>`.
 - **Serialization:** always emits the canonical IRI string produced by `T::iri_from_id(&id)` (e.g. `"/authors/019..."`).
 - **Deserialization:** parses the incoming JSON string against `T::METADATA.base_path` (`"{base_path}/{segment}"`) and parses `segment` via `T::Id::parse_id`. Malformed IRIs or foreign resource IRIs (e.g. `"/books/..."` where `Iri<Author>` is expected) fail immediately during denormalization with `400 Bad Request`.
-- **Existence checks:** never performed automatically by the framework; processors verify existence against their store (using `veyrheim_seaorm::ensure_iri_exists` for SQL, returning `422 ConstraintViolation` on the field when absent).
+- **Existence checks:** never performed automatically by the framework; processors verify existence against their store (using `veyrheim_orm::ensure_iri_exists` for SQL, returning `422 ConstraintViolation` on the field when absent).
 
 ### `Embedded<T: ApiResource>`
 
@@ -79,7 +79,7 @@ Following [ADR 0003](0003-validation-crate.md), `veyrheim-core` defines:
 - `ValidateResource::validate_resource(&self, ctx: &ValidationContext) -> Result<(), Vec<ConstraintViolation>>`.
 - `report_to_violations(report: garde::Report, metadata: &ResourceMetadata)` converting `(garde::Path, garde::Error)` pairs into Hydra `ConstraintViolation`s and remapping Rust field names to serialized names (`camelCase` when a name converter is active).
 - `#[derive(ApiResource)]` detects `#[garde(...)]` / `#[api(validate)]` and wires `ValidateResource` automatically, while defaulting to a no-op impl for structs without validation rules.
-- `veyrheim-axum` runs `validate_resource` after denormalization / merge-patch and **before** `Processor::process` on `POST`, `PUT`, and `PATCH`, returning `422 Unprocessable Entity` with a Hydra `ConstraintViolation` body.
+- `veyrheim-http` runs `validate_resource` after denormalization / merge-patch and **before** `Processor::process` on `POST`, `PUT`, and `PATCH`, returning `422 Unprocessable Entity` with a Hydra `ConstraintViolation` body.
 
 ---
 
@@ -89,5 +89,5 @@ Following [ADR 0003](0003-validation-crate.md), `veyrheim-core` defines:
 - **`PUT`:** requires both `provider` and `processor`. Loads `previous_data` (`404` if missing), deserializes `WriteDto` (all required writable fields), replaces writable fields while preserving non-writable fields (`id`, timestamps, etc.), validates, and invokes `Processor::process` with `ctx.previous_data()`.
 - **Name converters:** `#[api(name_converter = "camel_case" | "snake_case")]` applied uniformly to DTO `#[serde(rename = "...")]`, `PropertyMetadata::serialized_name`, query parameter names, `PatchField` errors, OpenAPI schemas, and validation `propertyPath`.
 - **Named serialization groups:** field-level `#[api(groups(read = [...], write = [...]))]` and operation-level `normalization_groups = [...]` / `denormalization_groups = [...]` generate dedicated typed DTO structs per operation group set.
-- **Pagination modes:** `pagination(partial = true)` (no `COUNT(*)` query; `veyrheim-seaorm` fetches `limit + 1` to compute `has_next`) and `pagination(cursor = true)` (keyset cursor via `?cursor=...`, opaque URL-safe cursor tokens).
+- **Pagination modes:** `pagination(partial = true)` (no `COUNT(*)` query; `veyrheim-orm` fetches `limit + 1` to compute `has_next`) and `pagination(cursor = true)` (keyset cursor via `?cursor=...`, opaque URL-safe cursor tokens).
 - **`hydra:view` & `hydra:search`:** `hydra:view` preserves all active query parameters across pagination links; `hydra:search` emits a `hydra:IriTemplate` built from compile-time filter, sort, and property-filter metadata.

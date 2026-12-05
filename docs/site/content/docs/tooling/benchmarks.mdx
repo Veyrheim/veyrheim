@@ -1,17 +1,17 @@
 ---
-title: Performance & Axum Baseline Benchmarks
-description: Criterion microbenchmarks comparing Veyrheim against hand-written Axum handlers on identical JSON-LD workloads.
+title: Performance & HTTP Overhead Benchmarks
+description: Criterion microbenchmarks comparing Veyrheim against hand-written HTTP handlers on identical JSON-LD workloads.
 ---
 
 Veyrheim generates static resource metadata, typed DTOs, and handler pipelines at compile time so
-runtime request overhead remains close to hand-written Axum handlers.
+runtime request overhead remains close to hand-written HTTP handlers.
 
-## Running the Benchmark Suite
+## Running the benchmark suite
 
 The workspace includes a Criterion benchmark suite in
-`crates/veyrheim-axum/benches/vs_raw_axum.rs` comparing a full Veyrheim `App` against a hand-written
-raw `axum::Router` serving identical JSON-LD / Hydra payloads from an in-memory store (isolating
-framework overhead from SQL or network latency):
+`crates/veyrheim-http/benches/http_overhead.rs` comparing a full Veyrheim `App` against a
+hand-written raw HTTP router serving identical JSON-LD / Hydra payloads from an in-memory store
+(isolating framework overhead from SQL or network latency):
 
 ```bash
 # Full Criterion statistical benchmark run
@@ -21,34 +21,34 @@ make bench
 make bench-quick
 ```
 
-## Workloads Measured
+## Workloads measured
 
 1. **`get_item`** (`GET /items/{id}`) — single JSON-LD item envelope.
-   - `raw_axum`: `Path<Uuid>` extraction + manual JSON-LD object serialization.
-   - `veyrheim_jsonld`: full RFC 9110 `Accept` content negotiation, security/hook checks,
-     `ItemProvider` dispatch, typed `ReadDto` + JSON-LD envelope serialization, and Hydra `Link`
+   - `raw_http_router`: path UUID extraction and manual JSON-LD object serialization.
+   - `veyrheim_jsonld`: full RFC 9110 `Accept` content negotiation, security and hook checks,
+     `ItemProvider` dispatch, typed `ReadDto` and JSON-LD envelope serialization, and Hydra `Link`
      header injection.
 2. **`get_collection_30`** (`GET /items?page=1&itemsPerPage=30`) — paginated `hydra:Collection` of
    30 items.
-   - `raw_axum`: manual JSON-LD collection construction.
-   - `veyrheim_hydra_collection`: query string parsing, filter/order/pagination extraction,
-     `CollectionProvider` dispatch, 30-item JSON-LD normalization, and `hydra:view` + `hydra:search`
-     generation.
+   - `raw_http_router`: manual JSON-LD collection construction.
+   - `veyrheim_hydra_collection`: query string parsing, filter, order, and pagination extraction,
+     `CollectionProvider` dispatch, 30-item JSON-LD normalization, and `hydra:view` and
+     `hydra:search` generation.
 3. **`post_create`** (`POST /items`) — JSON-LD resource creation (`201 Created`).
-   - `raw_axum`: `Json<RawCreateInput>` deserialization + manual `201` JSON-LD response.
+   - `raw_http_router`: JSON deserialization and manual `201` JSON-LD response.
    - `veyrheim_validated_jsonld`: `Content-Type: application/ld+json` validation, typed `WriteDto`
-     deserialization, `garde` validation, `Processor` dispatch, `Location` / `Content-Location` /
-     Hydra `Link` headers, and JSON-LD serialization.
+     deserialization, resource validation, `Processor` dispatch, `Location`, `Content-Location`,
+     and Hydra `Link` headers, and JSON-LD serialization.
 
-## Reference Measurements
+## Reference measurements
 
 Measured with `make bench-quick` (`rustc 1.100.1`, release/bench profile, Apple Silicon):
 
-| Benchmark | Raw Axum | Veyrheim | Delta |
+| Benchmark | Raw HTTP router | Veyrheim | Delta |
 | --- | --- | --- | --- |
 | `get_item` (`GET /items/{id}`) | `1.26 µs` | `1.90 µs` | `+0.64 µs` |
 | `get_collection_30` (`GET /items?page=1&itemsPerPage=30`) | `22.05 µs` | `21.72 µs` | `-0.33 µs` |
-| `post_create` (`POST /items` + `garde` validation) | `2.42 µs` | `3.08 µs` | `+0.66 µs` |
+| `post_create` (`POST /items` + validation) | `2.42 µs` | `3.08 µs` | `+0.66 µs` |
 
 <Callout title="Production release builds">
 For production deployments of the reference bookstore example, run `make build-bookstore` and

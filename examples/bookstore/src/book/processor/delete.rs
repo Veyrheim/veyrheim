@@ -1,12 +1,12 @@
 //! Delete processor for [`Book`].
 
 use sea_orm::{DatabaseConnection, EntityTrait};
-use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::orm::OrmResultExt;
 use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
 use crate::book::{Book, entity};
 
-/// Deletes an existing [`Book`] from SeaORM.
+/// Deletes an existing [`Book`] from the database.
 #[processor(db: DatabaseConnection)]
 impl Processor<Book> for DeleteBookProcessor {
     async fn process(

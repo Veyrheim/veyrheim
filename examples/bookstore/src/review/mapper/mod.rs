@@ -1,4 +1,4 @@
-//! Explicit mapping between SeaORM `reviews` models/columns and the [`Review`] API resource.
+//! Explicit mapping between ORM `reviews` models/columns and the [`Review`] API resource.
 
 use veyrheim::Embedded;
 
@@ -6,7 +6,7 @@ use crate::book;
 use crate::book::mapper::to_book;
 use crate::review::{Review, ReviewFilterable, entity};
 
-/// Maps a SeaORM [`entity::Model`] (and optional loaded book) into a [`Review`] API resource.
+/// Maps an ORM [`entity::Model`] (and optional loaded book) into a [`Review`] API resource.
 pub fn to_review(model: entity::Model, embedded_book: Option<book::entity::Model>) -> Review {
     let book = match embedded_book {
         Some(b) => Embedded::loaded(to_book(b)),
@@ -22,7 +22,7 @@ pub fn to_review(model: entity::Model, embedded_book: Option<book::entity::Model
     }
 }
 
-/// Exhaustive compile-time mapping from [`ReviewFilterable`] to SeaORM `reviews` columns.
+/// Exhaustive compile-time mapping from [`ReviewFilterable`] to ORM `reviews` columns.
 pub const fn review_column(prop: ReviewFilterable) -> entity::Column {
     match prop {
         ReviewFilterable::ReviewerName => entity::Column::ReviewerName,

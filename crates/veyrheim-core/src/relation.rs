@@ -17,7 +17,7 @@ use crate::{ApiError, ApiResource, ResourceId};
 ///   `T::Id::parse_id`. Malformed IRIs or IRIs targeting another resource (for example `"/books/..."`
 ///   where `Iri<Author>` is expected) fail immediately with `400 Bad Request`.
 /// - **Existence checks:** never issued implicitly by the framework; verify existence inside state
-///   processors (e.g. via `veyrheim_seaorm::ensure_iri_exists`).
+///   processors (e.g. via `veyrheim_orm::ensure_iri_exists`).
 pub struct Iri<T: ApiResource> {
     id: T::Id,
     _marker: PhantomData<fn() -> T>,
@@ -321,7 +321,6 @@ mod tests {
             property_filter_enabled: false,
             max_depth: None,
             security: None,
-            mercure: None,
             cache_headers: None,
         };
 

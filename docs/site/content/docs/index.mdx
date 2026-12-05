@@ -1,49 +1,48 @@
 ---
 title: Introduction
-description: A compile-time JSON-LD and Hydra REST API framework for Rust (Edition 2024) inspired by PHP API Platform.
+description: A compile-time JSON-LD and Hydra REST API framework for Rust (Edition 2024).
 ---
 
-**Veyrheim** is a compile-time **JSON-LD / Hydra** REST API framework for Rust (Edition 2024),
-inspired by PHP [API Platform](https://api-platform.com/) (v4.2+).
+**Veyrheim** is a compile-time **JSON-LD / Hydra** REST API framework for Rust (Edition 2024).
 
 Describe your public API resources with `#[derive(ApiResource)]`, implement explicit state
 providers and processors for your data sources, and Veyrheim handles:
 
 - Compile-time static resource metadata, typed read/write/patch DTOs, and exhaustive
   `{Resource}Filterable` enums.
-- Strict JSON-LD + Hydra serialization (`@context`, `@id`, `@type`, `hydra:Collection`,
+- Strict JSON-LD and Hydra serialization (`@context`, `@id`, `@type`, `hydra:Collection`,
   `hydra:view`, `hydra:search`, `hydra:Error`, `ConstraintViolation`, `hydra:ApiDocumentation`,
   and Hydra Entrypoint).
-- End-to-end HTTP request pipelines on Axum with RFC 9110 content negotiation, query parsing,
-  `garde` validation, compile-time security expressions & voters, lifecycle hooks, Mercure
-  real-time publishing, HTTP caching (`ETag` / `304` / `Cache-Tags` / Varnish purging), and
-  OpenAPI 3.1 + JSON Schema Draft 2020-12 + Swagger UI / ReDoc / Scalar documentation.
-- Developer tooling: `veyrheim-test` (`ApiTestCase`-style in-process test client, schema
-  assertions, and in-memory fakes), `veyrheim-cli` (`new`, `make:resource`, `generate:ts`), and
-  Criterion benchmarks against raw Axum.
+- End-to-end HTTP request pipelines with RFC 9110 content negotiation, query parsing,
+  request validation, compile-time security expressions and voters, lifecycle hooks, HTTP caching
+  (`ETag`, `304`, `Cache-Tags`, HTTP `BAN` purging), and OpenAPI 3.1, JSON Schema Draft 2020-12,
+  Swagger UI, ReDoc, and Scalar documentation.
+- Developer tooling: `veyrheim-test` (in-process test client, schema assertions, and in-memory
+  fakes), `veyrheim-cli` (`new`, `make:resource`, `generate:ts`), and Criterion HTTP overhead
+  benchmarks.
 
-## Fixed Design Pillars
+## Fixed design pillars
 
 <Callout title="Architectural guarantees">
-1. **JSON-LD + Hydra is the sole wire format.** No plain JSON, JSON:API, HAL, CSV, XML, YAML, GraphQL, or gRPC.
-2. **API resources are never persistence entities.** Resources declare the API contract only — no table names, ORM links, or object-mapper attributes.
+1. **JSON-LD and Hydra is the sole wire format.** No plain JSON, JSON:API, HAL, CSV, XML, YAML, GraphQL, or gRPC.
+2. **API resources are never persistence entities.** Resources declare the API contract only, with no table names, ORM links, or object-mapper attributes.
 3. **Data access is explicit, per operation.** State providers and processors own all persistence and mapping between storage models and API resources.
-4. **Compile-time safety everywhere it counts.** Missing providers/processors, mismatched traits, invalid security expressions, and unmapped filterable columns fail to compile in `rustc`.
+4. **Compile-time safety everywhere it counts.** Missing providers or processors, mismatched traits, invalid security expressions, and unmapped filterable columns fail in `rustc`.
 </Callout>
 
-## Next Steps
+## Next steps
 
 <Cards>
   <Card title="Quickstart" href="/docs/quickstart">
     Declare a resource, wire explicit providers and processors, and run the Bookstore API.
   </Card>
-  <Card title="Filters, Relations & Validation" href="/docs/guides/data-layer">
-    Learn `{Resource}Filterable`, `Iri<T>`, `Embedded<T>`, subresources, and `garde` validation.
+  <Card title="Filters, relations & validation" href="/docs/guides/data-layer">
+    Learn `{Resource}Filterable`, `Iri<T>`, `Embedded<T>`, subresources, and validation groups.
   </Card>
   <Card title="Testing & CLI" href="/docs/tooling/testing">
     Test JSON-LD pipelines in-process with `veyrheim-test` and scaffold apps with `veyrheim-cli`.
   </Card>
-  <Card title="API Platform Parity" href="/docs/architecture/parity">
-    Inspect the complete feature parity matrix against PHP API Platform v4.2+.
+  <Card title="Workspace architecture" href="/docs/architecture/overview">
+    Inspect the crate boundaries and Architecture Decision Records.
   </Card>
 </Cards>

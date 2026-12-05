@@ -318,7 +318,6 @@ fn generate_metadata_const(
         .collect();
 
     let security_tok = option_security_tokens(parsed.security.as_ref(), core);
-    let mercure_tok = option_mercure_tokens(parsed.mercure.as_ref(), core);
     let cache_tok = option_cache_tokens(parsed.cache_headers.as_ref(), core);
 
     quote! {
@@ -343,7 +342,6 @@ fn generate_metadata_const(
             property_filter_enabled: #property_filter_enabled,
             max_depth: #max_depth,
             security: #security_tok,
-            mercure: #mercure_tok,
             cache_headers: #cache_tok,
         }
     }
@@ -572,27 +570,6 @@ fn generate_operation_metadata(
             cache_headers: #cache_tok,
         }
     }
-}
-
-pub(crate) fn option_mercure_tokens(
-    mercure: Option<&crate::parse::ParsedMercure>,
-    core: &Path,
-) -> TokenStream {
-    mercure.map_or_else(
-        || quote!(::core::option::Option::None),
-        |m| {
-            let private = m.private;
-            let include_collection = m.include_collection;
-            let topics = &m.topics;
-            quote! {
-                ::core::option::Option::Some(#core::MercureMetadata {
-                    private: #private,
-                    include_collection: #include_collection,
-                    topics: &[#(#topics),*],
-                })
-            }
-        },
-    )
 }
 
 pub(crate) fn option_cache_tokens(

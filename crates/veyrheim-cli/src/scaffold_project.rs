@@ -19,8 +19,8 @@ pub struct NewProjectOptions {
     pub destination: PathBuf,
     /// Starter resource name (defaults to `Item`).
     pub resource: String,
-    /// Include SeaORM dependencies and SQLite bootstrap boilerplate.
-    pub seaorm: bool,
+    /// Include ORM dependencies and SQLite bootstrap boilerplate.
+    pub orm: bool,
     /// Default HTTP listening port in `src/main.rs`.
     pub port: u16,
     /// Overwrite existing files if present.
@@ -45,7 +45,7 @@ pub fn generate_project_files(opts: &NewProjectOptions) -> Result<Vec<GeneratedF
     let mut files = vec![
         GeneratedFile {
             relative_path: PathBuf::from("Cargo.toml"),
-            contents: render_cargo_toml(&pkg_name, opts.seaorm),
+            contents: render_cargo_toml(&pkg_name, opts.orm),
         },
         GeneratedFile {
             relative_path: PathBuf::from(".gitignore"),
@@ -57,15 +57,15 @@ pub fn generate_project_files(opts: &NewProjectOptions) -> Result<Vec<GeneratedF
         },
         GeneratedFile {
             relative_path: PathBuf::from("src/lib.rs"),
-            contents: render_lib_rs(&pkg_name, &resource_pascal, &resource_snake, opts.seaorm),
+            contents: render_lib_rs(&pkg_name, &resource_pascal, &resource_snake, opts.orm),
         },
         GeneratedFile {
             relative_path: PathBuf::from("src/main.rs"),
-            contents: render_main_rs(&crate_ident, opts.port, opts.seaorm),
+            contents: render_main_rs(&crate_ident, opts.port, opts.orm),
         },
         GeneratedFile {
             relative_path: PathBuf::from("tests/api_test.rs"),
-            contents: render_integration_test(&crate_ident, &resource_pascal, opts.seaorm),
+            contents: render_integration_test(&crate_ident, &resource_pascal, opts.orm),
         },
     ];
 
@@ -85,7 +85,7 @@ pub fn generate_project_files(opts: &NewProjectOptions) -> Result<Vec<GeneratedF
                 rust_type: "Option<String>".to_owned(),
             },
         ],
-        seaorm: opts.seaorm,
+        orm: opts.orm,
         force: opts.force,
     })?;
 
@@ -109,13 +109,13 @@ pub fn create_project(opts: &NewProjectOptions) -> Result<Vec<PathBuf>> {
     write_generated_files(&opts.destination, &files, opts.force)
 }
 
-fn render_cargo_toml(pkg_name: &str, seaorm: bool) -> String {
-    let veyrheim_features = if seaorm {
-        r#"["openapi", "swagger-ui", "redoc", "scalar", "seaorm"]"#
+fn render_cargo_toml(pkg_name: &str, orm: bool) -> String {
+    let veyrheim_features = if orm {
+        r#"["openapi", "swagger-ui", "redoc", "scalar", "orm"]"#
     } else {
         r#"["openapi", "swagger-ui", "redoc", "scalar"]"#
     };
-    let seaorm_dep = if seaorm {
+    let orm_dep = if orm {
         "sea-orm = { version = \"2.0\", features = [\"sqlx-sqlite\", \"runtime-tokio-rustls\", \"macros\", \"with-uuid\"] }\n"
     } else {
         ""
@@ -130,7 +130,7 @@ rust-version = "1.94"
 [dependencies]
 axum = "0.8"
 garde = {{ version = "0.23", features = ["derive"] }}
-{seaorm_dep}serde = {{ version = "1", features = ["derive"] }}
+{orm_dep}serde = {{ version = "1", features = ["derive"] }}
 tokio = {{ version = "1", features = ["macros", "rt-multi-thread", "net"] }}
 tracing = "0.1"
 tracing-subscriber = {{ version = "0.3", features = ["env-filter"] }}
@@ -173,13 +173,8 @@ pipeline via `veyrheim-test`.
     )
 }
 
-fn render_lib_rs(
-    pkg_name: &str,
-    resource_pascal: &str,
-    resource_snake: &str,
-    seaorm: bool,
-) -> String {
-    if seaorm {
+fn render_lib_rs(pkg_name: &str, resource_pascal: &str, resource_snake: &str, orm: bool) -> String {
+    if orm {
         format!(
             r#"//! `{pkg_name}` Veyrheim API application.
 
@@ -243,8 +238,8 @@ pub fn build_app() -> Result<BuiltApp, BuildError> {{
     }
 }
 
-fn render_main_rs(crate_ident: &str, port: u16, seaorm: bool) -> String {
-    let app_init = if seaorm {
+fn render_main_rs(crate_ident: &str, port: u16, orm: bool) -> String {
+    let app_init = if orm {
         format!(
             r#"    let database_url = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "sqlite::memory:".to_owned());
@@ -280,13 +275,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {{
     )
 }
 
-fn render_integration_test(crate_ident: &str, resource_pascal: &str, seaorm: bool) -> String {
+fn render_integration_test(crate_ident: &str, resource_pascal: &str, orm: bool) -> String {
     let resource_snake = to_snake_case(resource_pascal);
     let path = format!(
         "/{}",
         crate::naming::pluralize(&to_kebab_case(resource_pascal))
     );
-    let build_line = if seaorm {
+    let build_line = if orm {
         format!(
             r#"    let db = {crate_ident}::init_db("sqlite::memory:").await.expect("init sqlite");
     let app = {crate_ident}::build_app(db).expect("build app");"#

@@ -1,4 +1,4 @@
-//! `Author` resource slice: API contract, SeaORM entity, mappers, providers, and processors.
+//! `Author` resource slice: API contract, ORM entity, mappers, providers, and processors.
 
 pub mod entity;
 pub mod mapper;

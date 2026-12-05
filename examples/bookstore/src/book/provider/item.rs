@@ -1,13 +1,13 @@
 //! Single-item state provider for [`Book`].
 
 use sea_orm::{DatabaseConnection, EntityTrait};
-use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::orm::OrmResultExt;
 use veyrheim::{ApiError, ItemContext, ItemProvider, provider};
 
 use crate::book::mapper::to_book;
 use crate::book::{Book, entity};
 
-/// Loads a single [`Book`] by UUID v7 identifier from SeaORM.
+/// Loads a single [`Book`] by UUID v7 identifier from the database.
 #[provider(db: DatabaseConnection)]
 impl ItemProvider<Book> for BookItemProvider {
     async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {

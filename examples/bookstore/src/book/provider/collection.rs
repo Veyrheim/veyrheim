@@ -1,13 +1,13 @@
 //! Collection state provider for [`Book`].
 
 use sea_orm::{DatabaseConnection, EntityTrait, JoinType, QuerySelect, RelationTrait};
-use veyrheim::seaorm::{SeaOrmQueryExt, paginate, paginate_cursor};
+use veyrheim::orm::{OrmQueryExt, paginate, paginate_cursor};
 use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
 
 use crate::book::mapper::{book_column, to_book};
 use crate::book::{Book, entity};
 
-/// Loads a filtered, sorted, paginated collection of [`Book`] resources from SeaORM.
+/// Loads a filtered, sorted, paginated collection of [`Book`] resources from the database.
 #[provider(db: DatabaseConnection)]
 impl CollectionProvider<Book> for BookCollectionProvider {
     async fn provide(&self, ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {

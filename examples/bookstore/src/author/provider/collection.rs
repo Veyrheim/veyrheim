@@ -1,7 +1,7 @@
 //! Collection state provider for [`Author`].
 
 use sea_orm::{DatabaseConnection, EntityTrait};
-use veyrheim::seaorm::{SeaOrmQueryExt, paginate};
+use veyrheim::orm::{OrmQueryExt, paginate};
 use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
 
 use crate::author::mapper::{author_column, to_author};

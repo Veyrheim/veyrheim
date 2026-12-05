@@ -1,6 +1,6 @@
 //! Compile-time parser for declarative `#[api(security = "...")]` expressions.
 //!
-//! Compiles API Platform-style expressions such as
+//! Compiles declarative security expressions such as
 //! `"is_granted('ROLE_ADMIN') or is_granted('BOOK_EDIT', object)"` into `'static`
 //! `veyrheim_core::SecurityExpr` AST trees with zero runtime parsing overhead.
 

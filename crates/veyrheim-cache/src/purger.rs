@@ -13,9 +13,8 @@ use veyrheim_core::{
 
 use crate::headers::extract_cache_tags;
 
-/// Default Varnish / Souin regex ban header used by [`VarnishBanPurger`] (API Platform
-/// convention).
-pub const DEFAULT_BAN_HEADER: &str = "ApiPlatform-Ban-Regex";
+/// Default Varnish / Souin regex ban header used by [`VarnishBanPurger`].
+pub const DEFAULT_BAN_HEADER: &str = "Veyrheim-Ban-Regex";
 
 /// Errors produced by [`CachePurger`] implementations.
 #[derive(Debug, Error)]
@@ -33,8 +32,7 @@ pub enum CacheError {
     },
 }
 
-/// Pluggable HTTP cache invalidator keyed by canonical resource IRIs and tags (analogous to API
-/// Platform's `PurgerInterface`).
+/// Pluggable HTTP cache invalidator keyed by canonical resource IRIs and tags.
 pub trait CachePurger: Send + Sync + 'static {
     /// Purges every cached HTTP representation tagged with any IRI in `iris`.
     fn purge(&self, iris: &[String]) -> impl Future<Output = Result<(), CacheError>> + Send;
@@ -53,7 +51,7 @@ impl<P: CachePurger> ErasedCachePurger for P {
 }
 
 /// Varnish / Souin HTTP `BAN` purger sending a regex matching invalidated IRIs in
-/// `ApiPlatform-Ban-Regex` (or a custom header).
+/// `Veyrheim-Ban-Regex` (or a custom header).
 #[derive(Clone)]
 pub struct VarnishBanPurger {
     proxy_urls: Vec<String>,
@@ -72,7 +70,7 @@ impl VarnishBanPurger {
         }
     }
 
-    /// Overrides the ban header name (defaults to `ApiPlatform-Ban-Regex`).
+    /// Overrides the ban header name (defaults to `Veyrheim-Ban-Regex`).
     #[must_use]
     pub fn with_ban_header(mut self, header: impl Into<String>) -> Self {
         self.ban_header = header.into();

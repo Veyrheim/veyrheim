@@ -1,4 +1,4 @@
-//! In-process HTTP test client wrapping an `axum::Router` or `veyrheim_axum::BuiltApp`.
+//! In-process HTTP test client wrapping an HTTP router or `veyrheim_http::BuiltApp`.
 
 use axum::Router;
 use axum::body::Body;
@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tower::ServiceExt;
-use veyrheim_axum::BuiltApp;
 use veyrheim_core::ApiResource;
+use veyrheim_http::BuiltApp;
 use veyrheim_jsonld::{HYDRA_API_DOCS_LINK_REL, JSONLD_MEDIA_TYPE, MERGE_PATCH_MEDIA_TYPE};
 
 use crate::assertions::{

@@ -1,7 +1,7 @@
 //! Collection state provider for [`Review`].
 
 use sea_orm::{DatabaseConnection, EntityTrait};
-use veyrheim::seaorm::{SeaOrmQueryExt, paginate};
+use veyrheim::orm::{OrmQueryExt, paginate};
 use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
 
 use crate::review::mapper::{review_column, to_review};

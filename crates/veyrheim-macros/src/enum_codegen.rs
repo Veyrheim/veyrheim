@@ -303,7 +303,6 @@ fn generate_enum_metadata(parsed: &ParsedEnum<'_>) -> TokenStream {
             property_filter_enabled: false,
             max_depth: ::core::option::Option::None,
             security: #security_tok,
-            mercure: ::core::option::Option::None,
             cache_headers: #cache_tok,
         }
     }

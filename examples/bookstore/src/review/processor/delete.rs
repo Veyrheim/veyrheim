@@ -1,7 +1,7 @@
 //! Delete processor for [`Review`].
 
 use sea_orm::{DatabaseConnection, EntityTrait};
-use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::orm::OrmResultExt;
 use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
 use crate::review::{Review, entity};

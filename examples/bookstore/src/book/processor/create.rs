@@ -4,14 +4,14 @@ use chrono::Utc;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, DatabaseConnection};
 use uuid::Uuid;
-use veyrheim::seaorm::{SeaOrmResultExt, ensure_iri_exists};
+use veyrheim::orm::{OrmResultExt, ensure_iri_exists};
 use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
 use crate::author;
 use crate::book::mapper::to_book;
 use crate::book::{Book, entity};
 
-/// Persists a newly created [`Book`] via SeaORM, validating that its author IRI exists and
+/// Persists a newly created [`Book`] via the ORM, validating that its author IRI exists and
 /// generating a fresh UUID v7 primary key.
 #[processor(db: DatabaseConnection)]
 impl Processor<Book> for CreateBookProcessor {

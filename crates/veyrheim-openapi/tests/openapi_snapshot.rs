@@ -264,7 +264,6 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
     property_filter_enabled: true,
     max_depth: None,
     security: None,
-    mercure: None,
     cache_headers: None,
 };
 

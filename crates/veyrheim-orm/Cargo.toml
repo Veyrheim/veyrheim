@@ -1,0 +1,25 @@
+[package]
+name = "veyrheim-orm"
+description = "Reusable ORM query, filter, ordering, pagination, and IRI resolution helpers for Veyrheim providers and processors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+sea-orm = { workspace = true, features = ["with-chrono", "with-rust_decimal", "with-uuid"] }
+veyrheim-core.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+rust_decimal.workspace = true
+sea-orm = { workspace = true, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "with-chrono", "with-rust_decimal", "with-uuid"] }
+tokio.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

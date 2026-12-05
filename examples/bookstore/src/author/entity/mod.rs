@@ -1,4 +1,4 @@
-//! SeaORM entity for the `authors` table.
+//! ORM entity for the `authors` table.
 
 use sea_orm::entity::prelude::*;
 

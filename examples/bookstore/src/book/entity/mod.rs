@@ -1,4 +1,4 @@
-//! SeaORM entity for the `books` table.
+//! ORM entity for the `books` table.
 
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;

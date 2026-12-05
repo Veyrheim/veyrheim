@@ -24,7 +24,7 @@ We must design these features while preserving Veyrheim's fixed architectural pi
 
 ### 1. Security Expression Compilation + Typed Predicates + Voters
 
-Rather than embedding a slow, dynamically-typed expression interpreter (like Symfony ExpressionLanguage) or giving up declarative attribute syntax altogether, Veyrheim uses a **two-tier compile-time security model**:
+Rather than embedding a slow, dynamically-typed expression interpreter or giving up declarative attribute syntax altogether, Veyrheim uses a **two-tier compile-time security model**:
 
 1. **Compile-time parsed `SecurityExpr` AST** for declarative string expressions in `#[api(...)]`:
    - `security = "is_authenticated()"`
@@ -35,12 +35,12 @@ Rather than embedding a slow, dynamically-typed expression interpreter (like Sym
    - `is_granted('ATTR')` checks `principal.has_role("ATTR")` first for `ROLE_*` checks, and otherwise consults registered [`SecurityVoter`] implementations (passing the loaded resource as `subject` and `previous_data` when available).
 2. **Typed Rust guard functions** (`security_fn = ...` / `security_post_denormalize_fn = ...`) for domain-specific ownership/field comparisons (such as `object.owner_id == user.subject()`):
    - Plain Rust functions `fn(&SecurityCheckContext<'_, R>) -> bool`, type-checked by `rustc` against the actual resource type `R` — zero dynamic field lookup.
-3. **HTTP status semantics** (matching API Platform & RFC 9110):
+3. **HTTP status semantics** (matching RFC 9110):
    - When a security check fails and `user` is `None` (unauthenticated): return `401 Unauthorized` (`hydra:Error`).
    - When a security check fails and `user` is `Some(_)` (authenticated but lacking permission): return `403 Forbidden` (`hydra:Error`), using `security_message` if declared.
 4. **Property-level security**:
    - Fields may carry `#[api(read, security = "is_granted('ROLE_ADMIN')")]`, compiled onto `PropertyMetadata.security: Option<&'static SecurityExpr>`.
-   - Before serializing an item or collection, `veyrheim-axum` evaluates each secured property once for the current `Principal` + voters and passes the hidden property list via `SerializeOptions::hidden_properties`.
+   - Before serializing an item or collection, `veyrheim-http` evaluates each secured property once for the current `Principal` + voters and passes the hidden property list via `SerializeOptions::hidden_properties`.
 
 ### 2. Pluggable Authentication (`Authenticator`)
 
@@ -52,7 +52,7 @@ Rather than embedding a slow, dynamically-typed expression interpreter (like Sym
 
 Users can wrap providers and processors in two complementary ways without changing `#[derive(ApiResource)]`:
 - **Static composition:** wrap an inner concrete provider/processor struct and register the wrapper.
-- **Runtime decoration on `App`:** `App::decorate_item_provider::<R, _>(...)`, `App::decorate_collection_provider::<R, _>(...)`, and `App::decorate_processor::<R, _>(...)` wrap the resolved `Arc<dyn Erased*>` handles during `App::build()` in registration order (ideal for logging, metrics, caching, or Phase 5 Mercure publishing).
+- **Runtime decoration on `App`:** `App::decorate_item_provider::<R, _>(...)`, `App::decorate_collection_provider::<R, _>(...)`, and `App::decorate_processor::<R, _>(...)` wrap the resolved `Arc<dyn Erased*>` handles during `App::build()` in registration order (ideal for logging, metrics, or caching).
 
 ### 4. Lifecycle Hooks & Async Dispatch
 
@@ -67,6 +67,6 @@ Users can wrap providers and processors in two complementary ways without changi
 
 ## Consequences
 
-- Security expressions enjoy declarative API Platform ergonomics with zero runtime parser/evaluator overhead and compile-time syntax diagnostics.
+- Security expressions provide concise declarative ergonomics with zero runtime parser/evaluator overhead and compile-time syntax diagnostics.
 - Complex ownership checks stay 100% type-safe via `SecurityVoter` and typed `security_fn` guards.
 - `veyrheim-core` remains completely independent of `axum`, `sea-orm`, and `jsonwebtoken`.

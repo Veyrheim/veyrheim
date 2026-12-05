@@ -4,11 +4,10 @@ members = [
     "crates/veyrheim",
     "crates/veyrheim-core",
     "crates/veyrheim-macros",
-    "crates/veyrheim-axum",
-    "crates/veyrheim-seaorm",
+    "crates/veyrheim-http",
+    "crates/veyrheim-orm",
     "crates/veyrheim-jsonld",
     "crates/veyrheim-openapi",
-    "crates/veyrheim-mercure",
     "crates/veyrheim-cache",
     "crates/veyrheim-test",
     "crates/veyrheim-cli",
@@ -22,7 +21,7 @@ rust-version = "1.94"
 license = "MIT OR Apache-2.0"
 authors = ["Veyrheim Contributors"]
 repository = "https://github.com/veyrheim/veyrheim"
-keywords = ["rest", "json-ld", "hydra", "openapi", "api-platform"]
+keywords = ["rest", "json-ld", "hydra", "openapi", "hypermedia"]
 categories = ["web-programming::http-server", "asynchronous"]
 
 [workspace.lints.rust]
@@ -42,11 +41,10 @@ must_use_candidate = "allow"
 veyrheim = { path = "crates/veyrheim", version = "0.1.0" }
 veyrheim-core = { path = "crates/veyrheim-core", version = "0.1.0" }
 veyrheim-macros = { path = "crates/veyrheim-macros", version = "0.1.0" }
-veyrheim-axum = { path = "crates/veyrheim-axum", version = "0.1.0" }
-veyrheim-seaorm = { path = "crates/veyrheim-seaorm", version = "0.1.0" }
+veyrheim-http = { path = "crates/veyrheim-http", version = "0.1.0" }
+veyrheim-orm = { path = "crates/veyrheim-orm", version = "0.1.0" }
 veyrheim-jsonld = { path = "crates/veyrheim-jsonld", version = "0.1.0" }
 veyrheim-openapi = { path = "crates/veyrheim-openapi", version = "0.1.0" }
-veyrheim-mercure = { path = "crates/veyrheim-mercure", version = "0.1.0" }
 veyrheim-cache = { path = "crates/veyrheim-cache", version = "0.1.0" }
 veyrheim-test = { path = "crates/veyrheim-test", version = "0.1.0" }
 
@@ -83,7 +81,7 @@ utoipa-redoc = { version = "7.0.0", features = ["axum"] }
 utoipa-scalar = { version = "0.4.0", features = ["axum"] }
 utoipa-swagger-ui = { version = "10.0.2", features = ["axum", "vendored"] }
 
-# Persistence helpers (veyrheim-seaorm and examples only)
+# Persistence helpers (veyrheim-orm and examples only)
 sea-orm = { version = "2.0.4", default-features = false }
 
 # Testing & Benchmarking

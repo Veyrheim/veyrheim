@@ -1,6 +1,6 @@
 //! Verifies opt-in `inventory`-based resource auto-discovery via `App::discover_resources()`.
 
-#![cfg(all(feature = "auto-discovery", feature = "axum"))]
+#![cfg(all(feature = "auto-discovery", feature = "http"))]
 
 use axum::body::Body;
 use http::header::ACCEPT;

@@ -1,7 +1,7 @@
 //! Subresource collection provider for `/books/{book_id}/reviews`.
 
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
-use veyrheim::seaorm::{SeaOrmQueryExt, paginate};
+use veyrheim::orm::{OrmQueryExt, paginate};
 use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
 
 use crate::review::mapper::{review_column, to_review};

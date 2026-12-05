@@ -156,7 +156,7 @@ impl PaginationInput {
         self.page
     }
 
-    /// Returns the 0-based page index (convenient for SeaORM's `fetch_page`).
+    /// Returns the 0-based page index (convenient for ORM `fetch_page` pagination).
     pub const fn zero_based_page(&self) -> u64 {
         self.page.saturating_sub(1)
     }

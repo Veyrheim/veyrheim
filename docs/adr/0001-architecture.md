@@ -8,7 +8,7 @@
 
 ## 1. Context & Fixed Scope Decisions
 
-Veyrheim is a Rust REST API framework inspired by PHP **API Platform** (v4.2+), generating JSON-LD / Hydra APIs and OpenAPI 3.1 documentation from compile-time resource declarations.
+Veyrheim is a Rust REST API framework generating JSON-LD / Hydra APIs and OpenAPI 3.1 documentation from compile-time resource declarations.
 
 Three architectural invariants are fixed and non-negotiable:
 
@@ -26,25 +26,24 @@ Three architectural invariants are fixed and non-negotiable:
                     ┌──────────────────┐
                     │    veyrheim      │  (facade + feature flags)
                     └────────┬─────────┘
-        ┌──────────┬─────────┼──────────┬───────────┬────────────┐
-        ▼          ▼         ▼          ▼           ▼            ▼
-  veyrheim-axum  openapi  seaorm    mercure      cache      veyrheim-test
-     │    │         │        │         │           │          │   │   │
-     │    ▼         ▼        │         ▼           │          │   │   │
-     │  veyrheim-jsonld ◄────┴─────────┘           │          │   │   │
-     │         │                                   │          │   │   │
-     └────┬────┴───────────────────────────────────┴──────────┴───┘   │
-          ▼                                                           ▼
-    veyrheim-core  (no axum, no sea-orm, no http)            veyrheim-macros
+        ┌──────────┬─────────┼───────────┬────────────┐
+        ▼          ▼         ▼           ▼            ▼
+  veyrheim-http  openapi   orm         cache      veyrheim-test
+     │    │         │       │            │          │   │   │
+     │    ▼         ▼       │            │          │   │   │
+     │  veyrheim-jsonld ◄───┘            │          │   │   │
+     │         │                         │          │   │   │
+     └────┬────┴─────────────────────────┴──────────┴───┘   │
+          ▼                                                 ▼
+    veyrheim-core  (no HTTP server, no ORM)           veyrheim-macros
 ```
 
 - **`veyrheim-core`**: Pure metadata types, `ApiResource`, `ItemProvider`, `CollectionProvider`, `Processor`, typed contexts, `Page<R>`, `Iri<T>`, `Embedded<T>`, `PatchField<T>`, filter/order primitives, `ApiError`, and validation traits.
-- **`veyrheim-macros`**: Thin `proc-macro` crate (`syn 3`, `quote`, `proc-macro2`, `darling 0.24`). Parses and validates attributes with precise, spanned errors (verified with `trybuild`) and generates code referencing `veyrheim-core`.
-- **`veyrheim-jsonld`**: Pure JSON-LD / Hydra serializer, deserializer, `@context` generator, Hydra collections/views/search, entrypoint, and `hydra:ApiDocumentation`. No `axum`, no `sea-orm`.
-- **`veyrheim-openapi`**: Builds OpenAPI 3.1 + JSON-LD-flavored JSON Schema from `ResourceMetadata` using `utoipa 6`.
-- **`veyrheim-axum`**: `App` builder, provider/processor registry, Axum 0.8 router wiring, content negotiation, extractors, and end-to-end request pipelines.
-- **`veyrheim-seaorm`**: Reusable helpers (`apply_filters`, `apply_order`, `paginate`, `find_by_uri_variables`, IRI helpers, `DbErr -> ApiError`) depending only on `veyrheim-core` and `sea-orm 2`.
-- **`veyrheim-mercure`**: Real-time JSON-LD publishing implemented as a `Processor` decorator.
+- **`veyrheim-macros`**: Thin `proc-macro` crate (`syn 3`, `quote`, `proc-macro2`). Parses and validates attributes with precise, spanned errors (verified with `trybuild`) and generates code referencing `veyrheim-core`.
+- **`veyrheim-jsonld`**: Pure JSON-LD / Hydra serializer, deserializer, `@context` generator, Hydra collections/views/search, entrypoint, and `hydra:ApiDocumentation`. No HTTP server, no ORM.
+- **`veyrheim-openapi`**: Builds OpenAPI 3.1 + JSON-LD-flavored JSON Schema from `ResourceMetadata`.
+- **`veyrheim-http`**: `App` builder, provider/processor registry, HTTP router wiring, content negotiation, extractors, and end-to-end request pipelines.
+- **`veyrheim-orm`**: Reusable ORM helpers (`apply_filters`, `apply_order`, `paginate`, `find_by_uri_variables`, IRI helpers, `DbErr -> ApiError`) depending only on `veyrheim-core` and the ORM driver.
 - **`veyrheim-cache`**: HTTP caching (`ETag`, `Last-Modified`, `Cache-Control`, `Vary`) and IRI-based invalidation.
 - **`veyrheim-test`**: In-process HTTP test client, JSON-LD/Hydra assertions, and in-memory provider/processor fakes.
 - **`veyrheim-cli`**: Project scaffolding, `make:resource` (resource + provider/processor skeletons), and TypeScript client generation.
@@ -138,7 +137,7 @@ pub struct ResourceMetadata {
 - `PropertyMetadata` captures Rust field name, serialized JSON name (after name converter), JSON Schema primitive/ref type, optional JSON-LD property IRI, read/write flags & groups, identifier/required/nullable flags, filter specs, sortable flag, relation metadata (`None` / `Iri { target_short_name, target_uri_template }` / `Embedded { target_short_name, max_depth }`), and optional property-level security rule.
 - `OperationMetadata` captures operation name, kind (`Get`, `GetCollection`, `Post`, `Put`, `Patch`, `Delete`, `Custom`), HTTP method, URI template (e.g. `"/books/{id}"`), default HTTP status code, provider/processor type names, input/output metadata, pagination overrides, security rules, validation groups, deprecation flag, and optional `Sunset` header.
 
-`veyrheim-jsonld`, `veyrheim-openapi`, and `veyrheim-axum` all consume `&'static ResourceMetadata` directly — there is a single source of truth.
+`veyrheim-jsonld`, `veyrheim-openapi`, and `veyrheim-http` all consume `&'static ResourceMetadata` directly — there is a single source of truth.
 
 ### 3.4 Generated Typed DTOs & RFC 7396 `PatchField<T>`
 
@@ -244,7 +243,7 @@ We considered three options for async methods on `ItemProvider`, `CollectionProv
 | **B: `#[async_trait]` / `BoxFuture` on public trait** | `fn provide(...) -> Pin<Box<dyn Future<...> + Send + '_>>` | Requires `#[async_trait]` on every `impl` or manual `Box::pin(async move { ... })` | Yes | Box allocation on every call + macro dependency |
 | **C: `trait_variant` dual traits (`Local` + `Send`)** | Generates two traits per interface | Plain `async fn` | No | Extra trait surface area; Axum already mandates `Send` |
 
-**Recommendation: Option A.** In Rust Edition 2024 (MSRV 1.94), an `impl` block may write a plain `async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError>` to satisfy a trait method declared with `-> impl Future<Output = ...> + Send`, with the compiler enforcing `Send` at the implementation site. Static decorators (e.g., `struct MercureProcessor<P> { inner: P }`) compose with zero boxing, while an internal sealed `ErasedItemProvider` / `ErasedCollectionProvider` / `ErasedProcessor` adapter with blanket `impl` handles runtime registry storage and dynamic `.decorate_*()` layers cleanly.
+**Recommendation: Option A.** In Rust Edition 2024 (MSRV 1.94), an `impl` block may write a plain `async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError>` to satisfy a trait method declared with `-> impl Future<Output = ...> + Send`, with the compiler enforcing `Send` at the implementation site. Static decorators (e.g., `struct CachingProcessor<P> { inner: P }`) compose with zero boxing, while an internal sealed `ErasedItemProvider` / `ErasedCollectionProvider` / `ErasedProcessor` adapter with blanket `impl` handles runtime registry storage and dynamic `.decorate_*()` layers cleanly.
 
 ### 4.3 Typed Contexts & `Page<R>`
 
@@ -382,14 +381,14 @@ let app = veyrheim::App::new()
 
 3. **Option C: Axum `FromRef<S>` state struct**
    - User builds an `AppState` struct implementing `FromRef<AppState> for BookItemProvider`, etc.
-   - **Rejected as primary API**: forces boilerplate god-structs and `Clone` on every provider/processor, diverges from API Platform's ergonomic `.provider(...)` registration, and complicates per-operation decoration. (An optional bridge allowing custom Axum state alongside Veyrheim remains straightforward to add if needed.)
+   - **Rejected as primary API**: forces boilerplate god-structs and `Clone` on every provider/processor, sacrifices ergonomic `.provider(...)` registration, and complicates per-operation decoration. (An optional bridge allowing custom router state alongside Veyrheim remains straightforward to add if needed.)
 
 ### 6.2 Decoration Model (Phase 4 & Phase 5)
 
 Decoration must work without editing the resource declaration:
 
-- **Static decoration**: wrap any provider/processor struct before registration (e.g. `.processor(MercureProcessor::new(CreateBookProcessor { db }, hub))` if declared as that type, or wrap via decorator).
-- **Dynamic per-operation decoration**: `app.decorate_processor::<CreateBookProcessor, Book, _>(|inner| MercureProcessor::new(inner, hub.clone()))` intercepts the resolution step in `App::build()`, wrapping the erased `Arc<dyn ErasedProcessor<Book>>` without changing `#[api(operations(post(processor = CreateBookProcessor)))]`.
+- **Static decoration**: wrap any provider/processor struct before registration (e.g. `.processor(InvalidatingProcessorDecorator::new(CreateBookProcessor { db }, purger))` if declared as that type, or wrap via decorator).
+- **Dynamic per-operation decoration**: `app.decorate_processor::<Book, _>(|inner| Arc::new(ErasedInvalidatingDecorator::new(inner, purger.clone(), false)))` intercepts the resolution step in `App::build()`, wrapping the erased `Arc<dyn ErasedProcessor<Book>>` without changing `#[api(operations(post(processor = CreateBookProcessor)))]`.
 
 ---
 
@@ -410,7 +409,7 @@ To prevent persistence details from leaking onto resources while preserving comp
   - Wraps `T::Id`.
   - Serializes as the canonical IRI string produced by `T::iri_from_id(&id)` (e.g., `"/authors/42"`).
   - Deserializes from a JSON string by matching `T::METADATA`'s item URI template and parsing `T::Id`. Malformed IRIs or IRIs belonging to another resource (e.g., `"/books/42"` for `Iri<Author>`) fail immediately during denormalization with `400 Bad Request`.
-  - Does **not** query any database to verify existence; processors validate existence using their store (assisted by `veyrheim-seaorm` helpers).
+  - Does **not** query any database to verify existence; processors validate existence using their store (assisted by `veyrheim-orm` helpers).
 - **`Embedded<T: ApiResource>`**:
   - Represents an inline nested resource (or an IRI fallback when serialization exceeds configured `max_depth`).
   - Loading embedded data is strictly the provider's responsibility; the framework never issues hidden N+1 queries.
@@ -421,7 +420,7 @@ To prevent persistence details from leaking onto resources while preserving comp
 
 A dedicated ADR will be written before Phase 4 for security expressions. Two candidate models (plus a hybrid) are flagged early for feedback:
 
-1. **Mini expression DSL** (e.g. `security = "is_granted('ROLE_ADMIN') or object.owner_id == user.id"`), parsed & validated at compile time / startup — closest to API Platform DX.
+1. **Mini expression DSL** (e.g. `security = "is_granted('ROLE_ADMIN') or object.owner_id == user.id"`), parsed & validated at compile time / startup — concise declarative ergonomics.
 2. **Typed Rust authorizer functions / `Voter<R>` traits** (e.g. `security = is_admin_or_owner`) — 100% rustc type-checked with zero DSL semantics.
 3. **Hybrid**: small compile-time-parsed DSL for role/common checks (`is_granted(ROLE_USER)`) combined with typed `Voter<R>` / function references for object-level rules.
 
@@ -432,13 +431,13 @@ A dedicated ADR will be written before Phase 4 for security expressions. Two can
 Verified against crates.io on **2026-12-05**:
 
 - **Rust Edition:** `2024`
-- **Workspace MSRV:** `1.94` (governed by `sea-orm 2.0.4`, which specifies `rust-version = "1.94.0"`; all non-SeaORM crates require `<= 1.89`)
+- **Workspace MSRV:** `1.94` (governed by `sea-orm 2.0.4`, which specifies `rust-version = "1.94.0"`; all non-ORM crates require `<= 1.89`)
 - **Core Stack:**
   - Runtime & HTTP: `tokio 1.54.1`, `axum 0.8.9`, `tower 0.5.3`, `tower-http 0.7.1`, `http 1.6.0`
   - Serialization: `serde 1.0.229`, `serde_json 1.0.154`
   - Proc-macros: `syn 3.0.10`, `quote 1.0.47`, `proc-macro2 1.0.107`, `darling 0.24.1`
   - OpenAPI: `utoipa 6.0.0`, `utoipa-swagger-ui 10.0.2` (`vendored`), `utoipa-redoc 7.0.0`, `utoipa-scalar 0.4.0`
-  - Persistence helpers (isolated to `veyrheim-seaorm` & examples): `sea-orm 2.0.4`
+  - Persistence helpers (isolated to `veyrheim-orm` & examples): `sea-orm 2.0.4`
   - Validation: `garde 0.23.0` (provisional — see [ADR 0003](0003-validation-crate.md))
   - Diagnostics & testing: `thiserror 2.0.21`, `tracing 0.1.44`, `trybuild 1.0.126`, `insta 1.49.0`, `inventory 0.3.25` (optional)
 - **No object-mapper crate** is included anywhere in the framework.

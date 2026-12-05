@@ -108,7 +108,7 @@ impl HookRegistry {
 }
 
 /// Queue-friendly envelope produced by [`AsyncDispatchProcessor`] for background message brokers
-/// (analogous to API Platform's Symfony Messenger `messenger: true` integration).
+/// when an operation enables `messenger`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AsyncMessage<T> {
     /// Stable operation name (for example `"post_book"`).

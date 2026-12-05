@@ -86,27 +86,6 @@ impl OperationKind {
     }
 }
 
-/// Static Mercure real-time publishing configuration declared via `#[api(mercure)]` or
-/// `#[api(mercure(...))]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MercureMetadata {
-    /// Marks published updates as private (`private=on`) on the Mercure hub.
-    pub private: bool,
-    /// Also publishes updates to the resource's collection topic (`base_path`).
-    pub include_collection: bool,
-    /// Additional static topic IRIs to publish alongside the canonical resource IRI.
-    pub topics: &'static [&'static str],
-}
-
-impl MercureMetadata {
-    /// Default Mercure publishing configuration (`private: false`, `include_collection: true`).
-    pub const DEFAULT: Self = Self {
-        private: false,
-        include_collection: true,
-        topics: &[],
-    };
-}
-
 /// Static HTTP caching directives declared via `#[api(cache(...))]` or
 /// `App::default_cache_headers(...)`.
 ///
@@ -410,8 +389,6 @@ pub struct ResourceMetadata {
     pub max_depth: Option<usize>,
     /// Optional default resource-level security expression inherited by operations.
     pub security: Option<&'static SecurityExpr>,
-    /// Optional Mercure real-time publishing configuration.
-    pub mercure: Option<MercureMetadata>,
     /// Optional resource-level HTTP cache header configuration.
     pub cache_headers: Option<CacheHeadersConfig>,
 }
@@ -440,7 +417,6 @@ impl ResourceMetadata {
     ///     property_filter_enabled: false,
     ///     max_depth: None,
     ///     security: None,
-    ///     mercure: None,
     ///     cache_headers: None,
     /// };
     ///

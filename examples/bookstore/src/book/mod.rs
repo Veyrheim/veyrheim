@@ -1,4 +1,4 @@
-//! `Book` resource slice: API contract, SeaORM entity, mappers, providers, and processors.
+//! `Book` resource slice: API contract, ORM entity, mappers, providers, and processors.
 
 pub mod entity;
 pub mod mapper;
@@ -29,7 +29,6 @@ use self::provider::{AuthorBooksCollectionProvider, BookCollectionProvider, Book
     path = "/api/books",
     types = ["https://schema.org/Book"],
     description = "A book available in the bookstore catalog.",
-    mercure,
     cache(
         max_age = 30,
         shared_max_age = 120,

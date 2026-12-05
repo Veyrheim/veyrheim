@@ -10,8 +10,7 @@ dispatch, and opt-in resource auto-discovery.
 ## Authentication (`Authenticator`) & Security Rules
 
 Register a pluggable `Authenticator` on `App` to extract an optional `Principal` from incoming HTTP
-headers (see `examples/bookstore/src/auth/mod.rs` for an HS256 JWT implementation using
-`jsonwebtoken`):
+headers (see `examples/bookstore/src/auth/mod.rs` for an HS256 JWT implementation):
 
 ```rust
 App::new()
@@ -108,5 +107,5 @@ pub enum BookStatus {
 - **Async queue processing (`messenger`):** mark a write operation `messenger` (defaults to
   `202 Accepted`) and pair it with `AsyncDispatchProcessor<YourMessageDispatcher, R>`.
 - **Auto-discovery:** explicit `.resource::<R>()` is the default; enable the `auto-discovery`
-  feature and call `App::discover_resources()` to mount every linked `#[derive(ApiResource)]` via
-  `inventory`.
+  feature and call `App::discover_resources()` to mount every linked `#[derive(ApiResource)]`
+  automatically.

@@ -1,5 +1,4 @@
-//! **Veyrheim** — a compile-time JSON-LD / Hydra REST API framework for Rust inspired by
-//! PHP API Platform (v4.2+).
+//! **Veyrheim** — a compile-time JSON-LD / Hydra REST API framework for Rust.
 //!
 //! # Fixed architectural pillars
 //!
@@ -27,33 +26,29 @@ pub use veyrheim_core::{
     BooleanFilter, CacheHeadersConfig, CollectionContext, CollectionProvider, ConstraintViolation,
     CustomFilter, DateFilter, DateNullManagement, DateTime, Decimal, Embedded, EnumVariantResource,
     ExactFilter, ExistsFilter, FilterCondition, FilterQueryParam, FilterScalar, HookEvent,
-    HookStage, Iri, ItemContext, ItemProvider, LifecycleHook, MercureMetadata, MessageDispatcher,
-    NumericFilter, OrderSpec, Page, PageMode, PaginationConfig, PaginationInput, PatchField,
-    Principal, ProcessContext, Processor, QueryParams, RangeFilter, ResourceFilters,
-    ResourceMetadata, SearchFilter, SearchStrategy, SecurityCheckContext, SecurityEvaluator,
-    SecurityExpr, SecurityVoter, SingleId, SortDirection, StateRegistry, StatusCode,
-    TypedSecurityGuard, Utc, Uuid, ValidateResource, ValidationContext, Vote, garde, when_group,
+    HookStage, Iri, ItemContext, ItemProvider, LifecycleHook, MessageDispatcher, NumericFilter,
+    OrderSpec, Page, PageMode, PaginationConfig, PaginationInput, PatchField, Principal,
+    ProcessContext, Processor, QueryParams, RangeFilter, ResourceFilters, ResourceMetadata,
+    SearchFilter, SearchStrategy, SecurityCheckContext, SecurityEvaluator, SecurityExpr,
+    SecurityVoter, SingleId, SortDirection, StateRegistry, StatusCode, TypedSecurityGuard, Utc,
+    Uuid, ValidateResource, ValidationContext, Vote, garde, when_group,
 };
 pub use veyrheim_macros::{ApiResource, processor, provider};
 
-/// Axum HTTP transport and `App` builder.
-#[cfg(feature = "axum")]
-pub use veyrheim_axum as axum;
+/// HTTP transport and `App` builder.
+#[cfg(feature = "http")]
+pub use veyrheim_http as http;
 
-#[cfg(feature = "axum")]
-pub use veyrheim_axum::{App, BuildError, BuiltApp};
+#[cfg(feature = "http")]
+pub use veyrheim_http::{App, BuildError, BuiltApp};
 
 /// OpenAPI 3.1 and JSON Schema generation.
 #[cfg(feature = "openapi")]
 pub use veyrheim_openapi as openapi;
 
-/// Reusable SeaORM query, filter, ordering, and pagination helpers.
-#[cfg(feature = "seaorm")]
-pub use veyrheim_seaorm as seaorm;
-
-/// Mercure real-time JSON-LD publishing decorator.
-#[cfg(feature = "mercure")]
-pub use veyrheim_mercure as mercure;
+/// Reusable ORM query, filter, ordering, and pagination helpers.
+#[cfg(feature = "orm")]
+pub use veyrheim_orm as orm;
 
 /// HTTP caching (`ETag`, `Cache-Control`) and IRI invalidation.
 #[cfg(feature = "cache")]
@@ -63,10 +58,10 @@ pub use veyrheim_cache as cache;
 #[cfg(feature = "test-utils")]
 pub use veyrheim_test as test;
 
-/// Internal macro invoked by `#[derive(ApiResource)]` to opt into `inventory`-based resource
+/// Internal macro invoked by `#[derive(ApiResource)]` to opt into compile-time resource
 /// auto-discovery when the `auto-discovery` feature is enabled.
 #[doc(hidden)]
-#[cfg(all(feature = "auto-discovery", feature = "axum"))]
+#[cfg(all(feature = "auto-discovery", feature = "http"))]
 #[macro_export]
 macro_rules! __register_discovered_resource {
     ($ty:ty) => {
@@ -75,8 +70,8 @@ macro_rules! __register_discovered_resource {
                 metadata: <$ty as $crate::core::ApiResource>::METADATA,
             }
         }
-        $crate::axum::__private::inventory::submit! {
-            $crate::axum::DiscoveredResource {
+        $crate::http::__private::inventory::submit! {
+            $crate::http::DiscoveredResource {
                 short_name: <$ty as $crate::core::ApiResource>::METADATA.short_name,
                 register: |app| app.resource::<$ty>(),
             }
@@ -85,9 +80,9 @@ macro_rules! __register_discovered_resource {
 }
 
 /// Internal macro invoked by `#[derive(ApiResource)]` when `auto-discovery` is enabled without
-/// `axum`.
+/// `http`.
 #[doc(hidden)]
-#[cfg(all(feature = "auto-discovery", not(feature = "axum")))]
+#[cfg(all(feature = "auto-discovery", not(feature = "http")))]
 #[macro_export]
 macro_rules! __register_discovered_resource {
     ($ty:ty) => {

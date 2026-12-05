@@ -16,22 +16,23 @@ cargo run -p veyrheim-cli -- --help
 
 ## `veyrheim new` — Scaffold a New Project
 
-Generates a complete Edition 2024 Veyrheim project with a starter resource, Axum binary, OpenAPI
-3.1 + Swagger UI / ReDoc / Scalar endpoints, and an end-to-end `veyrheim-test` integration test:
+Generates a complete Edition 2024 Veyrheim project with a starter resource, HTTP server binary,
+OpenAPI 3.1, Swagger UI, ReDoc, and Scalar endpoints, and an end-to-end `veyrheim-test` integration
+test:
 
 ```bash
 # In-memory starter project (zero external database setup)
 veyrheim new acme-api --resource Product
 
-# SeaORM + SQLite starter project (entity, mapper, Filterable column map, CRUD processors)
-veyrheim new acme-api --resource Product --seaorm --port 4000
+# ORM + SQLite starter project (entity, mapper, Filterable column map, CRUD processors)
+veyrheim new acme-api --resource Product --orm --port 4000
 ```
 
 Options:
 
 - `--dir <path>` — target folder (defaults to `./<kebab-name>`)
 - `--resource <Name>` — starter resource name (defaults to `Item`)
-- `--seaorm` — include `sea-orm`, `veyrheim-seaorm`, entity, mapper, and SQLite schema bootstrap
+- `--orm` — include `veyrheim-orm`, entity, mapper, and SQLite schema bootstrap
 - `--port <port>` — default bind port in `src/main.rs` (defaults to `3000`)
 - `--force` — overwrite existing files
 
@@ -45,9 +46,9 @@ coupled to database entities) and explicit providers/processors in dedicated sub
 veyrheim make:resource BlogPost \
   --fields "title:String,body:String,summary:Option<String>"
 
-# SeaORM vertical slice with entity/, mapper/, provider/, processor/
+# ORM vertical slice with entity/, mapper/, provider/, processor/
 veyrheim make:resource Article \
-  --seaorm \
+  --orm \
   --id-type uuid \
   --operations get,get_collection,post,patch,delete \
   --fields "title:String,views:i32,summary:Option<String>"
@@ -55,12 +56,12 @@ veyrheim make:resource Article \
 
 Alias: `veyrheim make-resource`.
 
-Generated layout (`--seaorm`):
+Generated layout (`--orm`):
 
 ```text
 src/article/
 ├── mod.rs                 # Pure #[derive(ApiResource)] contract (zero DB attributes)
-├── entity/mod.rs          # SeaORM DeriveEntityModel table definition
+├── entity/mod.rs          # ORM table model definition
 ├── mapper/mod.rs          # Explicit Model -> Article & ArticleFilterable -> Column maps
 ├── provider/
 │   ├── mod.rs

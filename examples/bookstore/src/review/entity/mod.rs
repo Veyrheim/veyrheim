@@ -1,4 +1,4 @@
-//! SeaORM entity for the `reviews` table.
+//! ORM entity for the `reviews` table.
 
 use chrono::{DateTime, Utc};
 use sea_orm::entity::prelude::*;

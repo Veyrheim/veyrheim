@@ -3,9 +3,8 @@ title: Testing with veyrheim-test
 description: In-process TestClient, JSON-LD / Hydra / JSON Schema assertions, and database-free InMemoryStore fakes.
 ---
 
-`veyrheim-test` brings PHP API Platform's `ApiTestCase` ergonomics to Rust: exercise full Axum
-JSON-LD / Hydra request pipelines **in-process**, with zero network sockets and optionally zero
-database dependencies.
+`veyrheim-test` lets you exercise full JSON-LD / Hydra request pipelines **in-process**, with zero
+network sockets and optionally zero database dependencies.
 
 Add it to `[dev-dependencies]` (or enable the `test-utils` feature on `veyrheim` to access it as
 `veyrheim::test`):
@@ -18,7 +17,7 @@ veyrheim-test = "0.1"
 
 ## In-Process `TestClient`
 
-`TestClient` wraps an `axum::Router` or `BuiltApp` and automatically sets:
+`TestClient` wraps a `BuiltApp` or HTTP router and automatically sets:
 
 - `Accept: application/ld+json` on all requests (unless overridden via `get_with_headers` or
   `with_header`).
@@ -90,7 +89,7 @@ client
 
 ## Database-Free In-Memory Fakes
 
-To test contracts, security rules, validation, caching, and Mercure decorators without a database:
+To test contracts, security rules, validation, and caching without a database:
 
 - **`InMemoryStore<R>`** implements `ItemProvider`, `CollectionProvider`, and `Processor`
   (`POST`, `PUT`, `PATCH`, `DELETE`) for any `ApiResource` with `R::Id: Ord`:
@@ -102,7 +101,7 @@ To test contracts, security rules, validation, caching, and Mercure decorators w
   resources.
 
 ```rust
-use veyrheim_axum::App;
+use veyrheim_http::App;
 use veyrheim_test::{InMemoryStore, TestClient};
 
 let store = InMemoryStore::<Gadget>::with_uuid_v7(|g, id| g.id = id);

@@ -4148,41 +4148,14 @@ dependencies = [
  "tokio",
  "tower",
  "trybuild",
- "veyrheim-axum",
  "veyrheim-cache",
  "veyrheim-core",
+ "veyrheim-http",
  "veyrheim-jsonld",
  "veyrheim-macros",
- "veyrheim-mercure",
  "veyrheim-openapi",
- "veyrheim-seaorm",
+ "veyrheim-orm",
  "veyrheim-test",
-]
-
-[[package]]
-name = "veyrheim-axum"
-version = "0.1.0"
-dependencies = [
- "axum",
- "criterion",
- "garde",
- "http",
- "inventory",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tower",
- "utoipa-redoc",
- "utoipa-scalar",
- "utoipa-swagger-ui",
- "uuid",
- "veyrheim-cache",
- "veyrheim-core",
- "veyrheim-jsonld",
- "veyrheim-macros",
- "veyrheim-mercure",
- "veyrheim-openapi",
 ]
 
 [[package]]
@@ -4231,6 +4204,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "veyrheim-http"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "criterion",
+ "garde",
+ "http",
+ "inventory",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tower",
+ "utoipa-redoc",
+ "utoipa-scalar",
+ "utoipa-swagger-ui",
+ "uuid",
+ "veyrheim-cache",
+ "veyrheim-core",
+ "veyrheim-jsonld",
+ "veyrheim-macros",
+ "veyrheim-openapi",
+]
+
+[[package]]
 name = "veyrheim-jsonld"
 version = "0.1.0"
 dependencies = [
@@ -4250,24 +4248,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "veyrheim-mercure"
-version = "0.1.0"
-dependencies = [
- "axum",
- "chrono",
- "jsonwebtoken",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tracing",
- "veyrheim-core",
- "veyrheim-jsonld",
- "veyrheim-macros",
-]
-
-[[package]]
 name = "veyrheim-openapi"
 version = "0.1.0"
 dependencies = [
@@ -4279,7 +4259,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "veyrheim-seaorm"
+name = "veyrheim-orm"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -4302,8 +4282,8 @@ dependencies = [
  "tokio",
  "tower",
  "uuid",
- "veyrheim-axum",
  "veyrheim-core",
+ "veyrheim-http",
  "veyrheim-jsonld",
  "veyrheim-macros",
  "veyrheim-openapi",

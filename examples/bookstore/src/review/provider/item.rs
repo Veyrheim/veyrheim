@@ -1,7 +1,7 @@
 //! Single-item state provider for [`Review`].
 
 use sea_orm::{DatabaseConnection, EntityTrait};
-use veyrheim::seaorm::SeaOrmResultExt;
+use veyrheim::orm::OrmResultExt;
 use veyrheim::{ApiError, ItemContext, ItemProvider, provider};
 
 use crate::book;

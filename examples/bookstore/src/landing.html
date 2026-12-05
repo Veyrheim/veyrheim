@@ -558,7 +558,7 @@
                 Forged for Rust JSON&#8209;LD and Hydra APIs.
               </h1>
               <p class="vh-hero-lead">
-                Veyrheim is a compile-time web framework inspired by PHP API Platform. Declare pure API resource contracts with a derive macro, bind explicit state providers and processors, and serve standards-compliant hypermedia APIs on Axum with zero ORM coupling.
+                Veyrheim is a compile-time REST framework for Rust. Declare pure API resource contracts with a derive macro, bind explicit state providers and processors, and serve standards-compliant hypermedia APIs with zero ORM coupling.
               </p>
               <div class="buttons mt-5">
                 <a class="button is-medium vh-btn-bronze" href="/api/docs">Open Swagger UI</a>
@@ -582,7 +582,6 @@
     short_name = <span class="vh-tok-str">"Chronicle"</span>,
     path = <span class="vh-tok-str">"/api/chronicles"</span>,
     cache(etag, max_age = 30, shared_max_age = 120),
-    mercure,
     operations(
         get(provider = <span class="vh-tok-ty">ChronicleItemProvider</span>),
         get_collection(provider = <span class="vh-tok-ty">ChronicleCollectionProvider</span>),
@@ -702,9 +701,9 @@
 
           <div class="column is-6">
             <div class="vh-feature">
-              <h3 class="vh-feature-title">HTTP caching and real-time Mercure</h3>
+              <h3 class="vh-feature-title">HTTP caching and IRI invalidation</h3>
               <p class="vh-feature-copy">
-                Compute strong SHA-256 <code>ETag</code> digests with <code>304 Not Modified</code> negotiation, emit <code>Cache-Control</code>, <code>Vary</code>, and <code>Cache-Tags</code>, purge Varnish via HTTP <code>BAN</code>, and publish live JSON-LD updates to a Mercure hub.
+                Compute strong SHA-256 <code>ETag</code> digests with <code>304 Not Modified</code> negotiation, emit <code>Cache-Control</code>, <code>Vary</code>, and <code>Cache-Tags</code>, and invalidate reverse-proxy caches via HTTP <code>BAN</code>.
               </p>
             </div>
           </div>
@@ -713,16 +712,16 @@
             <div class="vh-feature">
               <h3 class="vh-feature-title">In-process testing and CLI scaffolding</h3>
               <p class="vh-feature-copy">
-                Exercise full Axum pipelines database-free with <code>veyrheim-test</code> and JSON Schema Draft 2020-12 assertions. Scaffold projects, vertical resource slices, and typed TypeScript SDKs with <code>veyrheim-cli</code>.
+                Exercise full HTTP pipelines database-free with <code>veyrheim-test</code> and JSON Schema Draft 2020-12 assertions. Scaffold projects, vertical resource slices, and typed TypeScript SDKs with <code>veyrheim-cli</code>.
               </p>
             </div>
           </div>
 
           <div class="column is-6">
             <div class="vh-feature">
-              <h3 class="vh-feature-title">Sub-microsecond overhead on Axum</h3>
+              <h3 class="vh-feature-title">Sub-microsecond request overhead</h3>
               <p class="vh-feature-copy">
-                Static metadata, pre-built Hydra documents, and monomorphized DTO serialization add less than a microsecond per request compared to hand-written Axum handlers.
+                Static metadata, pre-built Hydra documents, and monomorphized DTO serialization add less than a microsecond per request compared to hand-written HTTP handlers.
               </p>
             </div>
           </div>

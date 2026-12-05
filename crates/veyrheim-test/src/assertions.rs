@@ -1,5 +1,4 @@
-//! JSON-LD, Hydra, and JSON Schema Draft 2020-12 test assertions (inspired by API Platform's
-//! `ApiTestCase`).
+//! JSON-LD, Hydra, and JSON Schema Draft 2020-12 test assertions.
 
 use serde_json::Value;
 use veyrheim_core::ApiResource;

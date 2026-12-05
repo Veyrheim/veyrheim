@@ -7,32 +7,31 @@ Veyrheim is structured as a modular Cargo workspace (Rust Edition 2024, MSRV 1.9
 domain contracts and macro metadata remain completely independent of HTTP servers and database
 libraries.
 
-## Crate Overview
+## Crate overview
 
 | Crate | Responsibility |
 | --- | --- |
 | `veyrheim` | Facade crate re-exporting sub-crates behind Cargo feature flags |
-| `veyrheim-core` | Metadata types, `ItemProvider`, `CollectionProvider`, `Processor`, typed contexts, `Page<R>`, `Iri<T>`, `Embedded<T>`, security expressions & voters, lifecycle hooks, errors, filters (no Axum, no SeaORM) |
+| `veyrheim-core` | Metadata types, `ItemProvider`, `CollectionProvider`, `Processor`, typed contexts, `Page<R>`, `Iri<T>`, `Embedded<T>`, security expressions and voters, lifecycle hooks, errors, filters (no HTTP server, no ORM) |
 | `veyrheim-macros` | `#[derive(ApiResource)]`, `#[provider(...)]`, and `#[processor(...)]` proc macros with spanned compile errors |
 | `veyrheim-jsonld` | JSON-LD / Hydra serialization, `@context`, collections, views, search, entrypoint, Hydra docs |
-| `veyrheim-openapi` | OpenAPI 3.1 + JSON Schema Draft 2020-12 generation (`utoipa`) |
-| `veyrheim-axum` | Axum router, `App::prefix`, request pipelines, content negotiation, startup DI registry, decorators, Criterion benchmarks |
-| `veyrheim-seaorm` | Reusable SeaORM helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`, error conversion) |
-| `veyrheim-mercure` | Mercure real-time JSON-LD publishing (`Processor` decorator, HS256 JWT, `HttpMercurePublisher`, `InMemoryMercurePublisher`) |
+| `veyrheim-openapi` | OpenAPI 3.1 and JSON Schema Draft 2020-12 generation |
+| `veyrheim-http` | HTTP router, `App::prefix`, request pipelines, content negotiation, startup DI registry, decorators, Criterion benchmarks |
+| `veyrheim-orm` | Reusable ORM helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`, error conversion) |
 | `veyrheim-cache` | HTTP caching (SHA-256 `ETag`, `304`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`) and IRI invalidation (`VarnishBanPurger`, `InMemoryCachePurger`) |
 | `veyrheim-test` | In-process `TestClient`, JSON-LD / Hydra / JSON Schema assertions, `InMemoryStore` and `StaticFixtureProvider` fakes |
 | `veyrheim-cli` | Scaffolding (`veyrheim new`, `veyrheim make:resource`) and OpenAPI 3.1 TypeScript SDK generation (`veyrheim generate:ts`) |
 
-## Reference Example Layout (`examples/bookstore`)
+## Reference example layout (`examples/bookstore`)
 
 The reference bookstore organizes each resource as a **vertical slice** keeping the pure API
-contract at the root (`mod.rs`) and persistence/state logic in dedicated subfolders:
+contract at the root (`mod.rs`) and persistence and state logic in dedicated subfolders:
 
 ```text
 examples/bookstore/src/
 ├── author/
 │   ├── mod.rs           # Pure #[derive(ApiResource)] contract
-│   ├── entity/mod.rs    # SeaORM model
+│   ├── entity/mod.rs    # ORM table model
 │   ├── mapper/mod.rs    # Exhaustive AuthorFilterable -> Column + Model -> Author
 │   ├── provider/        # item.rs, collection.rs
 │   └── processor/       # create.rs, update.rs, delete.rs

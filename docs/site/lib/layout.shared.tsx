@@ -27,8 +27,8 @@ export function baseOptions(): BaseLayoutProps {
         url: '/docs/tooling/cli-and-codegen',
       },
       {
-        text: 'Parity',
-        url: '/docs/architecture/parity',
+        text: 'Architecture',
+        url: '/docs/architecture/overview',
       },
     ],
     githubUrl: `https://github.com/${gitConfig.user}/${gitConfig.repo}`,
