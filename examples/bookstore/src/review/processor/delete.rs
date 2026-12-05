@@ -2,22 +2,12 @@
 
 use sea_orm::{DatabaseConnection, EntityTrait};
 use veyrheim::seaorm::SeaOrmResultExt;
-use veyrheim::{ApiError, ProcessContext, Processor};
+use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
 use crate::review::{Review, entity};
 
 /// Deletes an existing [`Review`].
-pub struct DeleteReviewProcessor {
-    db: DatabaseConnection,
-}
-
-impl DeleteReviewProcessor {
-    /// Creates a new [`DeleteReviewProcessor`] backed by `db`.
-    pub const fn new(db: DatabaseConnection) -> Self {
-        Self { db }
-    }
-}
-
+#[processor(db: DatabaseConnection)]
 impl Processor<Review> for DeleteReviewProcessor {
     async fn process(
         &self,

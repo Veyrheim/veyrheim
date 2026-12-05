@@ -54,11 +54,10 @@ Providers and processors own all data access and mapping (SQL, HTTP, or in-memor
 use sea_orm::{DatabaseConnection, EntityTrait, QueryOrder};
 use veyrheim::seaorm::{SeaOrmResultExt, paginate};
 use veyrheim::{
-    ApiError, CollectionContext, CollectionProvider, ItemContext, ItemProvider, Page,
+    ApiError, CollectionContext, CollectionProvider, ItemContext, ItemProvider, Page, provider,
 };
 
-pub struct BookItemProvider { db: DatabaseConnection }
-
+#[provider(db: DatabaseConnection)]
 impl ItemProvider<Book> for BookItemProvider {
     async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
         let model = entity::book::Entity::find_by_id(*ctx.id())
@@ -69,8 +68,7 @@ impl ItemProvider<Book> for BookItemProvider {
     }
 }
 
-pub struct BookCollectionProvider { db: DatabaseConnection }
-
+#[provider(db: DatabaseConnection)]
 impl CollectionProvider<Book> for BookCollectionProvider {
     async fn provide(&self, ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {
         let query = entity::book::Entity::find().order_by_asc(entity::book::Column::Id);
@@ -79,23 +77,24 @@ impl CollectionProvider<Book> for BookCollectionProvider {
 }
 ```
 
+`#[provider(...)]` and `#[processor(...)]` generate the backing struct, `const fn new(...)`, and
+startup dependency injection from `App::state(...)`. Manual structs with explicit
+`.provider(...)` / `.processor(...)` registration remain fully supported and override injected
+instances whenever registered.
+
 ## 3. Build & Serve with Fail-Fast Validation
 
 ```rust,ignore
 let router = veyrheim::App::new()
-    .provider(BookItemProvider::new(db.clone()))
-    .provider(BookCollectionProvider::new(db.clone()))
-    .processor(CreateBookProcessor::new(db.clone()))
-    .processor(UpdateBookProcessor::new(db.clone()))
-    .processor(DeleteBookProcessor::new(db.clone()))
+    .state(db.clone())
     .resource::<Book>()
     .docs("/docs")
     .build()?
     .into_router();
 ```
 
-If any operation references an unregistered provider or processor, `App::build()` fails
-immediately with a complete list of every missing binding.
+If any operation references an unregistered provider, processor, or missing shared `.state(...)`
+dependency, `App::build()` fails immediately with a complete list of every missing binding.
 
 ## 4. Run the Bookstore Dev Server in Your Browser
 

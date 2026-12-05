@@ -3,24 +3,14 @@
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, DatabaseConnection};
 use veyrheim::seaorm::{SeaOrmResultExt, ensure_iri_exists};
-use veyrheim::{ApiError, ProcessContext, Processor};
+use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
 use crate::author;
 use crate::book::mapper::to_book;
 use crate::book::{Book, entity};
 
 /// Persists updates (`PUT` / `PATCH`) to an existing [`Book`], preserving non-writable fields.
-pub struct UpdateBookProcessor {
-    db: DatabaseConnection,
-}
-
-impl UpdateBookProcessor {
-    /// Creates a new [`UpdateBookProcessor`] backed by `db`.
-    pub const fn new(db: DatabaseConnection) -> Self {
-        Self { db }
-    }
-}
-
+#[processor(db: DatabaseConnection)]
 impl Processor<Book> for UpdateBookProcessor {
     async fn process(
         &self,

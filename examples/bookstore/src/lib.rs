@@ -20,20 +20,8 @@ use veyrheim::openapi::OpenApiInfo;
 use veyrheim::{App, BuildError, BuiltApp};
 
 use crate::author::Author;
-use crate::author::processor::{
-    CreateAuthorProcessor, DeleteAuthorProcessor, UpdateAuthorProcessor,
-};
-use crate::author::provider::{AuthorCollectionProvider, AuthorItemProvider};
 use crate::book::Book;
-use crate::book::processor::{CreateBookProcessor, DeleteBookProcessor, UpdateBookProcessor};
-use crate::book::provider::{
-    AuthorBooksCollectionProvider, BookCollectionProvider, BookItemProvider,
-};
 use crate::review::Review;
-use crate::review::processor::{CreateReviewProcessor, DeleteReviewProcessor};
-use crate::review::provider::{
-    BookReviewsCollectionProvider, ReviewCollectionProvider, ReviewItemProvider,
-};
 
 /// Bookstore example crate version.
 ///
@@ -184,26 +172,7 @@ pub async fn seed_sample_data(db: &DatabaseConnection) -> Result<(), DbErr> {
 /// Returns [`BuildError`] if any required provider or processor is missing.
 pub fn build_app(db: &DatabaseConnection) -> Result<BuiltApp, BuildError> {
     App::new()
-        // Author providers & processors
-        .provider(AuthorItemProvider::new(db.clone()))
-        .provider(AuthorCollectionProvider::new(db.clone()))
-        .processor(CreateAuthorProcessor::new(db.clone()))
-        .processor(UpdateAuthorProcessor::new(db.clone()))
-        .processor(DeleteAuthorProcessor::new(db.clone()))
-        // Book providers & processors
-        .provider(BookItemProvider::new(db.clone()))
-        .provider(BookCollectionProvider::new(db.clone()))
-        .provider(AuthorBooksCollectionProvider::new(db.clone()))
-        .processor(CreateBookProcessor::new(db.clone()))
-        .processor(UpdateBookProcessor::new(db.clone()))
-        .processor(DeleteBookProcessor::new(db.clone()))
-        // Review providers & processors
-        .provider(ReviewItemProvider::new(db.clone()))
-        .provider(ReviewCollectionProvider::new(db.clone()))
-        .provider(BookReviewsCollectionProvider::new(db.clone()))
-        .processor(CreateReviewProcessor::new(db.clone()))
-        .processor(DeleteReviewProcessor::new(db.clone()))
-        // Resources
+        .state(db.clone())
         .resource::<Author>()
         .resource::<Book>()
         .resource::<Review>()

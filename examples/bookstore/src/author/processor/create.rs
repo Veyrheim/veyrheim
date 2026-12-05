@@ -4,23 +4,13 @@ use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, DatabaseConnection};
 use uuid::Uuid;
 use veyrheim::seaorm::SeaOrmResultExt;
-use veyrheim::{ApiError, ProcessContext, Processor};
+use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
 use crate::author::mapper::to_author;
 use crate::author::{Author, entity};
 
 /// Persists a newly created [`Author`] with a UUID v7 primary key.
-pub struct CreateAuthorProcessor {
-    db: DatabaseConnection,
-}
-
-impl CreateAuthorProcessor {
-    /// Creates a new [`CreateAuthorProcessor`] backed by `db`.
-    pub const fn new(db: DatabaseConnection) -> Self {
-        Self { db }
-    }
-}
-
+#[processor(db: DatabaseConnection)]
 impl Processor<Author> for CreateAuthorProcessor {
     async fn process(
         &self,

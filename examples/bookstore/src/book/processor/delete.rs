@@ -2,22 +2,12 @@
 
 use sea_orm::{DatabaseConnection, EntityTrait};
 use veyrheim::seaorm::SeaOrmResultExt;
-use veyrheim::{ApiError, ProcessContext, Processor};
+use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
 use crate::book::{Book, entity};
 
 /// Deletes an existing [`Book`] from SeaORM.
-pub struct DeleteBookProcessor {
-    db: DatabaseConnection,
-}
-
-impl DeleteBookProcessor {
-    /// Creates a new [`DeleteBookProcessor`] backed by `db`.
-    pub const fn new(db: DatabaseConnection) -> Self {
-        Self { db }
-    }
-}
-
+#[processor(db: DatabaseConnection)]
 impl Processor<Book> for DeleteBookProcessor {
     async fn process(
         &self,

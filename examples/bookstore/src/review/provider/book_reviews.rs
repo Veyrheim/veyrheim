@@ -2,23 +2,13 @@
 
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use veyrheim::seaorm::{SeaOrmQueryExt, paginate};
-use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page};
+use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
 
 use crate::review::mapper::{review_column, to_review};
 use crate::review::{Review, ReviewBookReviewsUriVariables, entity};
 
 /// Loads all [`Review`] resources for a specific book (`/books/{book_id}/reviews`).
-pub struct BookReviewsCollectionProvider {
-    db: DatabaseConnection,
-}
-
-impl BookReviewsCollectionProvider {
-    /// Creates a new [`BookReviewsCollectionProvider`] backed by `db`.
-    pub const fn new(db: DatabaseConnection) -> Self {
-        Self { db }
-    }
-}
-
+#[provider(db: DatabaseConnection)]
 impl CollectionProvider<Review, ReviewBookReviewsUriVariables> for BookReviewsCollectionProvider {
     async fn provide(
         &self,

@@ -5,7 +5,7 @@ use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, DatabaseConnection};
 use uuid::Uuid;
 use veyrheim::seaorm::{SeaOrmResultExt, ensure_iri_exists};
-use veyrheim::{ApiError, ProcessContext, Processor};
+use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
 use crate::book;
 use crate::review::mapper::to_review;
@@ -13,17 +13,7 @@ use crate::review::{Review, entity};
 
 /// Persists a newly created [`Review`] and hydrates its embedded [`crate::book::Book`] in the
 /// response.
-pub struct CreateReviewProcessor {
-    db: DatabaseConnection,
-}
-
-impl CreateReviewProcessor {
-    /// Creates a new [`CreateReviewProcessor`] backed by `db`.
-    pub const fn new(db: DatabaseConnection) -> Self {
-        Self { db }
-    }
-}
-
+#[processor(db: DatabaseConnection)]
 impl Processor<Review> for CreateReviewProcessor {
     async fn process(
         &self,
