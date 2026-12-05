@@ -1,0 +1,18 @@
+msrv = "1.94"
+doc-valid-idents = [
+    "JSON-LD",
+    "OpenAPI",
+    "SeaORM",
+    "ReDoc",
+    "GraphQL",
+    "TypeScript",
+    "GitHub",
+    "PostgreSQL",
+    "SQLite",
+    "ETag",
+    "IriTemplate",
+    "ApiResource",
+    "ApiDocumentation",
+    "ConstraintViolation",
+    "..",
+]

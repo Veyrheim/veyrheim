@@ -1,0 +1,7 @@
+/target
+/docs/guide/book
+**/*.rs.bk
+*.swp
+.DS_Store
+.env
+*.snap.new

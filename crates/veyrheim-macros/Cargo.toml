@@ -1,0 +1,17 @@
+[package]
+name = "veyrheim-macros"
+description = "Procedural macros (#[derive(ApiResource)], filters, properties, operations) for Veyrheim."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true

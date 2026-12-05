@@ -1,0 +1,19 @@
+[package]
+name = "veyrheim-core"
+description = "Transport- and persistence-agnostic core types, metadata, and state provider/processor traits for Veyrheim."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = []
+# Enables optional resource auto-discovery via the `inventory` crate (Phase 4).
+auto-discovery = []
+
+[lints]
+workspace = true

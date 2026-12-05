@@ -1,0 +1,23 @@
+[package]
+name = "veyrheim-openapi"
+description = "OpenAPI 3.1 and JSON-LD-flavored JSON Schema generation from Veyrheim metadata."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = []
+# Serves Swagger UI assets (Phase 1).
+swagger-ui = []
+# Serves ReDoc UI assets (Phase 3).
+redoc = []
+# Serves Scalar UI assets (Phase 3).
+scalar = []
+
+[lints]
+workspace = true

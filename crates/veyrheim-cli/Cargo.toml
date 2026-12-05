@@ -1,0 +1,19 @@
+[package]
+name = "veyrheim-cli"
+description = "Command-line scaffolding and code generation tool for Veyrheim."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[[bin]]
+name = "veyrheim"
+path = "src/main.rs"
+doc = false
+
+[lints]
+workspace = true

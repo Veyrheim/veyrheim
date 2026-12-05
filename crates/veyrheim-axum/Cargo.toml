@@ -1,0 +1,27 @@
+[package]
+name = "veyrheim-axum"
+description = "Axum HTTP transport layer, request pipelines, content negotiation, and state registry for Veyrheim."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["openapi"]
+# Mounts OpenAPI JSON endpoints and interactive documentation routes.
+openapi = []
+# Enables Swagger UI route mounting.
+swagger-ui = ["openapi"]
+# Enables ReDoc route mounting.
+redoc = ["openapi"]
+# Enables Scalar route mounting.
+scalar = ["openapi"]
+# Enables optional `inventory`-based resource auto-discovery.
+auto-discovery = []
+
+[lints]
+workspace = true

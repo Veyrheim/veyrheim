@@ -1,0 +1,50 @@
+[package]
+name = "veyrheim"
+description = "A compile-time JSON-LD / Hydra REST API framework for Rust inspired by API Platform."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+veyrheim-core.workspace = true
+veyrheim-macros.workspace = true
+veyrheim-jsonld.workspace = true
+veyrheim-axum = { workspace = true, optional = true }
+veyrheim-openapi = { workspace = true, optional = true }
+veyrheim-seaorm = { workspace = true, optional = true }
+veyrheim-mercure = { workspace = true, optional = true }
+veyrheim-cache = { workspace = true, optional = true }
+veyrheim-test = { workspace = true, optional = true }
+
+[features]
+default = ["axum", "openapi"]
+# Enables the Axum HTTP layer and `App` builder.
+axum = ["dep:veyrheim-axum"]
+# Enables OpenAPI 3.1 schema generation.
+openapi = ["dep:veyrheim-openapi", "veyrheim-axum?/openapi"]
+# Enables Swagger UI route mounting.
+swagger-ui = ["openapi", "veyrheim-openapi/swagger-ui", "veyrheim-axum?/swagger-ui"]
+# Enables ReDoc route mounting.
+redoc = ["openapi", "veyrheim-openapi/redoc", "veyrheim-axum?/redoc"]
+# Enables Scalar route mounting.
+scalar = ["openapi", "veyrheim-openapi/scalar", "veyrheim-axum?/scalar"]
+# Enables reusable SeaORM helpers for providers and processors.
+seaorm = ["dep:veyrheim-seaorm"]
+# Enables Mercure real-time publishing decorator.
+mercure = ["dep:veyrheim-mercure"]
+# Enables HTTP caching and IRI invalidation.
+cache = ["dep:veyrheim-cache"]
+# Enables optional `inventory`-based resource auto-discovery.
+auto-discovery = ["veyrheim-core/auto-discovery", "veyrheim-axum?/auto-discovery"]
+# Enables testing client, assertions, and in-memory fakes.
+test-utils = ["axum", "dep:veyrheim-test"]
+# Enables all framework features (excluding test utilities).
+full = ["axum", "openapi", "swagger-ui", "redoc", "scalar", "seaorm", "mercure", "cache", "auto-discovery"]
+
+[lints]
+workspace = true
