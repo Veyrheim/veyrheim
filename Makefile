@@ -77,8 +77,8 @@ open-books: ## Open /books JSON-LD for a running bookstore dev server
 	else echo "Open $(DEV_URL)/books in your browser"; fi
 
 smoke-bookstore: ## Start bookstore briefly on port 3101, verify /books and /docs, and print response
-	@$(CARGO) build -p bookstore --quiet && \
-	BIND_ADDR="127.0.0.1:3101" ./target/debug/bookstore & \
+	@$(CARGO) build -p bookstore --quiet
+	@BIND_ADDR="127.0.0.1:3101" ./target/debug/bookstore >/dev/null 2>&1 & \
 	PID=$$!; \
 	trap 'kill $$PID 2>/dev/null || true' EXIT; \
 	for _ in $$(seq 1 40); do \
