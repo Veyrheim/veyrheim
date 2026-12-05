@@ -17,8 +17,13 @@ expression: json
           "@type": {
             "type": "string"
           },
+          "author": {
+            "format": "iri-reference",
+            "type": "string"
+          },
           "id": {
-            "type": "integer"
+            "format": "uuid",
+            "type": "string"
           },
           "summary": {
             "type": [
@@ -34,12 +39,17 @@ expression: json
           "@id",
           "@type",
           "id",
-          "title"
+          "title",
+          "author"
         ],
         "type": "object"
       },
       "BookPatch": {
         "properties": {
+          "author": {
+            "format": "iri-reference",
+            "type": "string"
+          },
           "summary": {
             "type": [
               "string",
@@ -54,6 +64,10 @@ expression: json
       },
       "BookWrite": {
         "properties": {
+          "author": {
+            "format": "iri-reference",
+            "type": "string"
+          },
           "summary": {
             "type": [
               "string",
@@ -65,7 +79,8 @@ expression: json
           }
         },
         "required": [
-          "title"
+          "title",
+          "author"
         ],
         "type": "object"
       },
@@ -141,6 +156,104 @@ expression: json
   },
   "openapi": "3.1.0",
   "paths": {
+    "/authors/{author_id}/books": {
+      "get": {
+        "operationId": "get_book_author_books",
+        "parameters": [
+          {
+            "description": "Path parameter `author_id`",
+            "in": "path",
+            "name": "author_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1-based page number",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of items per page",
+            "in": "query",
+            "name": "itemsPerPage",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Disable total count query when true",
+            "in": "query",
+            "name": "partial",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Filter on `title`",
+            "in": "query",
+            "name": "title",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter on `title`",
+            "in": "query",
+            "name": "order[title]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraCollection.Book"
+                }
+              }
+            },
+            "description": "Hydra collection retrieved"
+          },
+          "400": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraError"
+                }
+              }
+            },
+            "description": "Invalid pagination or query parameters"
+          },
+          "406": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraError"
+                }
+              }
+            },
+            "description": "Not acceptable"
+          }
+        },
+        "summary": "Retrieve books written by an author",
+        "tags": [
+          "Book"
+        ]
+      }
+    },
     "/books": {
       "get": {
         "operationId": "get_book_collection",
@@ -161,6 +274,33 @@ expression: json
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Disable total count query when true",
+            "in": "query",
+            "name": "partial",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Filter on `title`",
+            "in": "query",
+            "name": "title",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter on `title`",
+            "in": "query",
+            "name": "order[title]",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -253,6 +393,16 @@ expression: json
               }
             },
             "description": "Unsupported media type"
+          },
+          "422": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraError"
+                }
+              }
+            },
+            "description": "Validation failed"
           }
         },
         "summary": "Create a Book resource",
@@ -271,7 +421,8 @@ expression: json
             "name": "id",
             "required": true,
             "schema": {
-              "type": "integer"
+              "format": "uuid",
+              "type": "string"
             }
           }
         ],
@@ -314,7 +465,8 @@ expression: json
             "name": "id",
             "required": true,
             "schema": {
-              "type": "integer"
+              "format": "uuid",
+              "type": "string"
             }
           }
         ],
@@ -364,7 +516,8 @@ expression: json
             "name": "id",
             "required": true,
             "schema": {
-              "type": "integer"
+              "format": "uuid",
+              "type": "string"
             }
           }
         ],
@@ -397,7 +550,7 @@ expression: json
                 }
               }
             },
-            "description": "Invalid merge-patch payload"
+            "description": "Invalid input payload"
           },
           "404": {
             "content": {
@@ -428,9 +581,110 @@ expression: json
               }
             },
             "description": "Unsupported media type"
+          },
+          "422": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraError"
+                }
+              }
+            },
+            "description": "Validation failed"
           }
         },
         "summary": "Update a Book resource",
+        "tags": [
+          "Book"
+        ]
+      },
+      "put": {
+        "operationId": "put_book",
+        "parameters": [
+          {
+            "description": "Book identifier",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/ld+json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Book.jsonld"
+                }
+              }
+            },
+            "description": "Resource updated"
+          },
+          "400": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraError"
+                }
+              }
+            },
+            "description": "Invalid input payload"
+          },
+          "404": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraError"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "406": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraError"
+                }
+              }
+            },
+            "description": "Not acceptable"
+          },
+          "415": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraError"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "422": {
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraError"
+                }
+              }
+            },
+            "description": "Validation failed"
+          }
+        },
+        "summary": "Replace a Book resource",
         "tags": [
           "Book"
         ]

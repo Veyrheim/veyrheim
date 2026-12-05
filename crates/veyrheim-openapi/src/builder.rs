@@ -1,8 +1,8 @@
 //! Programmatic OpenAPI 3.1 document generation from static [`ResourceMetadata`].
 
 use utoipa::openapi::path::{
-    HttpMethod as UtoipaMethod, OperationBuilder, ParameterBuilder, ParameterIn, PathItem,
-    PathsBuilder,
+    HttpMethod as UtoipaMethod, OperationBuilder, Parameter, ParameterBuilder, ParameterIn,
+    PathItem, PathsBuilder,
 };
 use utoipa::openapi::request_body::RequestBodyBuilder;
 use utoipa::openapi::response::{ResponseBuilder, ResponsesBuilder};
@@ -13,7 +13,8 @@ use utoipa::openapi::{
     Content, InfoBuilder, OpenApi, OpenApiBuilder, OpenApiVersion, Ref, Required, Schema,
 };
 use veyrheim_core::{
-    HttpMethod, OperationKind, OperationMetadata, PropertyMetadata, PropertyType, ResourceMetadata,
+    FilterKind, FilterMetadata, HttpMethod, OperationKind, OperationMetadata, PropertyMetadata,
+    PropertyType, ResourceMetadata, UriVariableMetadata,
 };
 use veyrheim_jsonld::{JSONLD_MEDIA_TYPE, MERGE_PATCH_MEDIA_TYPE};
 
@@ -67,7 +68,8 @@ impl Default for OpenApiInfo {
 /// descriptors.
 ///
 /// Generates JSON-LD schemas (`{ShortName}.jsonld`, `{ShortName}Write`, `{ShortName}Patch`,
-/// `HydraCollection.{ShortName}`, and `HydraError`) plus path items for every declared operation.
+/// `HydraCollection.{ShortName}`, and `HydraError`) plus path items and filter/pagination query
+/// parameters for every declared operation and subresource.
 pub fn build_openapi(info: &OpenApiInfo, resources: &[&'static ResourceMetadata]) -> OpenApi {
     let mut info_builder = InfoBuilder::new().title(&info.title).version(&info.version);
     if let Some(desc) = &info.description {
@@ -232,19 +234,25 @@ fn build_hydra_error_schema() -> Schema {
     Schema::Object(obj)
 }
 
-fn property_to_schema(prop: &PropertyMetadata) -> Schema {
+fn property_type_to_schema(kind: PropertyType, nullable: bool) -> Schema {
     let schema_type = |base: Type| {
-        if prop.nullable {
+        if nullable {
             SchemaType::from_iter([base, Type::Null])
         } else {
             SchemaType::Type(base)
         }
     };
 
-    match prop.property_type {
+    match kind {
         PropertyType::String | PropertyType::Decimal => Schema::Object(
             ObjectBuilder::new()
                 .schema_type(schema_type(Type::String))
+                .build(),
+        ),
+        PropertyType::Iri => Schema::Object(
+            ObjectBuilder::new()
+                .schema_type(schema_type(Type::String))
+                .format(Some(SchemaFormat::Custom("iri-reference".to_owned())))
                 .build(),
         ),
         PropertyType::DateTime => Schema::Object(
@@ -288,6 +296,10 @@ fn property_to_schema(prop: &PropertyMetadata) -> Schema {
     }
 }
 
+fn property_to_schema(prop: &PropertyMetadata) -> Schema {
+    property_type_to_schema(prop.property_type, prop.nullable)
+}
+
 fn build_operation(
     resource: &ResourceMetadata,
     op: &OperationMetadata,
@@ -306,22 +318,20 @@ fn build_operation(
         .summary(Some(summary))
         .tag(resource.short_name);
 
-    if op.uri_template.contains("{id}") {
+    if op.is_subresource {
+        for var in op.uri_variables {
+            builder = builder.parameter(uri_var_path_parameter(var));
+        }
+    } else if op.uri_template.contains("{id}") {
         builder = builder.parameter(id_path_parameter(resource));
     }
 
     if op.kind == OperationKind::GetCollection {
-        builder = builder.parameter(query_int_parameter("page", "1-based page number"));
-        if resource.pagination.client_items_per_page {
-            builder = builder.parameter(query_int_parameter(
-                "itemsPerPage",
-                "Number of items per page",
-            ));
-        }
+        builder = add_collection_parameters(builder, resource);
     }
 
     builder = match op.kind {
-        OperationKind::Post => builder.request_body(Some(
+        OperationKind::Post | OperationKind::Put => builder.request_body(Some(
             RequestBodyBuilder::new()
                 .required(Some(Required::True))
                 .content(
@@ -344,6 +354,49 @@ fn build_operation(
 
     let responses = build_responses(op, read_schema, collection_schema);
     builder.responses(responses).build()
+}
+
+fn add_collection_parameters(
+    mut builder: OperationBuilder,
+    resource: &ResourceMetadata,
+) -> OperationBuilder {
+    builder = builder.parameter(query_int_parameter("page", "1-based page number"));
+    if resource.pagination.client_items_per_page {
+        builder = builder.parameter(query_int_parameter(
+            "itemsPerPage",
+            "Number of items per page",
+        ));
+    }
+    if resource.pagination.client_partial {
+        builder = builder.parameter(query_typed_parameter(
+            "partial",
+            "Disable total count query when true",
+            Type::Boolean,
+        ));
+    }
+    if resource.pagination.cursor {
+        builder = builder.parameter(query_typed_parameter(
+            "cursor",
+            "Opaque cursor token for keyset pagination",
+            Type::String,
+        ));
+    }
+    for filter in resource.filters {
+        builder = builder.parameter(filter_query_parameter(filter));
+    }
+    builder
+}
+
+fn filter_query_parameter(filter: &FilterMetadata) -> Parameter {
+    let ty = match filter.kind {
+        FilterKind::Boolean | FilterKind::Exists => Type::Boolean,
+        _ => Type::String,
+    };
+    query_typed_parameter(
+        filter.variable,
+        &format!("Filter on `{}`", filter.property),
+        ty,
+    )
 }
 
 fn jsonld_response(description: &str, schema_name: &str) -> utoipa::openapi::Response {
@@ -388,18 +441,20 @@ fn build_responses(
             .response(
                 "415",
                 jsonld_response("Unsupported media type", "HydraError"),
-            ),
+            )
+            .response("422", jsonld_response("Validation failed", "HydraError")),
         OperationKind::Patch | OperationKind::Put => ResponsesBuilder::new()
             .response(status_key, jsonld_response("Resource updated", read_schema))
             .response(
                 "400",
-                jsonld_response("Invalid merge-patch payload", "HydraError"),
+                jsonld_response("Invalid input payload", "HydraError"),
             )
             .response("404", jsonld_response("Resource not found", "HydraError"))
             .response(
                 "415",
                 jsonld_response("Unsupported media type", "HydraError"),
-            ),
+            )
+            .response("422", jsonld_response("Validation failed", "HydraError")),
         OperationKind::Delete => ResponsesBuilder::new()
             .response(
                 status_key,
@@ -421,7 +476,17 @@ fn build_responses(
         .build()
 }
 
-fn id_path_parameter(resource: &ResourceMetadata) -> utoipa::openapi::path::Parameter {
+fn uri_var_path_parameter(var: &UriVariableMetadata) -> Parameter {
+    ParameterBuilder::new()
+        .name(var.name)
+        .parameter_in(ParameterIn::Path)
+        .required(Required::True)
+        .description(Some(format!("Path parameter `{}`", var.name)))
+        .schema(Some(property_type_to_schema(var.property_type, false)))
+        .build()
+}
+
+fn id_path_parameter(resource: &ResourceMetadata) -> Parameter {
     let schema = resource.identifier_property().map_or_else(
         || {
             Schema::Object(
@@ -442,7 +507,11 @@ fn id_path_parameter(resource: &ResourceMetadata) -> utoipa::openapi::path::Para
         .build()
 }
 
-fn query_int_parameter(name: &str, description: &str) -> utoipa::openapi::path::Parameter {
+fn query_int_parameter(name: &str, description: &str) -> Parameter {
+    query_typed_parameter(name, description, Type::Integer)
+}
+
+fn query_typed_parameter(name: &str, description: &str, ty: Type) -> Parameter {
     ParameterBuilder::new()
         .name(name)
         .parameter_in(ParameterIn::Query)
@@ -450,7 +519,7 @@ fn query_int_parameter(name: &str, description: &str) -> utoipa::openapi::path::
         .description(Some(description))
         .schema(Some(
             ObjectBuilder::new()
-                .schema_type(SchemaType::Type(Type::Integer))
+                .schema_type(SchemaType::Type(ty))
                 .build(),
         ))
         .build()
