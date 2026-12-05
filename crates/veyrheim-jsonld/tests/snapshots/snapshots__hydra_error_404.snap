@@ -6,8 +6,8 @@ expression: serialize_error(&err)
   "@context": "/contexts/Error",
   "@id": "/errors/404",
   "@type": "hydra:Error",
+  "title": "Not Found",
   "detail": "Book 99 was not found",
   "status": 404,
-  "title": "Not Found",
   "type": "/errors/404"
 }

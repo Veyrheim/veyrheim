@@ -11,6 +11,6 @@ expression: doc
   "@id": "/books/1",
   "@type": "https://schema.org/Book",
   "id": 1,
-  "price_cents": 1999,
-  "title": "Dune"
+  "title": "Dune",
+  "price_cents": 1999
 }

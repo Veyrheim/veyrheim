@@ -6,157 +6,157 @@ expression: collection
   "@context": "/contexts/Book",
   "@id": "/books",
   "@type": "hydra:Collection",
+  "hydra:totalItems": 3,
   "hydra:member": [
     {
       "@id": "/books/[uuid-v7]",
       "@type": "https://schema.org/Book",
-      "author": "/authors/[uuid-v7]",
       "id": "[uuid-v7]",
+      "title": "Dune",
       "price": "19.99",
-      "published_at": "[timestamp]",
-      "published_year": 1965,
       "summary": "Desert planet epic",
-      "title": "Dune"
+      "published_year": 1965,
+      "author": "/authors/[uuid-v7]",
+      "published_at": "[timestamp]"
     },
     {
       "@id": "/books/[uuid-v7]",
       "@type": "https://schema.org/Book",
-      "author": "/authors/[uuid-v7]",
       "id": "[uuid-v7]",
+      "title": "Foundation",
       "price": "15.5",
-      "published_at": "[timestamp]",
-      "published_year": 1951,
       "summary": "Galactic Empire",
-      "title": "Foundation"
+      "published_year": 1951,
+      "author": "/authors/[uuid-v7]",
+      "published_at": "[timestamp]"
     }
   ],
-  "hydra:search": {
-    "@type": "hydra:IriTemplate",
-    "hydra:mapping": [
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "title",
-        "required": false,
-        "variable": "order[title]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "title",
-        "required": false,
-        "variable": "title"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "price",
-        "required": false,
-        "variable": "order[price]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "price",
-        "required": false,
-        "variable": "price[gt]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "price",
-        "required": false,
-        "variable": "price[gte]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "price",
-        "required": false,
-        "variable": "price[lt]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "price",
-        "required": false,
-        "variable": "price[lte]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "price",
-        "required": false,
-        "variable": "price[between]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "summary",
-        "required": false,
-        "variable": "exists[summary]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "published_year",
-        "required": false,
-        "variable": "order[published_year]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "published_year",
-        "required": false,
-        "variable": "published_year"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "author",
-        "required": false,
-        "variable": "author"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "published_at",
-        "required": false,
-        "variable": "order[published_at]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "published_at",
-        "required": false,
-        "variable": "published_at[before]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "published_at",
-        "required": false,
-        "variable": "published_at[strictly_before]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "published_at",
-        "required": false,
-        "variable": "published_at[after]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "published_at",
-        "required": false,
-        "variable": "published_at[strictly_after]"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "author.name",
-        "required": false,
-        "variable": "author.name"
-      },
-      {
-        "@type": "hydra:IriTemplateMapping",
-        "property": "properties",
-        "required": false,
-        "variable": "properties[]"
-      }
-    ],
-    "hydra:template": "/books{?order[title],title,order[price],price[gt],price[gte],price[lt],price[lte],price[between],exists[summary],order[published_year],published_year,author,order[published_at],published_at[before],published_at[strictly_before],published_at[after],published_at[strictly_after],author.name,properties[]}",
-    "hydra:variableRepresentation": "hydra:BasicRepresentation"
-  },
-  "hydra:totalItems": 3,
   "hydra:view": {
     "@id": "/books?itemsPerPage=2&page=1",
     "@type": "hydra:PartialCollectionView",
     "hydra:first": "/books?itemsPerPage=2&page=1",
     "hydra:last": "/books?itemsPerPage=2&page=2",
     "hydra:next": "/books?itemsPerPage=2&page=2"
+  },
+  "hydra:search": {
+    "@type": "hydra:IriTemplate",
+    "hydra:template": "/books{?order[title],title,order[price],price[gt],price[gte],price[lt],price[lte],price[between],exists[summary],order[published_year],published_year,author,order[published_at],published_at[before],published_at[strictly_before],published_at[after],published_at[strictly_after],author.name,properties[]}",
+    "hydra:variableRepresentation": "hydra:BasicRepresentation",
+    "hydra:mapping": [
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "order[title]",
+        "property": "title",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "title",
+        "property": "title",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "order[price]",
+        "property": "price",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "price[gt]",
+        "property": "price",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "price[gte]",
+        "property": "price",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "price[lt]",
+        "property": "price",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "price[lte]",
+        "property": "price",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "price[between]",
+        "property": "price",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "exists[summary]",
+        "property": "summary",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "order[published_year]",
+        "property": "published_year",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "published_year",
+        "property": "published_year",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "author",
+        "property": "author",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "order[published_at]",
+        "property": "published_at",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "published_at[before]",
+        "property": "published_at",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "published_at[strictly_before]",
+        "property": "published_at",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "published_at[after]",
+        "property": "published_at",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "published_at[strictly_after]",
+        "property": "published_at",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "author.name",
+        "property": "author.name",
+        "required": false
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "variable": "properties[]",
+        "property": "properties",
+        "required": false
+      }
+    ]
   }
 }

@@ -274,6 +274,26 @@ impl ApiResource for SearchableBook {
 }
 
 #[test]
+fn preserves_resource_field_declaration_order_in_serialized_jsonld() {
+    let book = SampleBook {
+        id: 1,
+        title: "Dune".to_owned(),
+        price_cents: 1999,
+    };
+    let doc = serialize_item(&book, ContextMode::External).expect("serialize");
+    let keys: Vec<&str> = doc
+        .as_object()
+        .expect("object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        vec!["@context", "@id", "@type", "id", "title", "price_cents"]
+    );
+}
+
+#[test]
 fn snapshot_item_external_context() {
     let book = SampleBook {
         id: 1,

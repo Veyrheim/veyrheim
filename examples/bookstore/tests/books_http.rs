@@ -312,6 +312,28 @@ async fn reviews_camel_case_embedded_book_and_subresource_over_real_http() {
     assert_eq!(review["book"]["@id"], format!("/books/{dune_id}"));
     assert_eq!(review["book"]["title"], "Dune");
 
+    // Verify JSON keys preserve struct declaration order (not alphabetical)
+    let review_keys: Vec<&str> = review
+        .as_object()
+        .expect("review object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        review_keys,
+        vec![
+            "@context",
+            "@id",
+            "@type",
+            "id",
+            "book",
+            "reviewerName",
+            "rating",
+            "comment",
+            "createdAt",
+        ]
+    );
+
     // Subresource /books/{book_id}/reviews
     let book_reviews: Value = client
         .get(format!("{base}/books/{dune_id}/reviews"))

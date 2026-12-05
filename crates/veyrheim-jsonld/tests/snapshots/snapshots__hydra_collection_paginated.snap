@@ -6,29 +6,29 @@ expression: doc
   "@context": "/contexts/Book",
   "@id": "/books",
   "@type": "hydra:Collection",
+  "hydra:totalItems": 5,
   "hydra:member": [
     {
       "@id": "/books/3",
       "@type": "https://schema.org/Book",
       "id": 3,
-      "price_cents": 1599,
-      "title": "Foundation"
+      "title": "Foundation",
+      "price_cents": 1599
     },
     {
       "@id": "/books/4",
       "@type": "https://schema.org/Book",
       "id": 4,
-      "price_cents": 1799,
-      "title": "Hyperion"
+      "title": "Hyperion",
+      "price_cents": 1799
     }
   ],
-  "hydra:totalItems": 5,
   "hydra:view": {
     "@id": "/books?page=2",
     "@type": "hydra:PartialCollectionView",
     "hydra:first": "/books?page=1",
     "hydra:last": "/books?page=3",
-    "hydra:next": "/books?page=3",
-    "hydra:previous": "/books?page=1"
+    "hydra:previous": "/books?page=1",
+    "hydra:next": "/books?page=3"
   }
 }

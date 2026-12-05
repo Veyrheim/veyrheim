@@ -6,18 +6,18 @@ expression: serialize_error(&err)
   "@context": "/contexts/ConstraintViolation",
   "@id": "/validation_errors/constraint_violation",
   "@type": "ConstraintViolation",
+  "title": "An error occurred",
   "detail": "title: must not be empty\nprice: must be greater than zero",
   "status": 422,
-  "title": "An error occurred",
   "type": "/validation_errors/constraint_violation",
   "violations": [
     {
-      "message": "must not be empty",
-      "propertyPath": "title"
+      "propertyPath": "title",
+      "message": "must not be empty"
     },
     {
-      "message": "must be greater than zero",
-      "propertyPath": "price"
+      "propertyPath": "price",
+      "message": "must be greater than zero"
     }
   ]
 }
