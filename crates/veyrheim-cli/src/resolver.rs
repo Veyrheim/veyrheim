@@ -782,6 +782,179 @@ mod tests {
     }
 
     #[test]
+    fn resolves_namespace_prefixes_to_all_matching_subcommands() {
+        let assert_ambiguous = |input: &str, expected: &[&str]| match resolve_command_name(input) {
+            ResolveOutcome::Ambiguous { candidates, .. } => {
+                let names: Vec<&str> = candidates.iter().map(|s| s.name).collect();
+                assert_eq!(names, expected, "unexpected candidates for `{input}`");
+            }
+            other => panic!("expected Ambiguous for `{input}`, got {other:?}"),
+        };
+
+        let expected_make = [
+            "make:resource",
+            "make:entity",
+            "make:mapper",
+            "make:provider",
+            "make:processor",
+            "make:dto",
+            "make:voter",
+            "make:authenticator",
+            "make:hook",
+            "make:filter",
+            "make:test",
+            "make:seeder",
+            "make:migration",
+        ];
+        assert_ambiguous("make", &expected_make);
+        assert_ambiguous("make:", &expected_make);
+
+        assert_ambiguous(
+            "db",
+            &[
+                "db:create",
+                "db:drop",
+                "db:query",
+                "db:seed",
+                "db:schema:validate",
+            ],
+        );
+
+        let expected_migrations = [
+            "migrations:generate",
+            "migrations:diff",
+            "migrations:migrate",
+            "migrations:rollback",
+            "migrations:status",
+            "migrations:fresh",
+        ];
+        assert_ambiguous("migrations", &expected_migrations);
+        assert_ambiguous("migration", &expected_migrations);
+
+        assert_ambiguous(
+            "debug",
+            &["debug:resource", "debug:security", "debug:state"],
+        );
+        assert_ambiguous("route", &["route:list", "route:match"]);
+
+        for input in ["db:schema", "db:schema:"] {
+            assert_eq!(
+                resolve_command_name(input),
+                ResolveOutcome::Abbreviated {
+                    input: input.to_owned(),
+                    resolved: "db:schema:validate",
+                }
+            );
+        }
+
+        assert_eq!(
+            resolve_command_name("generate"),
+            ResolveOutcome::Abbreviated {
+                input: "generate".to_owned(),
+                resolved: "generate:ts",
+            }
+        );
+
+        assert_ambiguous(
+            "d:",
+            &[
+                "debug:resource",
+                "debug:security",
+                "debug:state",
+                "db:create",
+                "db:drop",
+                "db:query",
+                "db:seed",
+                "db:schema:validate",
+            ],
+        );
+
+        assert_eq!(
+            resolve_command_name("d"),
+            ResolveOutcome::Abbreviated {
+                input: "d".to_owned(),
+                resolved: "doctor",
+            }
+        );
+
+        assert_eq!(
+            resolve_command_name("::"),
+            ResolveOutcome::Unknown {
+                input: "::".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn rewrites_namespace_prefixes_in_interactive_and_non_interactive_modes() {
+        let expected_make = [
+            "make:resource",
+            "make:entity",
+            "make:mapper",
+            "make:provider",
+            "make:processor",
+            "make:dto",
+            "make:voter",
+            "make:authenticator",
+            "make:hook",
+            "make:filter",
+            "make:test",
+            "make:seeder",
+            "make:migration",
+        ];
+        let expected_db = [
+            "db:create",
+            "db:drop",
+            "db:query",
+            "db:seed",
+            "db:schema:validate",
+        ];
+
+        // Non-interactive `rewrite_argv` lists every matching subcommand for `make` and `db`.
+        let mut non_int = NonInteractivePrompter;
+        let make_err = rewrite_argv(
+            vec!["veyrheim".to_owned(), "make".to_owned()],
+            &mut non_int,
+            Theme::plain(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(make_err.contains("ambiguous"));
+        for cmd in &expected_make {
+            assert!(
+                make_err.contains(cmd),
+                "expected `{cmd}` in error message: {make_err}"
+            );
+        }
+
+        let db_err = rewrite_argv(
+            vec!["veyrheim".to_owned(), "db".to_owned()],
+            &mut non_int,
+            Theme::plain(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(db_err.contains("ambiguous"));
+        for cmd in &expected_db {
+            assert!(
+                db_err.contains(cmd),
+                "expected `{cmd}` in error message: {db_err}"
+            );
+        }
+
+        // Interactive `rewrite_argv` for `make` picking item 13 (`make:migration`).
+        let mut out = Vec::new();
+        let mut prompter = IoPrompter::new(Cursor::new("13\n"), &mut out, true);
+        let rewritten = rewrite_argv(
+            vec!["veyrheim".to_owned(), "make".to_owned(), "init".to_owned()],
+            &mut prompter,
+            Theme::plain(),
+        )
+        .unwrap();
+        assert_eq!(rewritten, vec!["veyrheim", "make:migration", "init"]);
+    }
+
+    #[test]
     fn rewrites_argv_skipping_global_flags_and_help() {
         let mut non_int = NonInteractivePrompter;
 
