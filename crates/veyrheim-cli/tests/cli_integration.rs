@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use clap::{CommandFactory, Parser};
 use uuid::Uuid;
 use veyrheim_cli::{
-    Cli, FieldSpec, MakeResourceOptions, NewProjectOptions, OperationKind, TsCodegenOptions,
-    create_project, create_resource, execute, generate_resource_files,
+    Cli, DbKind, FieldSpec, MakeResourceOptions, OperationKind, ProjectScaffoldSpec,
+    TsCodegenOptions, create_project_for_spec, create_resource, execute, generate_resource_files,
     generate_typescript_from_openapi,
 };
 use veyrheim_core::{
@@ -84,7 +84,7 @@ fn unique_temp_dir(label: &str) -> PathBuf {
 }
 
 #[test]
-fn make_resource_generates_clean_in_memory_slice() {
+fn make_resource_generates_clean_orm_slice() {
     let files = generate_resource_files(&MakeResourceOptions {
         name: "BlogPost".to_owned(),
         path: None,
@@ -92,7 +92,6 @@ fn make_resource_generates_clean_in_memory_slice() {
         operations: OperationKind::ALL.to_vec(),
         fields: FieldSpec::parse_csv("title:String,body:String,summary:Option<String>")
             .expect("parse fields"),
-        orm: false,
         force: false,
     })
     .expect("generate files");
@@ -105,7 +104,8 @@ fn make_resource_generates_clean_in_memory_slice() {
         paths,
         vec![
             "blog_post/mod.rs",
-            "blog_post/store.rs",
+            "blog_post/entity/mod.rs",
+            "blog_post/mapper/mod.rs",
             "blog_post/provider/mod.rs",
             "blog_post/provider/item.rs",
             "blog_post/provider/collection.rs",
@@ -135,7 +135,6 @@ fn make_resource_generates_orm_slice_with_entity_and_mapper() {
         dir: tmp.clone(),
         operations: OperationKind::parse_csv("get,get_collection,post,delete").expect("parse ops"),
         fields: FieldSpec::parse_csv("name:String,description:Option<String>").expect("fields"),
-        orm: true,
         force: false,
     })
     .expect("create orm resource");
@@ -152,14 +151,12 @@ fn make_resource_generates_orm_slice_with_entity_and_mapper() {
     assert!(mapper.contains("CategoryFilterable::Name => entity::Column::Name"));
     assert!(mapper.contains("CategoryFilterable::Description => entity::Column::Description"));
 
-    // Refuses overwrite without --force
     let err = create_resource(&MakeResourceOptions {
         name: "Category".to_owned(),
         path: None,
         dir: tmp.clone(),
         operations: vec![OperationKind::Get],
         fields: Vec::new(),
-        orm: true,
         force: false,
     })
     .unwrap_err();
@@ -171,13 +168,44 @@ fn make_resource_generates_orm_slice_with_entity_and_mapper() {
 #[test]
 fn new_project_scaffolds_complete_project_tree() {
     let tmp = unique_temp_dir("new-proj");
-    let project_dir = tmp.join("acme-api");
 
-    let written = create_project(&NewProjectOptions {
+    // 1. Default empty project (no starter resource)
+    let empty_dir = tmp.join("acme-empty");
+    let empty_written = create_project_for_spec(&ProjectScaffoldSpec {
+        name: "AcmeEmpty".to_owned(),
+        destination: empty_dir.clone(),
+        resource: None,
+        db: DbKind::Sqlite,
+        port: 4000,
+        force: false,
+    })
+    .expect("create empty project");
+
+    assert_eq!(empty_written.len(), 10);
+    assert!(empty_dir.join("Cargo.toml").exists());
+    assert!(empty_dir.join(".env").exists());
+    assert!(empty_dir.join(".env.example").exists());
+    assert!(empty_dir.join("src/lib.rs").exists());
+    assert!(empty_dir.join("src/main.rs").exists());
+    assert!(empty_dir.join("tests/api_test.rs").exists());
+    assert!(empty_dir.join("migrations/.gitkeep").exists());
+    assert!(empty_dir.join("seeds/.gitkeep").exists());
+    assert!(!empty_dir.join("src/item").exists());
+    assert!(!empty_dir.join("compose.yaml").exists());
+
+    let empty_test =
+        fs::read_to_string(empty_dir.join("tests/api_test.rs")).expect("read empty api_test.rs");
+    assert!(empty_test.contains("\"@type\": \"Entrypoint\""));
+    assert!(empty_test.contains("\"@type\": \"hydra:ApiDocumentation\""));
+    assert!(empty_test.contains("\"openapi\": \"3.1.0\""));
+
+    // 2. Project with explicit starter resource (`--resource Widget`)
+    let project_dir = tmp.join("acme-api");
+    let written = create_project_for_spec(&ProjectScaffoldSpec {
         name: "AcmeApi".to_owned(),
         destination: project_dir.clone(),
-        resource: "Widget".to_owned(),
-        orm: true,
+        resource: Some("Widget".to_owned()),
+        db: DbKind::Sqlite,
         port: 4000,
         force: false,
     })
@@ -185,19 +213,33 @@ fn new_project_scaffolds_complete_project_tree() {
 
     assert!(written.len() >= 15);
     assert!(project_dir.join("Cargo.toml").exists());
+    assert!(project_dir.join(".env").exists());
+    assert!(project_dir.join(".env.example").exists());
     assert!(project_dir.join("src/lib.rs").exists());
     assert!(project_dir.join("src/main.rs").exists());
     assert!(project_dir.join("src/widget/mod.rs").exists());
     assert!(project_dir.join("src/widget/entity/mod.rs").exists());
+    assert!(
+        project_dir
+            .join("migrations/0001_create_widgets.sql")
+            .exists()
+    );
     assert!(project_dir.join("tests/api_test.rs").exists());
+    assert!(!project_dir.join("compose.yaml").exists());
 
     let cargo_toml = fs::read_to_string(project_dir.join("Cargo.toml")).expect("read Cargo.toml");
     assert!(cargo_toml.contains("name = \"acme-api\""));
     assert!(cargo_toml.contains("edition = \"2024\""));
+    assert!(cargo_toml.contains("dotenvy = \"0.15\""));
     assert!(cargo_toml.contains("\"orm\""));
 
     let main_rs = fs::read_to_string(project_dir.join("src/main.rs")).expect("read main.rs");
     assert!(main_rs.contains("127.0.0.1:4000"));
+    assert!(main_rs.contains("dotenvy::dotenv()"));
+
+    let api_test =
+        fs::read_to_string(project_dir.join("tests/api_test.rs")).expect("read api_test.rs");
+    assert!(!api_test.contains("sqlite::memory:"));
 
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -488,7 +530,6 @@ async fn cli_execute_all_makers_in_temp_project() {
         "item",
         "--dir",
         src_str,
-        "--orm",
     ])
     .await
     .expect("make:provider");
@@ -502,7 +543,6 @@ async fn cli_execute_all_makers_in_temp_project() {
         "create",
         "--dir",
         src_str,
-        "--orm",
     ])
     .await
     .expect("make:processor");
@@ -583,8 +623,11 @@ async fn cli_execute_all_makers_in_temp_project() {
     assert!(migrations_dir.is_dir());
 
     let lib_rs = fs::read_to_string(src_dir.join("lib.rs")).expect("read lib.rs");
+    assert!(!src_dir.join("item").exists());
     assert!(lib_rs.contains("pub mod product;"));
     assert!(lib_rs.contains(".resource::<Product>()"));
+    syn::parse_file(&lib_rs)
+        .unwrap_or_else(|e| panic!("wired src/lib.rs must parse as valid Rust: {e}\n{lib_rs}"));
 
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -816,7 +859,7 @@ fn root_help_renders_all_categories_and_subcommand_help_stays_scoped() {
     assert_eq!(sub_err.kind(), clap::error::ErrorKind::DisplayHelp);
     let sub_help = sub_err.to_string();
     assert!(sub_help.contains("--fields"));
-    assert!(sub_help.contains("--orm"));
+    assert!(!sub_help.contains("--orm"));
     assert!(!sub_help.contains("Migrations"));
 }
 
@@ -898,7 +941,6 @@ async fn make_resource_updates_existing_orm_slice_in_place() {
         "Product",
         "--dir",
         src_str,
-        "--orm",
         "--fields",
         "title:String,price_cents:i32",
     ])
@@ -955,7 +997,6 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
     let bookstore_str = bookstore.to_str().unwrap();
     let mut non_int = NonInteractivePrompter;
 
-    // `r:l` -> `route:list`
     let route_argv = rewrite_argv(
         vec![
             "veyrheim".to_owned(),
@@ -974,7 +1015,6 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
     let route_out = execute(route_cli).await.expect("execute route:list");
     assert!(route_out.contains("/api/books"));
 
-    // `ma:r` -> `make:resource`
     let tmp = unique_temp_dir("abbrev-make");
     let src_dir = tmp.join("src");
     let make_argv = rewrite_argv(
@@ -997,7 +1037,8 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
     execute(make_cli).await.expect("execute make:resource");
     assert!(src_dir.join("gadget/mod.rs").exists());
 
-    // `db:s:v` -> `db:schema:validate`
+    let sqlite_file = tmp.join("abbrev_validate.sqlite");
+    let sqlite_url = format!("sqlite://{}?mode=rwc", sqlite_file.display());
     let val_argv = rewrite_argv(
         vec![
             "veyrheim".to_owned(),
@@ -1006,7 +1047,7 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
             "--project-dir".to_owned(),
             bookstore_str.to_owned(),
             "--database-url".to_owned(),
-            "sqlite::memory:".to_owned(),
+            sqlite_url,
         ],
         &mut non_int,
         Theme::plain(),
@@ -1016,7 +1057,7 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
     let val_cli = Cli::try_parse_from(&val_argv).expect("parse rewritten db:schema:validate");
     let val_err = execute(val_cli)
         .await
-        .expect_err("in-memory db should report missing tables");
+        .expect_err("empty file-backed sqlite db should report missing tables");
     assert!(val_err.to_string().contains("missing_table"));
 
     let _ = fs::remove_dir_all(&tmp);
@@ -1034,33 +1075,26 @@ fn cli_rejects_id_type_flag_on_make_resource_and_make_entity() {
     assert_eq!(entity_err.kind(), clap::error::ErrorKind::UnknownArgument);
 }
 
+#[test]
+fn cli_rejects_orm_flag() {
+    for args in [
+        &["veyrheim", "new", "demo-api", "--orm"][..],
+        &["veyrheim", "make:resource", "Book", "--orm"][..],
+        &["veyrheim", "make:test", "Book", "--orm"][..],
+        &["veyrheim", "make:provider", "--resource", "Book", "--orm"][..],
+        &["veyrheim", "make:processor", "--resource", "Book", "--orm"][..],
+    ] {
+        let err = Cli::try_parse_from(args)
+            .expect_err(&format!("expected `--orm` to be rejected for {args:?}"));
+        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+    }
+}
+
 #[tokio::test]
 async fn make_resource_and_make_entity_always_emit_uuid_v7() {
     let tmp = unique_temp_dir("uuid-v7-only");
     let src_dir = tmp.join("src");
     let src_str = src_dir.to_str().expect("utf8 path");
-
-    let mem_cli = Cli::try_parse_from([
-        "veyrheim",
-        "-n",
-        "make:resource",
-        "Memo",
-        "--dir",
-        src_str,
-        "--fields",
-        "body:String",
-        "--no-wire",
-    ])
-    .expect("parse in-memory make:resource");
-    execute(mem_cli)
-        .await
-        .expect("execute in-memory make:resource");
-
-    let mem_mod = fs::read_to_string(src_dir.join("memo/mod.rs")).expect("read memo/mod.rs");
-    let mem_store = fs::read_to_string(src_dir.join("memo/store.rs")).expect("read memo/store.rs");
-    assert!(mem_mod.contains("pub id: Uuid,"));
-    assert!(mem_store.contains("Uuid::now_v7()"));
-    assert!(!mem_store.contains("AtomicI32"));
 
     let orm_cli = Cli::try_parse_from([
         "veyrheim",
@@ -1070,21 +1104,22 @@ async fn make_resource_and_make_entity_always_emit_uuid_v7() {
         "--dir",
         src_str,
         "--fields",
-        "number:String",
-        "--orm",
+        "number:String,amount:Decimal",
         "--no-wire",
     ])
-    .expect("parse orm make:resource");
-    execute(orm_cli).await.expect("execute orm make:resource");
+    .expect("parse make:resource");
+    execute(orm_cli).await.expect("execute make:resource");
 
     let orm_mod = fs::read_to_string(src_dir.join("invoice/mod.rs")).expect("read invoice/mod.rs");
     let orm_entity = fs::read_to_string(src_dir.join("invoice/entity/mod.rs"))
         .expect("read invoice/entity/mod.rs");
     let orm_create = fs::read_to_string(src_dir.join("invoice/processor/create.rs"))
         .expect("read invoice/processor/create.rs");
+    assert!(!src_dir.join("invoice/store.rs").exists());
     assert!(orm_mod.contains("pub id: Uuid,"));
     assert!(orm_entity.contains("#[sea_orm(primary_key, auto_increment = false)]"));
     assert!(orm_entity.contains("pub id: Uuid,"));
+    assert!(orm_entity.contains("#[sea_orm(column_type = \"Decimal(Some((19, 4)))\")]"));
     assert!(orm_create.contains("id: Set(Uuid::now_v7()),"));
 
     let entity_cli = Cli::try_parse_from([
@@ -1106,4 +1141,384 @@ async fn make_resource_and_make_entity_always_emit_uuid_v7() {
     assert!(standalone_entity.contains("pub id: Uuid,"));
 
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn cli_new_rejects_none_db_and_scaffolds_sqlite_postgres_mysql() {
+    let tmp = unique_temp_dir("new-db-modes");
+
+    let none_dir = tmp.join("none-api");
+    let none_err = run_cli(&[
+        "new",
+        "none-api",
+        "--dir",
+        none_dir.to_str().unwrap(),
+        "--db",
+        "none",
+    ])
+    .await
+    .expect_err("`veyrheim new --db none` must fail");
+    assert!(
+        none_err
+            .to_string()
+            .contains("expected `sqlite`, `postgres`, or `mysql`")
+    );
+
+    let default_dir = tmp.join("default-api");
+    let default_out = run_cli(&["new", "default-api", "--dir", default_dir.to_str().unwrap()])
+        .await
+        .expect("default new project");
+    assert!(default_out.contains("veyrheim make:resource Product"));
+    assert!(default_out.contains("veyrheim serve"));
+    assert!(!default_out.contains("docker compose up -d --wait"));
+    assert!(!default_dir.join("src/item").exists());
+    assert!(!default_dir.join("compose.yaml").exists());
+    assert!(default_dir.join("migrations/.gitkeep").exists());
+    let default_cargo =
+        fs::read_to_string(default_dir.join("Cargo.toml")).expect("read default Cargo.toml");
+    assert!(default_cargo.contains("sqlx-sqlite"));
+    assert!(default_cargo.contains("dotenvy = \"0.15\""));
+
+    for (db_arg, driver) in [
+        ("sqlite", "sqlx-sqlite"),
+        ("postgres", "sqlx-postgres"),
+        ("mysql", "sqlx-mysql"),
+    ] {
+        let proj_dir = tmp.join(format!("{db_arg}-api"));
+        let out = run_cli(&[
+            "new",
+            &format!("{db_arg}-api"),
+            "--dir",
+            proj_dir.to_str().unwrap(),
+            "--db",
+            db_arg,
+        ])
+        .await
+        .unwrap_or_else(|e| panic!("new --db {db_arg} failed: {e}"));
+
+        assert!(!proj_dir.join("src/item").exists());
+        assert!(proj_dir.join("migrations/.gitkeep").exists());
+        assert!(out.contains("veyrheim make:resource Product"));
+        assert!(out.contains("veyrheim serve"));
+
+        let cargo = fs::read_to_string(proj_dir.join("Cargo.toml")).expect("Cargo.toml");
+        assert!(cargo.contains(driver));
+        assert!(cargo.contains("dotenvy = \"0.15\""));
+
+        let env_file = fs::read_to_string(proj_dir.join(".env")).expect(".env");
+        let env_example = fs::read_to_string(proj_dir.join(".env.example")).expect(".env.example");
+        assert!(env_file.contains("DATABASE_URL="));
+        assert_eq!(env_file, env_example);
+
+        let main_rs = fs::read_to_string(proj_dir.join("src/main.rs")).expect("src/main.rs");
+        assert!(main_rs.contains("dotenvy::from_filename(\".env.local\")"));
+        assert!(main_rs.contains("dotenvy::dotenv()"));
+
+        let api_test =
+            fs::read_to_string(proj_dir.join("tests/api_test.rs")).expect("tests/api_test.rs");
+        assert!(!api_test.contains("sqlite::memory:"));
+
+        let compose_path = proj_dir.join("compose.yaml");
+        match db_arg {
+            "sqlite" => {
+                assert!(!compose_path.exists());
+                assert!(!out.contains("docker compose up -d --wait"));
+            }
+            "postgres" => {
+                assert!(out.contains("docker compose up -d --wait"));
+                let compose = fs::read_to_string(&compose_path).expect("postgres compose.yaml");
+                assert!(compose.contains("image: postgres:17"));
+                assert!(compose.contains("POSTGRES_USER: postgres"));
+                assert!(compose.contains("POSTGRES_PASSWORD: postgres"));
+                assert!(compose.contains("POSTGRES_DB: postgres_api"));
+                assert!(
+                    env_file.contains("postgres://postgres:postgres@127.0.0.1:5432/postgres_api")
+                );
+            }
+            "mysql" => {
+                assert!(out.contains("docker compose up -d --wait"));
+                let compose = fs::read_to_string(&compose_path).expect("mysql compose.yaml");
+                assert!(compose.contains("image: mysql:8.4"));
+                assert!(compose.contains("MYSQL_ROOT_PASSWORD: root"));
+                assert!(compose.contains("MYSQL_DATABASE: mysql_api"));
+                assert!(env_file.contains("mysql://root:root@127.0.0.1:3306/mysql_api"));
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn cli_db_commands_reject_in_memory_sqlite() {
+    let bookstore = bookstore_dir();
+    let bookstore_str = bookstore.to_str().unwrap();
+
+    for mem_url in ["sqlite::memory:", "sqlite://:memory:"] {
+        let create_err = run_cli(&["db:create", "--database-url", mem_url])
+            .await
+            .expect_err("db:create must reject :memory:");
+        assert!(create_err.to_string().contains("in-memory SQLite"));
+
+        let query_err = run_cli(&["db:query", "SELECT 1", "--database-url", mem_url])
+            .await
+            .expect_err("db:query must reject :memory:");
+        assert!(query_err.to_string().contains("in-memory SQLite"));
+
+        let validate_err = run_cli(&[
+            "db:schema:validate",
+            "--project-dir",
+            bookstore_str,
+            "--database-url",
+            mem_url,
+        ])
+        .await
+        .expect_err("db:schema:validate must reject :memory:");
+        assert!(validate_err.to_string().contains("in-memory SQLite"));
+    }
+}
+
+fn replace_db_name_in_url(base_url: &str, new_db_name: &str) -> String {
+    let (without_query, query) = match base_url.split_once('?') {
+        Some((before, q)) => (before, Some(q)),
+        None => (base_url, None),
+    };
+    let scheme_end = without_query
+        .find("://")
+        .expect("database URL must contain `://`")
+        + 3;
+    let scheme_and_auth = match without_query[scheme_end..].find('/') {
+        Some(offset) => &without_query[..scheme_end + offset],
+        None => without_query,
+    };
+    match query {
+        Some(q) => format!("{scheme_and_auth}/{new_db_name}?{q}"),
+        None => format!("{scheme_and_auth}/{new_db_name}"),
+    }
+}
+
+async fn run_live_server_db_e2e(base_url: &str, backend_label: &str) {
+    let hex = Uuid::now_v7().simple().to_string();
+    let db_name = format!("vh_cli_{}", &hex[..16]);
+    let db_url = replace_db_name_in_url(base_url, &db_name);
+
+    let tmp = unique_temp_dir(&format!("live-{backend_label}"));
+    let task_tmp = tmp.clone();
+    let task_url = db_url.clone();
+    let task_label = backend_label.to_owned();
+    let local = tokio::task::LocalSet::new();
+    let outcome = local
+        .run_until(async move {
+            tokio::task::spawn_local(async move {
+                run_live_server_db_e2e_inner(&task_tmp, &task_url, &task_label).await
+            })
+            .await
+        })
+        .await;
+
+    let _ = veyrheim_cli::db::drop_database(&db_url, true, true).await;
+    let _ = fs::remove_dir_all(&tmp);
+
+    match outcome {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => panic!("live {backend_label} CLI E2E test failed: {err:#}"),
+        Err(join_err) if join_err.is_panic() => {
+            std::panic::resume_unwind(join_err.into_panic());
+        }
+        Err(join_err) => panic!("live {backend_label} CLI E2E task cancelled: {join_err}"),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run_live_server_db_e2e_inner(
+    tmp: &std::path::Path,
+    db_url: &str,
+    backend_label: &str,
+) -> anyhow::Result<()> {
+    let mig_dir = tmp.join("migrations");
+    let mig_str = mig_dir.to_str().unwrap();
+    let seeds_dir = tmp.join("seeds");
+    let seeds_str = seeds_dir.to_str().unwrap();
+
+    let created = run_cli(&["db:create", "--database-url", db_url]).await?;
+    assert!(
+        created.contains("Created"),
+        "expected Created message, got: {created}"
+    );
+    let conn = veyrheim_cli::db::test_connection(db_url).await?;
+    assert!(
+        conn.contains(backend_label),
+        "expected `{backend_label}` in connection message, got: {conn}"
+    );
+
+    let gen_out = run_cli(&["migrations:generate", "create_notes", "--dir", mig_str]).await?;
+    assert!(gen_out.contains("Generated migration"));
+
+    let mig_file = fs::read_dir(&mig_dir)?
+        .next()
+        .expect("one migration file")?
+        .path();
+    fs::write(
+        &mig_file,
+        "-- migrate:up\nCREATE TABLE notes (id INT PRIMARY KEY, body TEXT NOT NULL);\n\n-- migrate:down\nDROP TABLE notes;\n",
+    )?;
+
+    let status_before = run_cli(&[
+        "migrations:status",
+        "--dir",
+        mig_str,
+        "--database-url",
+        db_url,
+    ])
+    .await?;
+    assert!(status_before.contains("pending"));
+
+    let up_out = run_cli(&[
+        "migrations:migrate",
+        "--dir",
+        mig_str,
+        "--database-url",
+        db_url,
+    ])
+    .await?;
+    assert!(up_out.contains("Applied 1 migration"));
+
+    fs::create_dir_all(&seeds_dir)?;
+    fs::write(
+        seeds_dir.join("001_notes.sql"),
+        "INSERT INTO notes (id, body) VALUES (1, 'hello live db');\n",
+    )?;
+    let seed_out = run_cli(&["db:seed", "--dir", seeds_str, "--database-url", db_url]).await?;
+    assert!(seed_out.contains("001_notes.sql"));
+
+    let query_table = run_cli(&[
+        "db:query",
+        "SELECT id, body FROM notes",
+        "--database-url",
+        db_url,
+    ])
+    .await?;
+    assert!(query_table.contains("hello live db"));
+
+    let query_json = run_cli(&[
+        "db:query",
+        "SELECT id, body FROM notes",
+        "--format",
+        "json",
+        "--database-url",
+        db_url,
+    ])
+    .await?;
+    let parsed_rows: serde_json::Value = serde_json::from_str(&query_json)?;
+    assert_eq!(parsed_rows[0]["body"], "hello live db");
+
+    let down_out = run_cli(&[
+        "migrations:rollback",
+        "--dir",
+        mig_str,
+        "--steps",
+        "1",
+        "--database-url",
+        db_url,
+    ])
+    .await?;
+    assert!(down_out.contains("Rolled back 1 migration"));
+
+    let bookstore = bookstore_dir();
+    let bookstore_str = bookstore.to_str().unwrap();
+
+    let validate_before = run_cli(&[
+        "db:schema:validate",
+        "--project-dir",
+        bookstore_str,
+        "--database-url",
+        db_url,
+    ])
+    .await
+    .expect_err("empty database should fail schema validation against bookstore");
+    assert!(validate_before.to_string().contains("missing_table"));
+
+    let diff_dir = tmp.join("bookstore_migrations");
+    let diff_dir_str = diff_dir.to_str().unwrap();
+    let diff_out = run_cli(&[
+        "migrations:diff",
+        "init_bookstore",
+        "--dir",
+        diff_dir_str,
+        "--project-dir",
+        bookstore_str,
+        "--database-url",
+        db_url,
+    ])
+    .await?;
+    assert!(diff_out.contains("Generated diff migration"));
+
+    let diff_up = run_cli(&[
+        "migrations:migrate",
+        "--dir",
+        diff_dir_str,
+        "--database-url",
+        db_url,
+    ])
+    .await?;
+    assert!(diff_up.contains("Applied 1 migration"));
+
+    let validate_after = run_cli(&[
+        "db:schema:validate",
+        "--project-dir",
+        bookstore_str,
+        "--database-url",
+        db_url,
+    ])
+    .await?;
+    assert!(
+        validate_after.contains("Schema is valid"),
+        "expected valid schema after diff migration, got: {validate_after}"
+    );
+
+    let fresh_out = run_cli(&[
+        "migrations:fresh",
+        "--dir",
+        mig_str,
+        "--force",
+        "--seed",
+        "--seeds-dir",
+        seeds_str,
+        "--database-url",
+        db_url,
+    ])
+    .await?;
+    assert!(fresh_out.contains("Applied 1 migration"));
+    assert!(fresh_out.contains("001_notes.sql"));
+
+    let after_fresh_query = run_cli(&[
+        "db:query",
+        "SELECT id, body FROM notes",
+        "--database-url",
+        db_url,
+    ])
+    .await?;
+    assert!(after_fresh_query.contains("hello live db"));
+
+    let drop_out = run_cli(&["db:drop", "--force", "--database-url", db_url]).await?;
+    assert!(drop_out.contains("Dropped"));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_POSTGRES_URL"]
+async fn cli_execute_db_and_migrations_live_postgres() {
+    let base_url = std::env::var("TEST_POSTGRES_URL")
+        .expect("TEST_POSTGRES_URL must be set to run live PostgreSQL CLI tests");
+    run_live_server_db_e2e(&base_url, "postgres").await;
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_MYSQL_URL"]
+async fn cli_execute_db_and_migrations_live_mysql() {
+    let base_url = std::env::var("TEST_MYSQL_URL")
+        .expect("TEST_MYSQL_URL must be set to run live MySQL CLI tests");
+    run_live_server_db_e2e(&base_url, "mysql").await;
 }

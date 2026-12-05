@@ -80,18 +80,17 @@ pub struct ParsedDatabaseUrl {
     pub backend: DbBackendKind,
     /// Original trimmed connection URL.
     pub raw: String,
-    /// Target database name (for PostgreSQL/MySQL) or SQLite filename/memory marker.
+    /// Target database name (for PostgreSQL/MySQL) or SQLite filename.
     pub database_name: Option<String>,
     /// Maintenance URL pointing to `/postgres` (PostgreSQL) or `/` (MySQL) for `CREATE/DROP DATABASE`.
     pub maintenance_url: Option<String>,
-    /// Local filesystem path for file-backed SQLite URLs (`None` for `:memory:` or server DBs).
+    /// Local filesystem path for file-backed SQLite URLs (`None` for server DBs).
     pub sqlite_path: Option<PathBuf>,
 }
 
 /// Parses a database URL into its backend, target database name, maintenance URL, and SQLite path.
 ///
 /// Supports:
-/// - `sqlite::memory:`
 /// - `sqlite://path/to/file.db?mode=rwc`
 /// - `sqlite:path/to/file.db`
 /// - `sqlite:///abs/path.db`
@@ -102,7 +101,8 @@ pub struct ParsedDatabaseUrl {
 ///
 /// # Errors
 ///
-/// Returns an error if the URL scheme is unsupported or malformed.
+/// Returns an error if the URL scheme is unsupported, malformed, or uses in-memory SQLite
+/// (`:memory:`).
 pub fn parse_database_url(url: &str) -> Result<ParsedDatabaseUrl> {
     let trimmed = url.trim();
     let backend = DbBackendKind::from_url(trimmed)?;
@@ -115,18 +115,22 @@ pub fn parse_database_url(url: &str) -> Result<ParsedDatabaseUrl> {
 
 fn parse_sqlite_url(raw: &str) -> Result<ParsedDatabaseUrl> {
     let after_scheme = raw.split_once(':').map_or("", |(_, rest)| rest);
-    let path_part = after_scheme
+    let (path_part, query_part) = after_scheme
         .split_once('?')
-        .map_or(after_scheme, |(p, _)| p);
+        .map_or((after_scheme, None), |(p, q)| (p, Some(q)));
 
-    if path_part == ":memory:" || path_part == "//:memory:" {
-        return Ok(ParsedDatabaseUrl {
-            backend: DbBackendKind::Sqlite,
-            raw: raw.to_owned(),
-            database_name: Some(":memory:".to_owned()),
-            maintenance_url: None,
-            sqlite_path: None,
-        });
+    let is_memory_query = query_part.is_some_and(|query| {
+        query
+            .split('&')
+            .any(|pair| pair.eq_ignore_ascii_case("mode=memory"))
+    });
+    if path_part.eq_ignore_ascii_case(":memory:")
+        || path_part.eq_ignore_ascii_case("//:memory:")
+        || is_memory_query
+    {
+        bail!(
+            "in-memory SQLite (`:memory:`) is not supported; use a file-backed SQLite URL (e.g. `sqlite://app.sqlite?mode=rwc`), PostgreSQL, or MySQL"
+        );
     }
 
     let file_str = if let Some(rest) = path_part.strip_prefix("///") {
@@ -138,7 +142,7 @@ fn parse_sqlite_url(raw: &str) -> Result<ParsedDatabaseUrl> {
     };
 
     if file_str.is_empty() {
-        bail!("SQLite URL `{raw}` does not specify a database file path or `:memory:`");
+        bail!("SQLite URL `{raw}` does not specify a database file path");
     }
 
     let sqlite_path = PathBuf::from(&file_str);
@@ -226,10 +230,9 @@ pub fn redact_database_url(url: &str) -> String {
     format!("{scheme}://{user}:***@{host_and_path}")
 }
 
-/// Ensures a file-backed SQLite URL includes `mode=rwc` so SQLite can create the file.
 pub(crate) fn ensure_sqlite_rwc_url(url: &str) -> String {
     let trimmed = url.trim();
-    if trimmed.contains(":memory:") || trimmed.contains("mode=") {
+    if trimmed.contains("mode=") {
         return trimmed.to_owned();
     }
     if trimmed.contains('?') {
@@ -239,7 +242,6 @@ pub(crate) fn ensure_sqlite_rwc_url(url: &str) -> String {
     }
 }
 
-/// Validates that `ident` is a safe SQL identifier (`[A-Za-z_][A-Za-z0-9_-]*`).
 pub(crate) fn validate_sql_identifier(ident: &str) -> Result<()> {
     let mut chars = ident.chars();
     let Some(first) = chars.next() else {
@@ -256,7 +258,6 @@ pub(crate) fn validate_sql_identifier(ident: &str) -> Result<()> {
     Ok(())
 }
 
-/// Quotes a SQL identifier for the given database backend.
 pub(crate) fn quote_ident(ident: &str, backend: DbBackendKind) -> String {
     match backend {
         DbBackendKind::Mysql => format!("`{}`", ident.replace('`', "``")),
@@ -268,8 +269,8 @@ pub(crate) fn quote_ident(ident: &str, backend: DbBackendKind) -> String {
 
 /// Creates the database referenced by `database_url`.
 ///
-/// - **SQLite**: creates parent directories and initializes the SQLite file (or returns an
-///   informative message for `:memory:`). Fails if the file already exists and `!if_not_exists`.
+/// - **SQLite**: creates parent directories and initializes the SQLite file. Fails if the file
+///   already exists and `!if_not_exists`.
 /// - **PostgreSQL**: connects to the maintenance `/postgres` database and runs `CREATE DATABASE`.
 /// - **MySQL**: connects to the server root URL and runs `CREATE DATABASE [IF NOT EXISTS]`.
 ///
@@ -282,11 +283,9 @@ pub async fn create_database(database_url: &str, if_not_exists: bool) -> Result<
 
     match parsed.backend {
         DbBackendKind::Sqlite => {
-            let Some(path) = parsed.sqlite_path else {
-                return Ok(
-                    "SQLite in-memory database (`:memory:`) requires no file creation.".to_owned(),
-                );
-            };
+            let path = parsed
+                .sqlite_path
+                .ok_or_else(|| anyhow::anyhow!("SQLite URL must specify a database file path"))?;
             if path.exists() {
                 if if_not_exists {
                     return Ok(format!(
@@ -398,11 +397,9 @@ pub async fn drop_database(database_url: &str, force: bool, if_exists: bool) -> 
 
     match parsed.backend {
         DbBackendKind::Sqlite => {
-            let Some(path) = parsed.sqlite_path else {
-                return Ok(
-                    "SQLite in-memory database (`:memory:`) requires no file removal.".to_owned(),
-                );
-            };
+            let path = parsed
+                .sqlite_path
+                .ok_or_else(|| anyhow::anyhow!("SQLite URL must specify a database file path"))?;
             if !path.exists() {
                 if if_exists {
                     return Ok(format!(
@@ -485,7 +482,7 @@ pub async fn drop_database(database_url: &str, force: bool, if_exists: bool) -> 
 ///
 /// Returns an error if the URL is invalid, connection fails, or `SELECT 1` fails.
 pub async fn test_connection(database_url: &str) -> Result<String> {
-    let backend = DbBackendKind::from_url(database_url)?;
+    let backend = parse_database_url(database_url)?.backend;
     let redacted = redact_database_url(database_url);
     let db = Database::connect(database_url)
         .await
@@ -544,7 +541,7 @@ pub async fn run_query_styled(
         bail!("SQL query cannot be empty");
     }
 
-    let backend = DbBackendKind::from_url(database_url)?;
+    let backend = parse_database_url(database_url)?.backend;
     let db = Database::connect(database_url).await.with_context(|| {
         format!(
             "failed to connect to database `{}`",
@@ -684,6 +681,7 @@ pub async fn run_seeds(
     seeds_dir: &Path,
     specific_file: Option<&Path>,
 ) -> Result<String> {
+    let _ = parse_database_url(database_url)?;
     let seed_files = if let Some(file) = specific_file {
         if !file.is_file() {
             bail!("seed file `{}` does not exist", file.display());
@@ -905,10 +903,13 @@ mod tests {
 
     #[test]
     fn parses_database_urls_and_redacts_passwords() {
-        let sqlite_mem = parse_database_url("sqlite::memory:").unwrap();
-        assert_eq!(sqlite_mem.backend, DbBackendKind::Sqlite);
-        assert_eq!(sqlite_mem.database_name.as_deref(), Some(":memory:"));
-        assert_eq!(sqlite_mem.sqlite_path, None);
+        for mem_url in ["sqlite::memory:", "sqlite://:memory:"] {
+            let err = parse_database_url(mem_url).unwrap_err();
+            assert!(
+                err.to_string().contains("in-memory SQLite"),
+                "expected in-memory SQLite rejection for `{mem_url}`, got: {err}"
+            );
+        }
 
         let sqlite_rel = parse_database_url("sqlite://data/app.db?mode=rwc").unwrap();
         assert_eq!(sqlite_rel.backend, DbBackendKind::Sqlite);
@@ -983,18 +984,15 @@ $$ LANGUAGE plpgsql;
 
         let url = format!("sqlite://{}?mode=rwc", db_path.display());
 
-        // 1. db:create
         let created = create_database(&url, false).await.unwrap();
         assert!(created.contains("Created SQLite database"));
         assert!(db_path.exists());
         assert!(create_database(&url, false).await.is_err());
         assert!(create_database(&url, true).await.is_ok());
 
-        // 2. test_connection
         let conn_msg = test_connection(&url).await.unwrap();
         assert!(conn_msg.contains("sqlite"));
 
-        // 3. migrations:generate
         let mig_path = migrations::generate_migration(
             &migrations_dir,
             "create_items",
@@ -1004,27 +1002,23 @@ $$ LANGUAGE plpgsql;
         .unwrap();
         assert!(mig_path.is_file());
 
-        // 4. migrations:status (pending)
         let status_before = migrations::migration_status(&url, &migrations_dir)
             .await
             .unwrap();
         assert_eq!(status_before.pending_count, 1);
         assert_eq!(status_before.applied_count, 0);
 
-        // 5. migrations:migrate
         let up_report = migrations::migrate_up(&url, &migrations_dir, None, false)
             .await
             .unwrap();
         assert_eq!(up_report.executed.len(), 1);
 
-        // 6. migrations:status (applied)
         let status_after = migrations::migration_status(&url, &migrations_dir)
             .await
             .unwrap();
         assert_eq!(status_after.pending_count, 0);
         assert_eq!(status_after.applied_count, 1);
 
-        // 7. db:query (INSERT + SELECT)
         let insert_out = run_query(
             &url,
             "INSERT INTO items (id, name) VALUES (1, 'alpha')",
@@ -1066,7 +1060,6 @@ $$ LANGUAGE plpgsql;
         assert!(!select_styled_json.contains('\x1b'));
         assert!(select_styled_json.contains("\"name\": \"alpha\""));
 
-        // 8. db:seed
         fs::write(
             seeds_dir.join("001_items.sql"),
             "INSERT INTO items (id, name) VALUES (2, 'beta');\n",
@@ -1075,20 +1068,17 @@ $$ LANGUAGE plpgsql;
         let seed_out = run_seeds(&url, &seeds_dir, None).await.unwrap();
         assert!(seed_out.contains("001_items.sql"));
 
-        // 9. migrations:rollback
         let down_report = migrations::migrate_down(&url, &migrations_dir, 1, false)
             .await
             .unwrap();
         assert_eq!(down_report.executed.len(), 1);
 
-        // 10. migrations:fresh with seeds
         let fresh_out = migrations::migrate_fresh(&url, &migrations_dir, true, Some(&seeds_dir))
             .await
             .unwrap();
         assert!(fresh_out.contains("Applied 1 migration(s)"));
         assert!(fresh_out.contains("001_items.sql"));
 
-        // 11. db:drop (refuses without --force, succeeds with --force)
         assert!(drop_database(&url, false, false).await.is_err());
         let dropped = drop_database(&url, true, false).await.unwrap();
         assert!(dropped.contains("Dropped SQLite database"));

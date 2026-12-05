@@ -13,7 +13,7 @@ use syn::{Attribute, Expr, Fields, GenericArgument, Item, Lit, PathArguments, Ty
 
 use crate::console::Console;
 use crate::db::migrations::generate_migration;
-use crate::db::{DbBackendKind, quote_ident, redact_database_url};
+use crate::db::{DbBackendKind, parse_database_url, quote_ident, redact_database_url};
 use crate::output::{OutputFormat, Table};
 use crate::project::ProjectContext;
 use crate::theme::Theme;
@@ -309,7 +309,7 @@ fn map_rust_type_to_sql(ty: &Type, backend: DbBackendKind) -> String {
         "Uuid" => match backend {
             DbBackendKind::Sqlite => "TEXT",
             DbBackendKind::Postgres => "UUID",
-            DbBackendKind::Mysql => "CHAR(36)",
+            DbBackendKind::Mysql => "BINARY(16)",
         },
         "i16" | "i32" | "u16" | "u32" => match backend {
             DbBackendKind::Sqlite | DbBackendKind::Postgres => "INTEGER",
@@ -394,7 +394,7 @@ pub struct DbTableInfo {
 ///
 /// Returns an error if connecting to the database or querying schema metadata fails.
 pub async fn introspect_database_schema(database_url: &str) -> Result<Vec<DbTableInfo>> {
-    let backend = DbBackendKind::from_url(database_url)?;
+    let backend = parse_database_url(database_url)?.backend;
     let db = Database::connect(database_url).await.with_context(|| {
         format!(
             "failed to connect to database `{}`",
@@ -711,7 +711,7 @@ pub async fn generate_diff_migration_styled(
     dry_run: bool,
     theme: Theme,
 ) -> Result<String> {
-    let backend = DbBackendKind::from_url(database_url)?;
+    let backend = parse_database_url(database_url)?.backend;
     let entities = scan_sea_orm_entities(&project.src_dir, backend)?;
     let db_tables = introspect_database_schema(database_url).await?;
     let diff = compute_schema_diff(&entities, &db_tables);
@@ -778,7 +778,7 @@ pub async fn validate_schema_styled(
     format: OutputFormat,
     theme: Theme,
 ) -> Result<(String, bool)> {
-    let backend = DbBackendKind::from_url(database_url)?;
+    let backend = parse_database_url(database_url)?.backend;
     let entities = scan_sea_orm_entities(&project.src_dir, backend)?;
     let db_tables = introspect_database_schema(database_url).await?;
     let diff = compute_schema_diff(&entities, &db_tables);
@@ -915,7 +915,6 @@ mod tests {
         let url = format!("sqlite://{}?mode=rwc", db_path.display());
         create_database(&url, false).await.unwrap();
 
-        // Initially invalid because tables do not exist yet.
         let (report_before, valid_before) = validate_schema(&project, &url, OutputFormat::Table)
             .await
             .unwrap();
@@ -924,7 +923,6 @@ mod tests {
         assert!(report_before.contains("books"));
         assert!(!report_before.contains('\x1b'));
 
-        // Styled validation and dry-run SQL highlighting.
         let (styled_before, _) =
             validate_schema_styled(&project, &url, OutputFormat::Table, Theme::colored())
                 .await
@@ -945,7 +943,6 @@ mod tests {
         assert!(dry_run_styled.contains('\x1b'));
         assert!(dry_run_styled.contains("CREATE"));
 
-        // Generate diff migration and apply it.
         let gen_msg = generate_diff_migration(&project, &url, Some("init_bookstore"), false)
             .await
             .unwrap();
@@ -956,7 +953,6 @@ mod tests {
             .unwrap();
         assert_eq!(run.executed.len(), 1);
 
-        // Now schema should validate cleanly.
         let (report_after, valid_after) = validate_schema(&project, &url, OutputFormat::Table)
             .await
             .unwrap();
@@ -971,7 +967,6 @@ mod tests {
         assert!(styled_after.contains('\x1b'));
         assert!(styled_after.contains("Schema is valid"));
 
-        // Running diff again should report already in sync.
         let sync_msg = generate_diff_migration(&project, &url, None, false)
             .await
             .unwrap();

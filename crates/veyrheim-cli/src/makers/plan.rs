@@ -518,7 +518,6 @@ mod tests {
                 &WireItem::Resource {
                     mod_name: "book".to_owned(),
                     struct_name: "Book".to_owned(),
-                    store_type: None,
                 },
                 false,
             )

@@ -17,7 +17,10 @@ use sea_orm::{
 use serde::Serialize;
 
 use crate::console::Console;
-use crate::db::{DbBackendKind, quote_ident, redact_database_url, run_seeds, split_sql_statements};
+use crate::db::{
+    DbBackendKind, parse_database_url, quote_ident, redact_database_url, run_seeds,
+    split_sql_statements,
+};
 use crate::naming::to_snake_case;
 use crate::output::{OutputFormat, Table};
 use crate::theme::Theme;
@@ -391,7 +394,7 @@ pub async fn migration_status(
     database_url: &str,
     migrations_dir: &Path,
 ) -> Result<MigrationStatusReport> {
-    let backend = DbBackendKind::from_url(database_url)?;
+    let backend = parse_database_url(database_url)?.backend;
     let files = load_migrations(migrations_dir)?;
     let db = Database::connect(database_url).await.with_context(|| {
         format!(
@@ -578,7 +581,7 @@ pub async fn migrate_up(
     steps: Option<usize>,
     dry_run: bool,
 ) -> Result<MigrationRunReport> {
-    let backend = DbBackendKind::from_url(database_url)?;
+    let backend = parse_database_url(database_url)?.backend;
     let files = load_migrations(migrations_dir)?;
     let db = Database::connect(database_url).await.with_context(|| {
         format!(
@@ -689,7 +692,7 @@ pub async fn migrate_down(
         });
     }
 
-    let backend = DbBackendKind::from_url(database_url)?;
+    let backend = parse_database_url(database_url)?.backend;
     let files = load_migrations(migrations_dir)?;
     let file_map: BTreeMap<&str, &MigrationFile> =
         files.iter().map(|f| (f.version.as_str(), f)).collect();
@@ -783,7 +786,7 @@ pub async fn migrate_fresh(
         );
     }
 
-    let backend = DbBackendKind::from_url(database_url)?;
+    let backend = parse_database_url(database_url)?.backend;
     let db = Database::connect(database_url).await.with_context(|| {
         format!(
             "failed to connect to database `{}`",
@@ -842,9 +845,12 @@ async fn drop_all_tables(db: &DatabaseConnection, backend: DbBackendKind) -> Res
                 .context("failed to re-enable SQLite foreign keys")?;
         }
         DbBackendKind::Postgres => {
-            db.execute_unprepared("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+            db.execute_unprepared("DROP SCHEMA public CASCADE;")
                 .await
-                .context("failed to reset PostgreSQL `public` schema")?;
+                .context("failed to drop PostgreSQL `public` schema")?;
+            db.execute_unprepared("CREATE SCHEMA public;")
+                .await
+                .context("failed to recreate PostgreSQL `public` schema")?;
         }
         DbBackendKind::Mysql => {
             db.execute_unprepared("SET FOREIGN_KEY_CHECKS = 0;")

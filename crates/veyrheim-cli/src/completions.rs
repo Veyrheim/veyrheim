@@ -269,10 +269,10 @@ pub fn complete_output_formats(current: &OsStr) -> Vec<CompletionCandidate> {
     complete_static(current, &["table", "json"])
 }
 
-/// Dynamic value completer for project database backends (`none`, `sqlite`, `postgres`, `mysql`).
+/// Dynamic value completer for project database backends (`sqlite`, `postgres`, `mysql`).
 #[must_use]
 pub fn complete_db_kinds(current: &OsStr) -> Vec<CompletionCandidate> {
-    complete_static(current, &["none", "sqlite", "postgres", "mysql"])
+    complete_static(current, &["sqlite", "postgres", "mysql"])
 }
 
 /// Dynamic value completer for state provider kinds (`item`, `collection`, `subresource`).

@@ -279,10 +279,15 @@ pub fn generate_entity_files(opts: &MakeEntityOptions) -> Result<Vec<GeneratedFi
     };
 
     let mut s = format!("//! SeaORM entity for the `{table_name}` table.\n\n");
-    if fields.iter().any(FieldSpec::is_datetime) {
-        s.push_str("use chrono::{DateTime, Utc};\n");
+    let needs_dt = fields.iter().any(FieldSpec::needs_chrono_datetime);
+    let needs_date = fields.iter().any(FieldSpec::needs_chrono_naive_date);
+    match (needs_dt, needs_date) {
+        (true, true) => s.push_str("use chrono::{DateTime, NaiveDate, Utc};\n"),
+        (true, false) => s.push_str("use chrono::{DateTime, Utc};\n"),
+        (false, true) => s.push_str("use chrono::NaiveDate;\n"),
+        (false, false) => {}
     }
-    if fields.iter().any(FieldSpec::is_decimal) {
+    if fields.iter().any(FieldSpec::needs_decimal) {
         s.push_str("use rust_decimal::Decimal;\n");
     }
     s.push_str("use sea_orm::entity::prelude::*;\n\n");
@@ -297,6 +302,9 @@ pub fn generate_entity_files(opts: &MakeEntityOptions) -> Result<Vec<GeneratedFi
         let col_name = field.orm_column_name();
         let col_type = field.orm_column_type();
         let _ = writeln!(s, "    /// `{col_name}` column.");
+        if field.needs_decimal() {
+            s.push_str("    #[sea_orm(column_type = \"Decimal(Some((19, 4)))\")]\n");
+        }
         let _ = writeln!(s, "    pub {col_name}: {col_type},");
     }
     s.push_str("}\n\n");
@@ -381,7 +389,9 @@ mod tests {
         );
         assert!(files[0].contents.contains("pub id: Uuid,"));
         assert!(files[0].contents.contains("pub author_id: Uuid,"));
-        assert!(files[0].contents.contains("pub price: Decimal,"));
+        assert!(files[0].contents.contains(
+            "#[sea_orm(column_type = \"Decimal(Some((19, 4)))\")]\n    pub price: Decimal,"
+        ));
         assert!(
             files[0]
                 .contents

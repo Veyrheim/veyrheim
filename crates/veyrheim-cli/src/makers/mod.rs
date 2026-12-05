@@ -371,7 +371,7 @@ mod tests {
         assert_eq!(filter.param, "recent_books");
         assert_eq!(filter.value_type, "u32");
 
-        // test_gen: Book -> auto-fills /api/books, bookstore, orm=true
+        // test_gen: Book -> auto-fills /api/books, bookstore
         let mut out = Vec::new();
         let mut p = IoPrompter::new(Cursor::new("Book\n"), &mut out, true);
         let test_opts = test_gen::resolve_test_interactive(
@@ -381,13 +381,11 @@ mod tests {
             None,
             None,
             PathBuf::from("tests"),
-            None,
             false,
         )
         .unwrap();
         assert_eq!(test_opts.path.as_deref(), Some("/api/books"));
         assert_eq!(test_opts.crate_name, "bookstore");
-        assert!(test_opts.orm);
 
         // seeder: Book, format both (3) -> auto-fills table `books`
         let mut out = Vec::new();

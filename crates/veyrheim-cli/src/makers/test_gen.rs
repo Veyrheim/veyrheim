@@ -21,14 +21,12 @@ pub struct MakeTestOptions {
     pub path: Option<String>,
     /// Output directory for integration tests (defaults to `tests`).
     pub dir: PathBuf,
-    /// Whether the target project uses ORM (`init_db` + `build_app(db)`).
-    pub orm: bool,
     /// Overwrite existing files if present.
     pub force: bool,
 }
 
 /// Resolves [`MakeTestOptions`] interactively with resource autocomplete and automatic
-/// `base_path` / `orm` inference from `index`.
+/// `base_path` inference from `index`.
 ///
 /// # Errors
 ///
@@ -41,7 +39,6 @@ pub fn resolve_test_interactive(
     crate_name: Option<String>,
     path: Option<String>,
     dir: PathBuf,
-    orm: Option<bool>,
     force: bool,
 ) -> Result<MakeTestOptions> {
     let suggestions = index.resource_names();
@@ -66,10 +63,6 @@ pub fn resolve_test_interactive(
 
     let indexed_resource = index.find_resource(&resolved_resource);
     let resolved_path = path.or_else(|| indexed_resource.map(|r| r.base_path.clone()));
-    let resolved_orm = match orm {
-        Some(v) => v,
-        None => indexed_resource.map_or(index.has_orm, |r| r.has_entity || index.has_orm),
-    };
     let resolved_crate_name = crate_name
         .or_else(|| index.package_name.clone())
         .unwrap_or_else(|| "my_api".to_owned());
@@ -79,7 +72,6 @@ pub fn resolve_test_interactive(
         crate_name: resolved_crate_name,
         path: resolved_path,
         dir,
-        orm: resolved_orm,
         force,
     })
 }
@@ -104,15 +96,6 @@ pub fn generate_test_files(opts: &MakeTestOptions) -> Result<Vec<GeneratedFile>>
         .clone()
         .unwrap_or_else(|| format!("/{}", pluralize(&to_kebab_case(&pascal))));
 
-    let build_app_lines = if opts.orm {
-        format!(
-            r#"    let db = {crate_ident}::init_db("sqlite::memory:").await.expect("init sqlite");
-    let app = {crate_ident}::build_app(db).expect("build app");"#
-        )
-    } else {
-        format!("    let app = {crate_ident}::build_app().expect(\"build app\");")
-    };
-
     let contents = format!(
         r#"//! End-to-end JSON-LD / Hydra HTTP integration tests for [`{pascal}`].
 
@@ -122,7 +105,25 @@ use {crate_ident}::{snake}::{pascal};
 
 #[tokio::test]
 async fn {snake}_crud_and_hydra_round_trip() {{
-{build_app_lines}
+    let _ = dotenvy::from_filename(".env.local");
+    let _ = dotenvy::dotenv();
+    let (database_url, temp_sqlite) = match std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+    {{
+        Ok(url) if !url.trim().is_empty() && !url.trim().starts_with("sqlite:") => (url, None),
+        _ => {{
+            let path = std::env::temp_dir().join(format!(
+                "{crate_ident}_{snake}_test_{{}}.sqlite",
+                uuid::Uuid::now_v7()
+            ));
+            let url = format!("sqlite://{{}}?mode=rwc", path.display());
+            (url, Some(path))
+        }}
+    }};
+    let db = {crate_ident}::init_db(&database_url)
+        .await
+        .expect("init database");
+    let app = {crate_ident}::build_app(db).expect("build app");
     let client = TestClient::from_app(app);
 
     let created = client
@@ -152,6 +153,14 @@ async fn {snake}_crud_and_hydra_round_trip() {{
 
     client.delete(&iri).await.assert_no_content();
     client.get(&iri).await.assert_hydra_error(404);
+
+    drop(client);
+    if let Some(path) = temp_sqlite {{
+        let _ = std::fs::remove_file(&path);
+        for suffix in ["-wal", "-shm"] {{
+            let _ = std::fs::remove_file(format!("{{}}{{suffix}}", path.display()));
+        }}
+    }}
 }}
 "#
     );
@@ -198,7 +207,6 @@ mod tests {
             crate_name: "demo-api".to_owned(),
             path: None,
             dir: PathBuf::from("tests"),
-            orm: false,
             force: false,
         })
         .unwrap();
@@ -210,5 +218,7 @@ mod tests {
                 .contains("use demo_api::article::Article;")
         );
         assert!(files[0].contents.contains(".post(\"/articles\""));
+        assert!(files[0].contents.contains("dotenvy::dotenv()"));
+        assert!(!files[0].contents.contains("sqlite::memory:"));
     }
 }

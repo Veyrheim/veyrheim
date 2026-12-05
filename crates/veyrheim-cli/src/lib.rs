@@ -51,8 +51,7 @@ pub use project_index::{IndexedEntity, IndexedField, IndexedResource, ProjectInd
 pub use prompt::{InquirePrompter, PromptCancelled, SelectItem, TextPrompt};
 pub use resolver::{CommandGroup, CommandSpec, ResolveOutcome, resolve_command_name, rewrite_argv};
 pub use scaffold_project::{
-    DbKind, NewProjectOptions, ProjectScaffoldSpec, create_project, create_project_for_spec,
-    generate_project_files, generate_project_files_for_spec,
+    DbKind, ProjectScaffoldSpec, create_project_for_spec, generate_project_files_for_spec,
 };
 pub use scaffold_resource::{
     FieldSpec, GeneratedFile, MakeResourceOptions, OperationKind, create_resource,

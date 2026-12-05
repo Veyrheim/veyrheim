@@ -56,7 +56,7 @@ use crate::output::OutputFormat;
 use crate::project::ProjectContext;
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, SelectItem, TerminalPrompter};
-use crate::scaffold_project::{create_project_for_spec, resolve_new_project_interactive};
+use crate::scaffold_project::{DbKind, create_project_for_spec, resolve_new_project_interactive};
 use crate::scaffold_resource::{ResourceResolution, plan_new_resource, resolve_resource_wizard};
 use crate::theme::{ColorMode, Theme};
 use crate::ts_codegen::{TsCodegenOptions, generate_typescript_from_openapi};
@@ -374,15 +374,12 @@ pub enum LifecycleCommand {
         /// Target project directory (defaults to `./<kebab-name>`).
         #[arg(long)]
         dir: Option<PathBuf>,
-        /// Name of the starter resource (defaults to `Item`).
+        /// Optional starter resource name (omit to scaffold an empty API project).
         #[arg(long)]
         resource: Option<String>,
-        /// Database backend (`none`, `sqlite`, `postgres`, or `mysql`).
+        /// Database backend (`sqlite`, `postgres`, or `mysql`).
         #[arg(long, add = ArgValueCompleter::new(complete_db_kinds))]
         db: Option<String>,
-        /// Compatibility alias for `--db sqlite`.
-        #[arg(long)]
-        orm: bool,
         /// Default HTTP listening port in `src/main.rs`.
         #[arg(long)]
         port: Option<u16>,
@@ -579,9 +576,6 @@ pub struct MakeResourceArgs {
     /// Optional resource-level security expression (e.g. `is_granted('ROLE_USER')`).
     #[arg(long)]
     pub security: Option<String>,
-    /// Generate ORM entity, mapper, and `veyrheim::orm` provider/processor skeletons.
-    #[arg(long)]
-    pub orm: bool,
     /// Overwrite existing files if present.
     #[arg(long)]
     pub force: bool,
@@ -633,9 +627,6 @@ pub struct MakeProviderArgs {
     /// Injected state field name (e.g. `db` or `store`).
     #[arg(long)]
     pub state: Option<String>,
-    /// Use `DatabaseConnection` as the injected state type.
-    #[arg(long)]
-    pub orm: bool,
     /// Overwrite existing files if present.
     #[arg(long)]
     pub force: bool,
@@ -664,9 +655,6 @@ pub struct MakeProcessorArgs {
     /// Injected state field name (e.g. `db` or `store`).
     #[arg(long)]
     pub state: Option<String>,
-    /// Use `DatabaseConnection` as the injected state type.
-    #[arg(long)]
-    pub orm: bool,
     /// Overwrite existing files if present.
     #[arg(long)]
     pub force: bool,
@@ -825,9 +813,6 @@ pub struct MakeTestArgs {
     /// Output directory for integration tests.
     #[arg(long, default_value = "tests")]
     pub dir: PathBuf,
-    /// Include ORM test bootstrap comments.
-    #[arg(long)]
-    pub orm: bool,
     /// Overwrite existing files if present.
     #[arg(long)]
     pub force: bool,
@@ -1411,7 +1396,6 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
             dir,
             resource,
             db,
-            orm,
             port,
             force,
         } => {
@@ -1422,7 +1406,6 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
                 dir,
                 resource,
                 db,
-                orm,
                 port,
                 force,
             )?;
@@ -1442,6 +1425,22 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
                 ctx.theme.accent("▸"),
                 ctx.theme.path(&spec.destination.display().to_string())
             );
+            if matches!(spec.db, DbKind::Postgres | DbKind::Mysql) {
+                let _ = writeln!(
+                    out,
+                    "  {} {}",
+                    ctx.theme.accent("▸"),
+                    ctx.theme.command("docker compose up -d --wait")
+                );
+            }
+            if spec.resource.is_none() {
+                let _ = writeln!(
+                    out,
+                    "  {} {}",
+                    ctx.theme.accent("▸"),
+                    ctx.theme.command("veyrheim make:resource Product")
+                );
+            }
             let _ = writeln!(
                 out,
                 "  {} {}",
@@ -1452,7 +1451,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
                 out,
                 "  {} {}",
                 ctx.theme.accent("▸"),
-                ctx.theme.command("cargo run")
+                ctx.theme.command("veyrheim serve")
             );
             Ok(out)
         }
@@ -1689,18 +1688,10 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 operations,
                 fields,
                 security,
-                orm,
                 force,
                 no_wire,
             } = *args;
             let (project, index) = discover_index_for_dir(&dir);
-            let orm_opt = if orm {
-                Some(true)
-            } else if prompter.is_interactive() {
-                None
-            } else {
-                Some(false)
-            };
             let resolution = resolve_resource_wizard(
                 &mut prompter,
                 &index,
@@ -1710,7 +1701,6 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 dir,
                 operations,
                 fields,
-                orm_opt,
                 security,
                 force,
             )?;
@@ -1728,7 +1718,6 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                             &console,
                             &pascal,
                             &opts.dir,
-                            opts.orm,
                             project.as_ref(),
                             ctx,
                         )
@@ -1746,7 +1735,6 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                     new_fields,
                 } => {
                     let pascal = to_pascal_case(&name);
-                    let snake = to_snake_case(&pascal);
                     let plan = plan_resource_update(&dir, &name, &new_fields)?;
                     if plan.is_empty() {
                         return Ok(console
@@ -1756,14 +1744,11 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                         plan.confirm_and_apply(&mut prompter, &console, false, ctx.yes)?;
                     let mut out = outcome.summary;
                     if outcome.applied && ctx.interactive {
-                        let has_orm =
-                            dir.join(&snake).join("entity/mod.rs").exists() || index.has_orm;
                         let follow_up = run_resource_follow_up(
                             &mut prompter,
                             &console,
                             &pascal,
                             &dir,
-                            has_orm,
                             project.as_ref(),
                             ctx,
                         )
@@ -1897,11 +1882,9 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 uri_var,
                 dir,
                 state,
-                orm,
                 force,
             } = *args;
             let (_, index) = discover_index_for_dir(&dir);
-            let state_type = orm.then(|| "DatabaseConnection".to_owned());
             let opts = resolve_provider_wizard(
                 &mut prompter,
                 &index,
@@ -1911,7 +1894,7 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 uri_var,
                 dir,
                 state,
-                state_type,
+                None,
                 force,
             )?;
             let files = generate_provider_files(&opts)?;
@@ -1935,11 +1918,9 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 output,
                 dir,
                 state,
-                orm,
                 force,
             } = *args;
             let (_, index) = discover_index_for_dir(&dir);
-            let state_type = orm.then(|| "DatabaseConnection".to_owned());
             let opts = resolve_processor_wizard(
                 &mut prompter,
                 &index,
@@ -1950,7 +1931,7 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 output,
                 dir,
                 state,
-                state_type,
+                None,
                 force,
             )?;
             let files = generate_processor_files(&opts)?;
@@ -2128,23 +2109,14 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 resource,
                 path,
                 dir,
-                orm,
                 force,
             } = *args;
             let src_dir = dir
                 .parent()
                 .map_or_else(|| PathBuf::from("src"), |p| p.join("src"));
             let (_, index) = discover_index_for_dir(&src_dir);
-            let opts = resolve_test_interactive(
-                &mut prompter,
-                &index,
-                resource,
-                None,
-                path,
-                dir,
-                orm.then_some(true),
-                force,
-            )?;
+            let opts =
+                resolve_test_interactive(&mut prompter, &index, resource, None, path, dir, force)?;
             let pascal = to_pascal_case(&opts.resource);
             let files = generate_test_files(&opts)?;
             let plan = plan_from_generated(
@@ -2229,7 +2201,6 @@ async fn run_resource_follow_up(
     console: &Console,
     pascal: &str,
     src_dir: &Path,
-    has_orm: bool,
     project: Option<&ProjectContext>,
     ctx: ExecContext,
 ) -> Result<String> {
@@ -2240,14 +2211,12 @@ async fn run_resource_follow_up(
         .unwrap_or_else(|| PathBuf::from("."));
 
     let mut actions = vec![FollowUpAction::Done];
-    if has_orm {
-        if project.is_some_and(|p| p.database_url.is_some()) {
-            actions.push(FollowUpAction::RunMigrationsDiff);
-        } else {
-            actions.push(FollowUpAction::MakeMigration {
-                suggested_name: format!("create_{snake}s"),
-            });
-        }
+    if project.is_some_and(|p| p.database_url.is_some()) {
+        actions.push(FollowUpAction::RunMigrationsDiff);
+    } else {
+        actions.push(FollowUpAction::MakeMigration {
+            suggested_name: format!("create_{snake}s"),
+        });
     }
     let test_file = project_root.join("tests").join(format!("{snake}_http.rs"));
     if !test_file.exists() {
@@ -2255,23 +2224,12 @@ async fn run_resource_follow_up(
             resource: pascal.to_owned(),
         });
     }
-    if has_orm {
-        actions.push(FollowUpAction::MakeSeeder {
-            name: pascal.to_owned(),
-        });
-    }
+    actions.push(FollowUpAction::MakeSeeder {
+        name: pascal.to_owned(),
+    });
 
     let picked = prompt_follow_up(prompter, &actions)?;
-    execute_follow_up(
-        picked,
-        prompter,
-        console,
-        &project_root,
-        has_orm,
-        project,
-        ctx,
-    )
-    .await
+    execute_follow_up(picked, prompter, console, &project_root, project, ctx).await
 }
 
 async fn run_entity_follow_up(
@@ -2301,7 +2259,7 @@ async fn run_entity_follow_up(
     });
 
     let picked = prompt_follow_up(prompter, &actions)?;
-    execute_follow_up(picked, prompter, console, &project_root, true, project, ctx).await
+    execute_follow_up(picked, prompter, console, &project_root, project, ctx).await
 }
 
 async fn execute_follow_up(
@@ -2309,7 +2267,6 @@ async fn execute_follow_up(
     prompter: &mut dyn Prompter,
     console: &Console,
     project_root: &Path,
-    has_orm: bool,
     project: Option<&ProjectContext>,
     ctx: ExecContext,
 ) -> Result<String> {
@@ -2346,7 +2303,6 @@ async fn execute_follow_up(
                 None,
                 None,
                 project_root.join("tests"),
-                Some(has_orm),
                 false,
             )?;
             let pascal = to_pascal_case(&opts.resource);

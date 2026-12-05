@@ -15,10 +15,8 @@ use crate::scaffold_resource::{
 /// Database backend template for `veyrheim new`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DbKind {
-    /// In-memory store with no ORM dependency.
-    #[default]
-    None,
     /// SQLite via `sea-orm` (`sqlx-sqlite`).
+    #[default]
     Sqlite,
     /// PostgreSQL via `sea-orm` (`sqlx-postgres`).
     Postgres,
@@ -27,19 +25,18 @@ pub enum DbKind {
 }
 
 impl DbKind {
-    /// Parses a CLI database backend flag (`none`, `sqlite`, `postgres`, or `mysql`).
+    /// Parses a CLI database backend flag (`sqlite`, `postgres`, or `mysql`).
     ///
     /// # Errors
     ///
     /// Returns an error if `raw` is not a supported database backend.
     pub fn parse(raw: &str) -> Result<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "none" | "memory" | "in-memory" => Ok(Self::None),
             "sqlite" | "sqlite3" => Ok(Self::Sqlite),
             "postgres" | "postgresql" | "pg" => Ok(Self::Postgres),
             "mysql" | "mariadb" => Ok(Self::Mysql),
             other => bail!(
-                "unsupported database backend `{other}`; expected `none`, `sqlite`, `postgres`, or `mysql`"
+                "unsupported database backend `{other}`; expected `sqlite`, `postgres`, or `mysql`"
             ),
         }
     }
@@ -47,57 +44,30 @@ impl DbKind {
     /// Returns the canonical lowercase name of this backend.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::None => "none",
             Self::Sqlite => "sqlite",
             Self::Postgres => "postgres",
             Self::Mysql => "mysql",
         }
     }
 
-    /// Returns `true` when this backend enables `SeaORM`.
-    pub const fn is_orm(self) -> bool {
-        !matches!(self, Self::None)
-    }
-
-    /// Returns the default `DATABASE_URL` for local development, or `None` for [`DbKind::None`].
-    pub fn default_database_url(self, pkg_name: &str) -> Option<String> {
+    /// Returns the default `DATABASE_URL` for local development.
+    pub fn default_database_url(self, pkg_name: &str) -> String {
         let db_name = to_snake_case(pkg_name);
         match self {
-            Self::None => None,
-            Self::Sqlite => Some(format!("sqlite://{db_name}.sqlite?mode=rwc")),
-            Self::Postgres => Some(format!(
-                "postgres://postgres:postgres@127.0.0.1:5432/{db_name}"
-            )),
-            Self::Mysql => Some(format!("mysql://root:root@127.0.0.1:3306/{db_name}")),
+            Self::Sqlite => format!("sqlite://{db_name}.sqlite?mode=rwc"),
+            Self::Postgres => format!("postgres://postgres:postgres@127.0.0.1:5432/{db_name}"),
+            Self::Mysql => format!("mysql://root:root@127.0.0.1:3306/{db_name}"),
         }
     }
 
     /// Returns the `sea-orm` `SQLx` driver Cargo feature for this backend.
-    pub const fn sea_orm_driver_feature(self) -> Option<&'static str> {
+    pub const fn sea_orm_driver_feature(self) -> &'static str {
         match self {
-            Self::None => None,
-            Self::Sqlite => Some("sqlx-sqlite"),
-            Self::Postgres => Some("sqlx-postgres"),
-            Self::Mysql => Some("sqlx-mysql"),
+            Self::Sqlite => "sqlx-sqlite",
+            Self::Postgres => "sqlx-postgres",
+            Self::Mysql => "sqlx-mysql",
         }
     }
-}
-
-/// Configuration for `veyrheim new` (backwards-compatible struct).
-#[derive(Debug, Clone)]
-pub struct NewProjectOptions {
-    /// Cargo package name (e.g. `my-api`).
-    pub name: String,
-    /// Directory where the project folder will be created.
-    pub destination: PathBuf,
-    /// Starter resource name (defaults to `Item`).
-    pub resource: String,
-    /// Include ORM dependencies and SQLite bootstrap boilerplate.
-    pub orm: bool,
-    /// Default HTTP listening port in `src/main.rs`.
-    pub port: u16,
-    /// Overwrite existing files if present.
-    pub force: bool,
 }
 
 /// Full multi-database specification for `veyrheim new`.
@@ -107,9 +77,9 @@ pub struct ProjectScaffoldSpec {
     pub name: String,
     /// Directory where the project folder will be created.
     pub destination: PathBuf,
-    /// Starter resource name (defaults to `Item`).
-    pub resource: String,
-    /// Database backend (`none`, `sqlite`, `postgres`, or `mysql`).
+    /// Optional starter resource name (when `None`, scaffolds an empty API project).
+    pub resource: Option<String>,
+    /// Database backend (`sqlite`, `postgres`, or `mysql`).
     pub db: DbKind,
     /// Default HTTP listening port in `src/main.rs`.
     pub port: u16,
@@ -117,21 +87,11 @@ pub struct ProjectScaffoldSpec {
     pub force: bool,
 }
 
-impl From<&NewProjectOptions> for ProjectScaffoldSpec {
-    fn from(opts: &NewProjectOptions) -> Self {
-        Self {
-            name: opts.name.clone(),
-            destination: opts.destination.clone(),
-            resource: opts.resource.clone(),
-            db: if opts.orm {
-                DbKind::Sqlite
-            } else {
-                DbKind::None
-            },
-            port: opts.port,
-            force: opts.force,
-        }
-    }
+#[derive(Debug, Clone)]
+struct StarterResource {
+    pascal: String,
+    snake: String,
+    plural_snake: String,
 }
 
 /// Resolves a [`ProjectScaffoldSpec`] interactively when `prompter.is_interactive()` is `true`
@@ -147,7 +107,6 @@ pub fn resolve_new_project_interactive(
     destination: Option<PathBuf>,
     resource: Option<String>,
     db: Option<String>,
-    orm_flag: bool,
     port: Option<u16>,
     force: bool,
 ) -> Result<ProjectScaffoldSpec> {
@@ -157,31 +116,21 @@ pub fn resolve_new_project_interactive(
     };
     let resolved_destination = destination.unwrap_or_else(|| PathBuf::from(&resolved_name));
 
-    let resolved_resource = match resource {
-        Some(r) => r,
-        None if prompter.is_interactive() => {
-            prompter.text("Starter resource name", Some("Item"))?
-        }
-        None => "Item".to_owned(),
-    };
+    let resolved_resource = resource
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty());
 
     let resolved_db = match db {
         Some(raw) => DbKind::parse(&raw)?,
-        None if orm_flag => DbKind::Sqlite,
         None if prompter.is_interactive() => {
-            let idx = prompter.select(
-                "Database backend",
-                &["none (in-memory)", "sqlite", "postgres", "mysql"],
-                0,
-            )?;
+            let idx = prompter.select("Database backend", &["sqlite", "postgres", "mysql"], 0)?;
             match idx {
-                1 => DbKind::Sqlite,
-                2 => DbKind::Postgres,
-                3 => DbKind::Mysql,
-                _ => DbKind::None,
+                1 => DbKind::Postgres,
+                2 => DbKind::Mysql,
+                _ => DbKind::Sqlite,
             }
         }
-        None => DbKind::None,
+        None => DbKind::Sqlite,
     };
 
     let resolved_port = match port {
@@ -204,15 +153,6 @@ pub fn resolve_new_project_interactive(
     })
 }
 
-/// Renders all files for a new Veyrheim project without touching disk.
-///
-/// # Errors
-///
-/// Returns an error if the package name or starter resource name is invalid.
-pub fn generate_project_files(opts: &NewProjectOptions) -> Result<Vec<GeneratedFile>> {
-    generate_project_files_for_spec(&opts.into())
-}
-
 /// Renders all files for a [`ProjectScaffoldSpec`] without touching disk.
 ///
 /// # Errors
@@ -225,10 +165,22 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
         bail!("invalid project name `{}`", spec.name);
     }
 
-    let resource_pascal = to_pascal_case(&spec.resource);
-    let resource_snake = to_snake_case(&resource_pascal);
-    let plural_snake = pluralize(&resource_snake);
-    let orm = spec.db.is_orm();
+    let starter = match spec.resource.as_deref() {
+        Some(raw_resource) => {
+            let pascal = to_pascal_case(raw_resource);
+            if pascal.is_empty() || !is_valid_rust_ident(&pascal) {
+                bail!("invalid starter resource name `{raw_resource}`");
+            }
+            let snake = to_snake_case(&pascal);
+            let plural_snake = pluralize(&snake);
+            Some(StarterResource {
+                pascal,
+                snake,
+                plural_snake,
+            })
+        }
+        None => None,
+    };
 
     let env_contents = render_env_file(&pkg_name, &crate_ident, spec.port, spec.db);
 
@@ -251,35 +203,62 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
         },
         GeneratedFile {
             relative_path: PathBuf::from("README.md"),
-            contents: render_readme(&pkg_name, &resource_pascal, spec.port, spec.db),
+            contents: render_readme(&pkg_name, starter.as_ref(), spec.port, spec.db),
         },
         GeneratedFile {
             relative_path: PathBuf::from("src/lib.rs"),
-            contents: render_lib_rs(&pkg_name, &resource_pascal, &resource_snake, orm),
+            contents: render_lib_rs(&pkg_name, starter.as_ref()),
         },
         GeneratedFile {
             relative_path: PathBuf::from("src/main.rs"),
-            contents: render_main_rs(&crate_ident, &pkg_name, spec.port, spec.db),
+            contents: render_main_rs(&crate_ident, spec.port),
         },
         GeneratedFile {
             relative_path: PathBuf::from("tests/api_test.rs"),
-            contents: render_integration_test(&crate_ident, &resource_pascal, orm),
+            contents: render_integration_test(&crate_ident, starter.as_ref(), spec.db),
+        },
+        GeneratedFile {
+            relative_path: PathBuf::from("seeds/.gitkeep"),
+            contents: String::new(),
         },
     ];
 
-    if orm {
+    if let Some(compose_contents) = render_compose_yaml(&pkg_name, spec.db) {
         files.push(GeneratedFile {
-            relative_path: PathBuf::from(format!("migrations/0001_create_{plural_snake}.sql")),
-            contents: render_initial_migration(&plural_snake, spec.db),
+            relative_path: PathBuf::from("compose.yaml"),
+            contents: compose_contents,
         });
+    }
+
+    if let Some(starter) = starter {
+        files.extend(generate_starter_resource_files(
+            &starter, spec.db, spec.force,
+        )?);
+    } else {
         files.push(GeneratedFile {
-            relative_path: PathBuf::from("seeds/.gitkeep"),
+            relative_path: PathBuf::from("migrations/.gitkeep"),
             contents: String::new(),
         });
     }
 
+    Ok(files)
+}
+
+fn generate_starter_resource_files(
+    starter: &StarterResource,
+    db: DbKind,
+    force: bool,
+) -> Result<Vec<GeneratedFile>> {
+    let mut files = vec![GeneratedFile {
+        relative_path: PathBuf::from(format!(
+            "migrations/0001_create_{}.sql",
+            starter.plural_snake
+        )),
+        contents: render_initial_migration(&starter.plural_snake, db),
+    }];
+
     let resource_files = generate_resource_files(&MakeResourceOptions {
-        name: resource_pascal,
+        name: starter.pascal.clone(),
         path: None,
         dir: PathBuf::from("src"),
         operations: OperationKind::ALL.to_vec(),
@@ -293,8 +272,7 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
                 rust_type: "Option<String>".to_owned(),
             },
         ],
-        orm,
-        force: spec.force,
+        force,
     })?;
 
     for rf in resource_files {
@@ -305,15 +283,6 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
     }
 
     Ok(files)
-}
-
-/// Creates a new Veyrheim project on disk at `opts.destination`.
-///
-/// # Errors
-///
-/// Returns an error if generation fails, files already exist (without `--force`), or I/O fails.
-pub fn create_project(opts: &NewProjectOptions) -> Result<Vec<PathBuf>> {
-    create_project_for_spec(&opts.into())
 }
 
 /// Creates a new Veyrheim project on disk for `spec`.
@@ -327,17 +296,7 @@ pub fn create_project_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec<PathBuf
 }
 
 fn render_cargo_toml(pkg_name: &str, db: DbKind) -> String {
-    let orm = db.is_orm();
-    let veyrheim_features = if orm {
-        r#"["openapi", "swagger-ui", "redoc", "scalar", "orm"]"#
-    } else {
-        r#"["openapi", "swagger-ui", "redoc", "scalar"]"#
-    };
-    let orm_dep = db.sea_orm_driver_feature().map_or_else(String::new, |driver| {
-        format!(
-            "sea-orm = {{ version = \"2.0\", features = [\"{driver}\", \"runtime-tokio-rustls\", \"macros\", \"with-uuid\"] }}\n"
-        )
-    });
+    let driver = db.sea_orm_driver_feature();
     format!(
         r#"[package]
 name = "{pkg_name}"
@@ -347,35 +306,86 @@ rust-version = "1.94"
 
 [dependencies]
 axum = "0.8"
+dotenvy = "0.15"
 garde = {{ version = "0.23", features = ["derive"] }}
-{orm_dep}serde = {{ version = "1", features = ["derive"] }}
+sea-orm = {{ version = "2.0", features = ["{driver}", "runtime-tokio-rustls", "macros", "with-chrono", "with-rust_decimal", "with-uuid"] }}
+serde = {{ version = "1", features = ["derive"] }}
 tokio = {{ version = "1", features = ["macros", "rt-multi-thread", "net"] }}
 tracing = "0.1"
 tracing-subscriber = {{ version = "0.3", features = ["env-filter"] }}
 uuid = {{ version = "1", features = ["serde", "v7"] }}
-veyrheim = {{ version = "0.1", features = {veyrheim_features} }}
+veyrheim = {{ version = "0.2", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }}
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.1"
+veyrheim-test = "0.2"
 "#
     )
 }
 
 fn render_env_file(pkg_name: &str, crate_ident: &str, port: u16, db: DbKind) -> String {
+    let url = db.default_database_url(pkg_name);
     let mut s =
         format!("BIND_ADDR=127.0.0.1:{port}\nRUST_LOG={crate_ident}=info,tower_http=info,warn\n");
-    if let Some(url) = db.default_database_url(pkg_name) {
-        let _ = writeln!(s, "DATABASE_URL={url}");
-    }
+    let _ = writeln!(s, "DATABASE_URL={url}");
     s
+}
+
+fn render_compose_yaml(pkg_name: &str, db: DbKind) -> Option<String> {
+    let db_name = to_snake_case(pkg_name);
+    match db {
+        DbKind::Sqlite => None,
+        DbKind::Postgres => Some(format!(
+            r#"services:
+  database:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: {db_name}
+    ports:
+      - "${{POSTGRES_PORT:-5432}}:5432"
+    volumes:
+      - database_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d {db_name}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  database_data:
+"#
+        )),
+        DbKind::Mysql => Some(format!(
+            r#"services:
+  database:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: {db_name}
+    ports:
+      - "${{MYSQL_PORT:-3306}}:3306"
+    volumes:
+      - database_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  database_data:
+"#
+        )),
+    }
 }
 
 fn render_initial_migration(table_name: &str, db: DbKind) -> String {
     let id_col = match db {
+        DbKind::Sqlite => "TEXT PRIMARY KEY",
         DbKind::Postgres => "UUID PRIMARY KEY",
-        DbKind::Mysql => "CHAR(36) PRIMARY KEY",
-        DbKind::Sqlite | DbKind::None => "TEXT PRIMARY KEY",
+        DbKind::Mysql => "BINARY(16) PRIMARY KEY",
     };
     format!(
         r"-- migrate:up
@@ -391,14 +401,29 @@ DROP TABLE IF EXISTS {table_name};
     )
 }
 
-fn render_readme(pkg_name: &str, resource_pascal: &str, port: u16, db: DbKind) -> String {
-    let db_section = if db.is_orm() {
-        format!(
-            "\n## Database ({})\n\n```bash\nveyrheim migrations:migrate\n```\n",
-            db.as_str()
-        )
-    } else {
-        String::new()
+fn render_readme(
+    pkg_name: &str,
+    starter: Option<&StarterResource>,
+    port: u16,
+    db: DbKind,
+) -> String {
+    let db_commands = match db {
+        DbKind::Sqlite => "veyrheim migrations:migrate",
+        DbKind::Postgres | DbKind::Mysql => {
+            "docker compose up -d --wait\nveyrheim migrations:migrate"
+        }
+    };
+    let db_section = format!(
+        "\n## Database ({})\n\n```bash\n{db_commands}\n```\n",
+        db.as_str()
+    );
+
+    let resource_section = match starter {
+        Some(res) => format!(
+            "## Starter Resource\n\nInspect `{}` in `src/` and run `cargo test` to exercise the full JSON-LD\npipeline via `veyrheim-test`.\n",
+            res.pascal
+        ),
+        None => "## Adding Your First Resource\n\nGenerate your first resource slice and run `cargo test`:\n\n```bash\nveyrheim make:resource Product\ncargo test\n```\n".to_owned(),
     };
 
     format!(
@@ -432,35 +457,86 @@ Endpoints:
 - ReDoc: `http://127.0.0.1:{port}/redoc`
 - Scalar: `http://127.0.0.1:{port}/scalar`
 
-## Starter Resource
-
-Inspect `{resource_pascal}` in `src/` and run `cargo test` to exercise the full JSON-LD
-pipeline via `veyrheim-test`.
-"
+{resource_section}"
     )
 }
 
-fn render_lib_rs(pkg_name: &str, resource_pascal: &str, resource_snake: &str, orm: bool) -> String {
-    if orm {
-        format!(
-            r#"//! `{pkg_name}` Veyrheim API application.
+fn render_lib_rs(pkg_name: &str, starter: Option<&StarterResource>) -> String {
+    let mod_section = starter
+        .map(|res| format!("\npub mod {};\n", res.snake))
+        .unwrap_or_default();
+    let sea_orm_imports = if starter.is_some() {
+        "ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DbErr, Schema"
+    } else {
+        "ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DbErr"
+    };
+    let resource_use = starter
+        .map(|res| format!("\nuse crate::{}::{};\n", res.snake, res.pascal))
+        .unwrap_or_default();
+    let init_db_doc = if starter.is_some() {
+        "/// Connects to `database_url` and creates tables if missing."
+    } else {
+        "/// Connects to `database_url` and configures the database connection."
+    };
+    let init_db_tail = match starter {
+        Some(res) => format!(
+            r#"    let backend = db.get_database_backend();
+    if backend == DatabaseBackend::Sqlite {{
+        db.execute_unprepared("PRAGMA foreign_keys = ON;").await?;
+    }}
+    let schema = Schema::new(backend);
+    let mut stmt = schema.create_table_from_entity({}::entity::Entity);
+    stmt.if_not_exists();
+    db.execute(&stmt).await?;"#,
+            res.snake
+        ),
+        None => r#"    if db.get_database_backend() == DatabaseBackend::Sqlite {
+        db.execute_unprepared("PRAGMA foreign_keys = ON;").await?;
+    }"#
+        .to_owned(),
+    };
+    let resource_registration = starter
+        .map(|res| format!("\n        .resource::<{}>()", res.pascal))
+        .unwrap_or_default();
 
-pub mod {resource_snake};
+    format!(
+        r#"//! `{pkg_name}` Veyrheim API application.
+{mod_section}
+use std::path::Path;
 
-use sea_orm::{{ConnectionTrait, Database, DatabaseConnection, DbErr, Schema}};
+use sea_orm::{{{sea_orm_imports}}};
 use veyrheim::openapi::OpenApiInfo;
 use veyrheim::{{App, BuildError, BuiltApp}};
-
-use crate::{resource_snake}::{resource_pascal};
-
-/// Connects to `database_url` and creates tables if missing.
+{resource_use}
+{init_db_doc}
 pub async fn init_db(database_url: &str) -> Result<DatabaseConnection, DbErr> {{
-    let db = Database::connect(database_url).await?;
-    let backend = db.get_database_backend();
-    let schema = Schema::new(backend);
-    let mut stmt = schema.create_table_from_entity({resource_snake}::entity::Entity);
-    stmt.if_not_exists();
-    db.execute(&stmt).await?;
+    let trimmed = database_url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains(":memory:") || lower.contains("mode=memory") {{
+        return Err(DbErr::Custom(
+            "in-memory SQLite (`:memory:`) is not supported; use a file-backed SQLite URL, PostgreSQL, or MySQL"
+                .to_owned(),
+        ));
+    }}
+
+    if let Some(rest) = trimmed.strip_prefix("sqlite:") {{
+        let path_part = rest.split_once('?').map_or(rest, |(p, _)| p);
+        let file_path = if let Some(abs) = path_part.strip_prefix("///") {{
+            format!("/{{abs}}")
+        }} else if let Some(rel) = path_part.strip_prefix("//") {{
+            rel.to_owned()
+        }} else {{
+            path_part.to_owned()
+        }};
+        if let Some(parent) = Path::new(&file_path).parent()
+            && !parent.as_os_str().is_empty()
+        {{
+            std::fs::create_dir_all(parent).map_err(|e| DbErr::Custom(e.to_string()))?;
+        }}
+    }}
+
+    let db = Database::connect(trimmed).await?;
+{init_db_tail}
     Ok(db)
 }}
 
@@ -471,52 +547,14 @@ pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, BuildError> {{
         .docs("/docs")
         .redoc("/redoc")
         .scalar("/scalar")
-        .state(db)
-        .resource::<{resource_pascal}>()
+        .state(db){resource_registration}
         .build()
 }}
 "#
-        )
-    } else {
-        format!(
-            r#"//! `{pkg_name}` Veyrheim API application.
-
-pub mod {resource_snake};
-
-use veyrheim::openapi::OpenApiInfo;
-use veyrheim::{{App, BuildError, BuiltApp}};
-
-use crate::{resource_snake}::store::{resource_pascal}Store;
-use crate::{resource_snake}::{resource_pascal};
-
-/// Builds the complete Veyrheim [`BuiltApp`] router.
-pub fn build_app() -> Result<BuiltApp, BuildError> {{
-    App::new()
-        .openapi_info(OpenApiInfo::new("{pkg_name}", "0.1.0"))
-        .docs("/docs")
-        .redoc("/redoc")
-        .scalar("/scalar")
-        .state({resource_pascal}Store::default())
-        .resource::<{resource_pascal}>()
-        .build()
-}}
-"#
-        )
-    }
+    )
 }
 
-fn render_main_rs(crate_ident: &str, pkg_name: &str, port: u16, db: DbKind) -> String {
-    let app_init = if let Some(default_url) = db.default_database_url(pkg_name) {
-        format!(
-            r#"    let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "{default_url}".to_owned());
-    let db = {crate_ident}::init_db(&database_url).await?;
-    let app = {crate_ident}::build_app(db)?;"#
-        )
-    } else {
-        format!("    let app = {crate_ident}::build_app()?;")
-    };
-
+fn render_main_rs(crate_ident: &str, port: u16) -> String {
     format!(
         r#"//! Binary entry point for `{crate_ident}`.
 
@@ -525,13 +563,19 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {{
+    let _ = dotenvy::from_filename(".env.local");
+    let _ = dotenvy::dotenv();
+
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("{crate_ident}=info,tower_http=info,warn"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     let addr = std::env::var("BIND_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:{port}".to_owned());
-{app_init}
+    let database_url = std::env::var("DATABASE_URL")
+        .map_err(|_| "DATABASE_URL is not set; configure it in `.env` or your environment")?;
+    let db = {crate_ident}::init_db(&database_url).await?;
+    let app = {crate_ident}::build_app(db)?;
 
     if app.handle_cli_hook().await? {{
         return Ok(());
@@ -546,20 +590,58 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {{
     )
 }
 
-fn render_integration_test(crate_ident: &str, resource_pascal: &str, orm: bool) -> String {
-    let resource_snake = to_snake_case(resource_pascal);
-    let path = format!("/{}", pluralize(&to_kebab_case(resource_pascal)));
-    let build_line = if orm {
-        format!(
-            r#"    let db = {crate_ident}::init_db("sqlite::memory:").await.expect("init sqlite");
+fn render_test_db_setup(crate_ident: &str, db: DbKind) -> (String, String) {
+    match db {
+        DbKind::Sqlite => (
+            format!(
+                r#"    let db_path = std::env::temp_dir().join(format!(
+        "{crate_ident}_api_test_{{}}.sqlite",
+        uuid::Uuid::now_v7()
+    ));
+    let database_url = format!("sqlite://{{}}?mode=rwc", db_path.display());
+    let db = {crate_ident}::init_db(&database_url)
+        .await
+        .expect("init sqlite");
     let app = {crate_ident}::build_app(db).expect("build app");"#
-        )
-    } else {
-        format!("    let app = {crate_ident}::build_app().expect(\"build app\");")
-    };
+            ),
+            r#"
+    drop(client);
+    let _ = std::fs::remove_file(&db_path);
+    for suffix in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", db_path.display()));
+    }"#
+            .to_owned(),
+        ),
+        DbKind::Postgres | DbKind::Mysql => (
+            format!(
+                r#"    let _ = dotenvy::from_filename(".env.local");
+    let _ = dotenvy::dotenv();
+    let database_url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("TEST_DATABASE_URL or DATABASE_URL must be set in `.env` or environment");
+    let db = {crate_ident}::init_db(&database_url)
+        .await
+        .expect("init database");
+    let app = {crate_ident}::build_app(db).expect("build app");"#
+            ),
+            String::new(),
+        ),
+    }
+}
 
-    format!(
-        r#"//! End-to-end JSON-LD / Hydra API smoke tests.
+fn render_integration_test(
+    crate_ident: &str,
+    starter: Option<&StarterResource>,
+    db: DbKind,
+) -> String {
+    let (setup_lines, cleanup_lines) = render_test_db_setup(crate_ident, db);
+
+    if let Some(res) = starter {
+        let resource_pascal = &res.pascal;
+        let resource_snake = &res.snake;
+        let path = format!("/{}", pluralize(&to_kebab_case(resource_pascal)));
+        format!(
+            r#"//! End-to-end JSON-LD / Hydra API smoke tests.
 
 use serde_json::json;
 use veyrheim_test::TestClient;
@@ -567,7 +649,7 @@ use {crate_ident}::{resource_snake}::{resource_pascal};
 
 #[tokio::test]
 async fn crud_round_trip() {{
-{build_line}
+{setup_lines}
     let client = TestClient::from_app(app);
 
     let created = client
@@ -595,10 +677,45 @@ async fn crud_round_trip() {{
         .assert_json_contains(&json!({{ "description": null }}));
 
     client.delete(&iri).await.assert_no_content();
-    client.get(&iri).await.assert_hydra_error(404);
+    client.get(&iri).await.assert_hydra_error(404);{cleanup_lines}
 }}
 "#
-    )
+        )
+    } else {
+        format!(
+            r#"//! End-to-end JSON-LD / Hydra API smoke tests.
+
+use serde_json::json;
+use veyrheim_test::TestClient;
+
+#[tokio::test]
+async fn entrypoint_and_docs_smoke() {{
+{setup_lines}
+    let client = TestClient::from_app(app);
+
+    client
+        .get("/")
+        .await
+        .assert_ok()
+        .assert_jsonld_content_type()
+        .assert_json_contains(&json!({{ "@type": "Entrypoint" }}));
+
+    client
+        .get("/docs.jsonld")
+        .await
+        .assert_ok()
+        .assert_jsonld_content_type()
+        .assert_json_contains(&json!({{ "@type": "hydra:ApiDocumentation" }}));
+
+    client
+        .get_with_headers("/docs.json", &[("accept", "application/json")])
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({{ "openapi": "3.1.0" }}));{cleanup_lines}
+}}
+"#
+        )
+    }
 }
 
 #[cfg(test)]
@@ -610,48 +727,163 @@ mod tests {
 
     use super::*;
 
+    fn assert_all_rust_files_parse(files: &[GeneratedFile]) {
+        for file in files {
+            if file.relative_path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                syn::parse_file(&file.contents).unwrap_or_else(|e| {
+                    panic!(
+                        "generated `{}` must parse as valid Rust: {e}\n{}",
+                        file.relative_path.display(),
+                        file.contents
+                    )
+                });
+            }
+        }
+    }
+
     #[test]
     fn db_kind_parsing_and_metadata() {
-        assert_eq!(DbKind::parse("none").unwrap(), DbKind::None);
+        assert_eq!(DbKind::default(), DbKind::Sqlite);
         assert_eq!(DbKind::parse("sqlite").unwrap(), DbKind::Sqlite);
+        assert_eq!(DbKind::parse("sqlite3").unwrap(), DbKind::Sqlite);
         assert_eq!(DbKind::parse("postgres").unwrap(), DbKind::Postgres);
+        assert_eq!(DbKind::parse("postgresql").unwrap(), DbKind::Postgres);
+        assert_eq!(DbKind::parse("pg").unwrap(), DbKind::Postgres);
         assert_eq!(DbKind::parse("mysql").unwrap(), DbKind::Mysql);
-        assert!(DbKind::parse("oracle").is_err());
+        assert_eq!(DbKind::parse("mariadb").unwrap(), DbKind::Mysql);
 
-        assert!(!DbKind::None.is_orm());
-        assert!(DbKind::Sqlite.is_orm());
-        assert_eq!(DbKind::Sqlite.sea_orm_driver_feature(), Some("sqlx-sqlite"));
+        for invalid in ["none", "memory", "in-memory", "oracle"] {
+            let err = DbKind::parse(invalid).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("expected `sqlite`, `postgres`, or `mysql`"),
+                "unexpected error for `{invalid}`: {err}"
+            );
+        }
+
+        assert_eq!(DbKind::Sqlite.sea_orm_driver_feature(), "sqlx-sqlite");
+        assert_eq!(DbKind::Postgres.sea_orm_driver_feature(), "sqlx-postgres");
+        assert_eq!(DbKind::Mysql.sea_orm_driver_feature(), "sqlx-mysql");
         assert_eq!(
-            DbKind::Postgres.sea_orm_driver_feature(),
-            Some("sqlx-postgres")
+            DbKind::Sqlite.default_database_url("my-api"),
+            "sqlite://my_api.sqlite?mode=rwc"
         );
-        assert_eq!(DbKind::Mysql.sea_orm_driver_feature(), Some("sqlx-mysql"));
-        assert!(DbKind::None.default_database_url("my-api").is_none());
         assert!(
             DbKind::Postgres
                 .default_database_url("my-api")
-                .unwrap()
                 .starts_with("postgres://")
+        );
+        assert!(
+            DbKind::Mysql
+                .default_database_url("my-api")
+                .starts_with("mysql://")
         );
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn generates_multi_db_templates_with_env_migration_and_cli_hook() {
-        for (db, driver) in [
-            (DbKind::None, None),
-            (DbKind::Sqlite, Some("sqlx-sqlite")),
-            (DbKind::Postgres, Some("sqlx-postgres")),
-            (DbKind::Mysql, Some("sqlx-mysql")),
+        for (db, driver, expected_pk) in [
+            (DbKind::Sqlite, "sqlx-sqlite", "TEXT PRIMARY KEY"),
+            (DbKind::Postgres, "sqlx-postgres", "UUID PRIMARY KEY"),
+            (DbKind::Mysql, "sqlx-mysql", "BINARY(16) PRIMARY KEY"),
         ] {
+            let empty_spec = ProjectScaffoldSpec {
+                name: "demo-api".to_owned(),
+                destination: PathBuf::from("demo-api"),
+                resource: None,
+                db,
+                port: 8080,
+                force: false,
+            };
+            let empty_files = generate_project_files_for_spec(&empty_spec).unwrap();
+            assert_all_rust_files_parse(&empty_files);
+
+            assert!(
+                empty_files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("migrations/.gitkeep"))
+            );
+            assert!(
+                empty_files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("seeds/.gitkeep"))
+            );
+            assert!(
+                !empty_files
+                    .iter()
+                    .any(|f| f.relative_path.starts_with("src/item"))
+            );
+            assert!(
+                !empty_files
+                    .iter()
+                    .any(|f| f.relative_path.to_string_lossy().contains("0001_create_"))
+            );
+
+            let empty_lib = &empty_files
+                .iter()
+                .find(|f| f.relative_path == Path::new("src/lib.rs"))
+                .unwrap()
+                .contents;
+            assert!(empty_lib.contains("PRAGMA foreign_keys = ON;"));
+            assert!(empty_lib.contains("in-memory SQLite"));
+            assert!(!empty_lib.contains("Schema"));
+            assert!(!empty_lib.contains(".resource::<"));
+
+            let empty_test = &empty_files
+                .iter()
+                .find(|f| f.relative_path == Path::new("tests/api_test.rs"))
+                .unwrap()
+                .contents;
+            assert!(empty_test.contains("\"@type\": \"Entrypoint\""));
+            assert!(empty_test.contains("\"@type\": \"hydra:ApiDocumentation\""));
+            assert!(empty_test.contains("\"openapi\": \"3.1.0\""));
+            assert!(!empty_test.contains("sqlite::memory:"));
+
+            let empty_readme = &empty_files
+                .iter()
+                .find(|f| f.relative_path == Path::new("README.md"))
+                .unwrap()
+                .contents;
+            assert!(empty_readme.contains("veyrheim make:resource Product"));
+            if db == DbKind::Sqlite {
+                assert!(!empty_readme.contains("docker compose up -d --wait"));
+            } else {
+                assert!(empty_readme.contains("docker compose up -d --wait"));
+            }
+
+            let compose = empty_files
+                .iter()
+                .find(|f| f.relative_path == Path::new("compose.yaml"));
+            match db {
+                DbKind::Sqlite => assert!(compose.is_none()),
+                DbKind::Postgres => {
+                    let yaml = &compose.expect("postgres compose.yaml").contents;
+                    assert!(yaml.contains("image: postgres:17"));
+                    assert!(yaml.contains("POSTGRES_USER: postgres"));
+                    assert!(yaml.contains("POSTGRES_PASSWORD: postgres"));
+                    assert!(yaml.contains("POSTGRES_DB: demo_api"));
+                    assert!(yaml.contains("pg_isready -U postgres -d demo_api"));
+                }
+                DbKind::Mysql => {
+                    let yaml = &compose.expect("mysql compose.yaml").contents;
+                    assert!(yaml.contains("image: mysql:8.4"));
+                    assert!(yaml.contains("MYSQL_ROOT_PASSWORD: root"));
+                    assert!(yaml.contains("MYSQL_DATABASE: demo_api"));
+                    assert!(yaml.contains("mysqladmin"));
+                }
+            }
+
             let spec = ProjectScaffoldSpec {
                 name: "demo-api".to_owned(),
                 destination: PathBuf::from("demo-api"),
-                resource: "Article".to_owned(),
+                resource: Some("Article".to_owned()),
                 db,
                 port: 8080,
                 force: false,
             };
             let files = generate_project_files_for_spec(&spec).unwrap();
+            assert_all_rust_files_parse(&files);
 
             let cargo = &files
                 .iter()
@@ -660,18 +892,31 @@ mod tests {
                 .contents;
             assert!(cargo.contains("edition = \"2024\""));
             assert!(cargo.contains("rust-version = \"1.94\""));
-            if let Some(drv) = driver {
-                assert!(cargo.contains(drv));
-            } else {
-                assert!(!cargo.contains("sea-orm"));
-            }
+            assert!(cargo.contains("dotenvy = \"0.15\""));
+            assert!(cargo.contains(driver));
+            assert!(cargo.contains("with-chrono"));
+            assert!(cargo.contains("with-rust_decimal"));
+            assert!(cargo.contains("with-uuid"));
+            assert!(cargo.contains("\"orm\""));
 
             let main_rs = &files
                 .iter()
                 .find(|f| f.relative_path == Path::new("src/main.rs"))
                 .unwrap()
                 .contents;
+            assert!(main_rs.contains("dotenvy::from_filename(\".env.local\")"));
+            assert!(main_rs.contains("dotenvy::dotenv()"));
             assert!(main_rs.contains("if app.handle_cli_hook().await?"));
+
+            let lib_rs = &files
+                .iter()
+                .find(|f| f.relative_path == Path::new("src/lib.rs"))
+                .unwrap()
+                .contents;
+            assert!(lib_rs.contains("PRAGMA foreign_keys = ON;"));
+            assert!(lib_rs.contains("in-memory SQLite"));
+            assert!(lib_rs.contains("pub mod article;"));
+            assert!(lib_rs.contains(".resource::<Article>()"));
 
             let env_example = &files
                 .iter()
@@ -679,36 +924,58 @@ mod tests {
                 .unwrap()
                 .contents;
             assert!(env_example.contains("BIND_ADDR=127.0.0.1:8080"));
-            assert_eq!(env_example.contains("DATABASE_URL="), db.is_orm());
+            assert!(env_example.contains("DATABASE_URL="));
 
-            let has_migration = files
+            let migration = &files
                 .iter()
-                .any(|f| f.relative_path == Path::new("migrations/0001_create_articles.sql"));
-            assert_eq!(has_migration, db.is_orm());
+                .find(|f| f.relative_path == Path::new("migrations/0001_create_articles.sql"))
+                .unwrap()
+                .contents;
+            assert!(migration.contains(expected_pk));
+
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("src/article/mod.rs"))
+            );
+
+            let api_test = &files
+                .iter()
+                .find(|f| f.relative_path == Path::new("tests/api_test.rs"))
+                .unwrap()
+                .contents;
+            assert!(!api_test.contains("sqlite::memory:"));
+            if db == DbKind::Sqlite {
+                assert!(api_test.contains("temp_dir()"));
+                assert!(api_test.contains("?mode=rwc"));
+            } else {
+                assert!(api_test.contains("TEST_DATABASE_URL"));
+                assert!(api_test.contains("dotenvy::dotenv()"));
+            }
+
+            let with_res_compose = files
+                .iter()
+                .find(|f| f.relative_path == Path::new("compose.yaml"));
+            assert_eq!(with_res_compose.is_some(), db != DbKind::Sqlite);
         }
     }
 
     #[test]
     fn interactive_new_project_prompter() {
-        let input = Cursor::new("shop-api\nProduct\n3\n4000\n");
+        let input = Cursor::new("shop-api\n2\n4000\n");
         let mut output = Vec::new();
         let mut prompter = IoPrompter::new(input, &mut output, true);
 
-        let spec = resolve_new_project_interactive(
-            &mut prompter,
-            None,
-            None,
-            None,
-            None,
-            false,
-            None,
-            false,
-        )
-        .unwrap();
+        let spec =
+            resolve_new_project_interactive(&mut prompter, None, None, None, None, None, false)
+                .unwrap();
 
         assert_eq!(spec.name, "shop-api");
-        assert_eq!(spec.resource, "Product");
+        assert!(spec.resource.is_none());
         assert_eq!(spec.db, DbKind::Postgres);
         assert_eq!(spec.port, 4000);
+
+        let rendered_prompts = String::from_utf8(output).unwrap();
+        assert!(!rendered_prompts.contains("Starter resource"));
     }
 }

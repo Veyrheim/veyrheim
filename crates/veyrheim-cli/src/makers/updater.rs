@@ -120,6 +120,7 @@ pub fn add_fields_to_resource_source(
 /// # Errors
 ///
 /// Returns an error if `source` fails to parse or contains no `DeriveEntityModel` struct.
+#[allow(clippy::too_many_lines)]
 pub fn add_fields_to_entity_source(
     source: &str,
     new_fields: &[FieldSpec],
@@ -190,6 +191,10 @@ pub fn add_fields_to_entity_source(
             let col_name = field.orm_column_name();
             let col_type = field.orm_column_type();
             inserted.push(format!("    /// `{col_name}` column."));
+            if field.needs_decimal() {
+                inserted
+                    .push("    #[sea_orm(column_type = \"Decimal(Some((19, 4)))\")]".to_owned());
+            }
             inserted.push(format!("    pub {col_name}: {col_type},"));
             changes.push(format!("added column `{col_name}: {col_type}`"));
         }
@@ -813,7 +818,6 @@ mod tests {
             dir: src_dir.clone(),
             operations: OperationKind::ALL.to_vec(),
             fields: FieldSpec::parse_csv("title:String").unwrap(),
-            orm: true,
             force: false,
         })
         .unwrap();

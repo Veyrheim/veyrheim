@@ -244,8 +244,6 @@ pub struct ResourcePromptDefaults {
     pub dir: PathBuf,
     /// Default operations.
     pub operations: Vec<OperationKind>,
-    /// Whether ORM scaffolding is enabled by default.
-    pub orm: bool,
 }
 
 impl Default for ResourcePromptDefaults {
@@ -253,7 +251,6 @@ impl Default for ResourcePromptDefaults {
         Self {
             dir: PathBuf::from("src"),
             operations: OperationKind::ALL.to_vec(),
-            orm: false,
         }
     }
 }
@@ -274,7 +271,6 @@ pub fn resolve_resource_options_interactive(
     dir: PathBuf,
     operations: Option<String>,
     fields: Option<String>,
-    orm: Option<bool>,
     security: Option<String>,
     force: bool,
 ) -> Result<(MakeResourceOptions, Option<String>)> {
@@ -321,14 +317,6 @@ pub fn resolve_resource_options_interactive(
         None => Vec::new(),
     };
 
-    let resolved_orm = match orm {
-        Some(v) => v,
-        None if prompter.is_interactive() => {
-            prompter.confirm("Generate SeaORM entity, mapper, and DB providers?", false)?
-        }
-        None => false,
-    };
-
     let resolved_security = match security {
         Some(rule) => {
             let trimmed = rule.trim().to_owned();
@@ -360,7 +348,6 @@ pub fn resolve_resource_options_interactive(
             dir,
             operations: resolved_ops,
             fields: resolved_fields,
-            orm: resolved_orm,
             force,
         },
         resolved_security,
@@ -392,8 +379,8 @@ pub enum ResourceResolution {
 /// Project-aware interactive wizard for `veyrheim make:resource`.
 ///
 /// Detects existing `<dir>/<snake>/mod.rs` when `!force` and enters Update mode to add fields
-/// in place. Otherwise guides through operations, field-by-field wizard, ORM toggle, and
-/// security expression with autocomplete from `index`.
+/// in place. Otherwise guides through operations, field-by-field wizard, and security expression
+/// with autocomplete from `index`.
 ///
 /// # Errors
 ///
@@ -409,7 +396,6 @@ pub fn resolve_resource_wizard(
     dir: PathBuf,
     operations: Option<String>,
     fields: Option<String>,
-    orm: Option<bool>,
     security: Option<String>,
     force: bool,
 ) -> Result<ResourceResolution> {
@@ -493,15 +479,6 @@ pub fn resolve_resource_wizard(
         )?,
     };
 
-    let resolved_orm = match orm {
-        Some(v) => v,
-        None if prompter.is_interactive() => prompter.confirm(
-            "Generate SeaORM entity, mapper, and DB providers?",
-            index.has_orm,
-        )?,
-        None => index.has_orm,
-    };
-
     let resolved_security = match security {
         Some(rule) => {
             let trimmed = rule.trim().to_owned();
@@ -540,7 +517,6 @@ pub fn resolve_resource_wizard(
             dir,
             operations: resolved_ops,
             fields: resolved_fields,
-            orm: resolved_orm,
             force,
         },
         security: resolved_security,
@@ -561,27 +537,14 @@ pub fn plan_new_resource(
     let pascal = to_pascal_case(&opts.name);
     let snake = to_snake_case(&pascal);
     let files = generate_resource_files_with_security(opts, security)?;
-    let store_type = if opts.orm {
-        None
-    } else {
-        Some(format!("{snake}::{pascal}Store"))
-    };
     let wire_item = WireItem::Resource {
         mod_name: snake,
         struct_name: pascal.clone(),
-        store_type,
     };
-    let next_steps = if opts.orm {
-        vec![
-            "Run `veyrheim migrations:diff` to generate a SQL migration for the new entity."
-                .to_owned(),
-            format!("Run `veyrheim make:test {pascal}` to scaffold HTTP integration tests."),
-        ]
-    } else {
-        vec![format!(
-            "Run `veyrheim make:test {pascal}` to scaffold HTTP integration tests."
-        )]
-    };
+    let next_steps = vec![
+        "Run `veyrheim migrations:diff` to generate a SQL migration for the new entity.".to_owned(),
+        format!("Run `veyrheim make:test {pascal}` to scaffold HTTP integration tests."),
+    ];
 
     plan_from_generated(
         format!("Create resource `{pascal}`"),
@@ -605,8 +568,6 @@ pub struct MakeResourceOptions {
     pub operations: Vec<OperationKind>,
     /// Non-ID resource properties.
     pub fields: Vec<FieldSpec>,
-    /// Whether to generate ORM `entity/`, `mapper/`, and `veyrheim::orm` provider/processor skeletons.
-    pub orm: bool,
     /// Overwrite existing files if present.
     pub force: bool,
 }
@@ -660,30 +621,22 @@ pub fn generate_resource_files_with_security(
     };
 
     let root = PathBuf::from(&snake);
-    let mut files = vec![GeneratedFile {
-        relative_path: root.join("mod.rs"),
-        contents: render_resource_mod(&pascal, &snake, &base_path, opts, &fields, security),
-    }];
-
-    if opts.orm {
-        files.push(GeneratedFile {
+    let mut files = vec![
+        GeneratedFile {
+            relative_path: root.join("mod.rs"),
+            contents: render_resource_mod(&pascal, &snake, &base_path, opts, &fields, security),
+        },
+        GeneratedFile {
             relative_path: root.join("entity/mod.rs"),
             contents: render_orm_entity(&pascal, &plural_snake, &fields),
-        });
-        files.push(GeneratedFile {
+        },
+        GeneratedFile {
             relative_path: root.join("mapper/mod.rs"),
             contents: render_orm_mapper(&pascal, &snake, &fields),
-        });
-        append_orm_providers(&mut files, &root, &pascal, &snake, opts);
-        append_orm_processors(&mut files, &root, &pascal, &snake, opts, &fields);
-    } else {
-        files.push(GeneratedFile {
-            relative_path: root.join("store.rs"),
-            contents: render_in_memory_store(&pascal, &snake),
-        });
-        append_in_memory_providers(&mut files, &root, &pascal, opts);
-        append_in_memory_processors(&mut files, &root, &pascal, &snake, opts);
-    }
+        },
+    ];
+    append_orm_providers(&mut files, &root, &pascal, &snake, opts);
+    append_orm_processors(&mut files, &root, &pascal, &snake, opts, &fields);
 
     Ok(files)
 }
@@ -787,11 +740,7 @@ fn render_resource_mod(
 ) -> String {
     let mut s =
         format!("//! `{pascal}` resource slice: API contract, providers, and processors.\n\n");
-    s.push_str(if opts.orm {
-        "pub mod entity;\npub mod mapper;\n"
-    } else {
-        "pub mod store;\n"
-    });
+    s.push_str("pub mod entity;\npub mod mapper;\n");
     if has_create(&opts.operations) || has_update(&opts.operations) || has_delete(&opts.operations)
     {
         s.push_str("pub mod processor;\n");
@@ -875,8 +824,6 @@ fn render_resource_mod(
     s
 }
 
-/// Renders a single annotated `ApiResource` struct field block (including leading doc comment
-/// and `#[api(...)]` / `#[garde(...)]` attributes).
 pub(crate) fn render_resource_field(field: &FieldSpec) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "    /// `{}` property.", field.name);
@@ -944,63 +891,6 @@ fn append_state_imports(s: &mut String, pascal: &str, ops: &[OperationKind]) {
     s.push('\n');
 }
 
-fn render_in_memory_store(pascal: &str, snake: &str) -> String {
-    format!(
-        r#"//! In-memory state store for [`crate::{snake}::{pascal}`].
-
-use std::collections::BTreeMap;
-use std::sync::{{Arc, RwLock}};
-use uuid::Uuid;
-
-use super::{pascal};
-
-/// Thread-safe in-memory store registered via `App::state({pascal}Store::default())`.
-#[derive(Clone, Default, Debug)]
-pub struct {pascal}Store {{
-    items: Arc<RwLock<BTreeMap<Uuid, {pascal}>>>,
-}}
-
-impl {pascal}Store {{
-    /// Allocates a fresh UUID v7 identifier for newly created items.
-    pub fn next_id(&self) -> Uuid {{
-        Uuid::now_v7()
-    }}
-
-    /// Looks up a [`{pascal}`] by identifier.
-    pub fn get(&self, id: &Uuid) -> Option<{pascal}> {{
-        self.items.read().expect("store lock").get(id).cloned()
-    }}
-
-    /// Returns all stored [`{pascal}`] items in identifier order.
-    pub fn all(&self) -> Vec<{pascal}> {{
-        self.items.read().expect("store lock").values().cloned().collect()
-    }}
-
-    /// Returns the number of stored items.
-    pub fn len(&self) -> usize {{
-        self.items.read().expect("store lock").len()
-    }}
-
-    /// Returns `true` when the store is empty.
-    pub fn is_empty(&self) -> bool {{
-        self.len() == 0
-    }}
-
-    /// Inserts or updates an item.
-    pub fn upsert(&self, item: {pascal}) -> {pascal} {{
-        self.items.write().expect("store lock").insert(item.id, item.clone());
-        item
-    }}
-
-    /// Removes an item by identifier.
-    pub fn remove(&self, id: &Uuid) {{
-        self.items.write().expect("store lock").remove(id);
-    }}
-}}
-"#
-    )
-}
-
 fn render_provider_mod(pascal: &str, want_item: bool, want_coll: bool, label: &str) -> String {
     let mut s = format!("//! {label} state providers for [`super::{pascal}`].\n\n");
     if want_coll {
@@ -1049,186 +939,6 @@ fn render_processor_mod(
     s
 }
 
-fn append_in_memory_providers(
-    files: &mut Vec<GeneratedFile>,
-    root: &Path,
-    pascal: &str,
-    opts: &MakeResourceOptions,
-) {
-    let want_item = has_item_provider(&opts.operations);
-    let want_coll = has_collection_provider(&opts.operations);
-    if !want_item && !want_coll {
-        return;
-    }
-
-    files.push(GeneratedFile {
-        relative_path: root.join("provider/mod.rs"),
-        contents: render_provider_mod(pascal, want_item, want_coll, "In-memory"),
-    });
-
-    if want_item {
-        files.push(GeneratedFile {
-            relative_path: root.join("provider/item.rs"),
-            contents: format!(
-                r"//! Item state provider for [`{pascal}`].
-
-use veyrheim::{{ApiError, ItemContext, ItemProvider, provider}};
-
-use super::super::store::{pascal}Store;
-use super::super::{pascal};
-
-/// Loads a single [`{pascal}`] by identifier from [`{pascal}Store`].
-#[provider(store: {pascal}Store)]
-impl ItemProvider<{pascal}> for {pascal}ItemProvider {{
-    async fn provide(&self, ctx: &ItemContext<{pascal}>) -> Result<Option<{pascal}>, ApiError> {{
-        Ok(self.store.get(ctx.id()))
-    }}
-}}
-"
-            ),
-        });
-    }
-
-    if want_coll {
-        files.push(GeneratedFile {
-            relative_path: root.join("provider/collection.rs"),
-            contents: format!(
-                r"//! Collection state provider for [`{pascal}`].
-
-use veyrheim::{{ApiError, CollectionContext, CollectionProvider, Page, provider}};
-
-use super::super::store::{pascal}Store;
-use super::super::{pascal};
-
-/// Loads a paginated collection of [`{pascal}`] items from [`{pascal}Store`].
-#[provider(store: {pascal}Store)]
-impl CollectionProvider<{pascal}> for {pascal}CollectionProvider {{
-    async fn provide(
-        &self,
-        ctx: &CollectionContext<{pascal}>,
-    ) -> Result<Page<{pascal}>, ApiError> {{
-        let all = self.store.all();
-        let total = all.len() as u64;
-        let offset = usize::try_from(ctx.pagination().offset()).unwrap_or(usize::MAX);
-        let limit = usize::try_from(ctx.pagination().items_per_page()).unwrap_or(0);
-        let items: Vec<{pascal}> = all.into_iter().skip(offset).take(limit).collect();
-        Ok(Page::numbered(
-            items,
-            ctx.pagination().page(),
-            ctx.pagination().items_per_page(),
-            total,
-        ))
-    }}
-}}
-"
-            ),
-        });
-    }
-}
-
-fn append_in_memory_processors(
-    files: &mut Vec<GeneratedFile>,
-    root: &Path,
-    pascal: &str,
-    snake: &str,
-    opts: &MakeResourceOptions,
-) {
-    let want_create = has_create(&opts.operations);
-    let want_update = has_update(&opts.operations);
-    let want_delete = has_delete(&opts.operations);
-    if !want_create && !want_update && !want_delete {
-        return;
-    }
-
-    files.push(GeneratedFile {
-        relative_path: root.join("processor/mod.rs"),
-        contents: render_processor_mod(pascal, want_create, want_update, want_delete, "In-memory"),
-    });
-
-    if want_create {
-        files.push(GeneratedFile {
-            relative_path: root.join("processor/create.rs"),
-            contents: format!(
-                r"//! Create processor for [`{pascal}`].
-
-use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
-
-use super::super::store::{pascal}Store;
-use super::super::{pascal};
-
-/// Creates a new [`{pascal}`] in [`{pascal}Store`].
-#[processor(store: {pascal}Store)]
-impl Processor<{pascal}> for Create{pascal}Processor {{
-    async fn process(
-        &self,
-        mut {snake}: {pascal},
-        _ctx: &ProcessContext<{pascal}>,
-    ) -> Result<Option<{pascal}>, ApiError> {{
-        {snake}.id = self.store.next_id();
-        Ok(Some(self.store.upsert({snake})))
-    }}
-}}
-"
-            ),
-        });
-    }
-
-    if want_update {
-        files.push(GeneratedFile {
-            relative_path: root.join("processor/update.rs"),
-            contents: format!(
-                r"//! Update processor for [`{pascal}`].
-
-use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
-
-use super::super::store::{pascal}Store;
-use super::super::{pascal};
-
-/// Persists `PUT` and `PATCH` updates for [`{pascal}`].
-#[processor(store: {pascal}Store)]
-impl Processor<{pascal}> for Update{pascal}Processor {{
-    async fn process(
-        &self,
-        {snake}: {pascal},
-        _ctx: &ProcessContext<{pascal}>,
-    ) -> Result<Option<{pascal}>, ApiError> {{
-        Ok(Some(self.store.upsert({snake})))
-    }}
-}}
-"
-            ),
-        });
-    }
-
-    if want_delete {
-        files.push(GeneratedFile {
-            relative_path: root.join("processor/delete.rs"),
-            contents: format!(
-                r"//! Delete processor for [`{pascal}`].
-
-use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
-
-use super::super::store::{pascal}Store;
-use super::super::{pascal};
-
-/// Removes an existing [`{pascal}`] from [`{pascal}Store`].
-#[processor(store: {pascal}Store)]
-impl Processor<{pascal}> for Delete{pascal}Processor {{
-    async fn process(
-        &self,
-        {snake}: {pascal},
-        _ctx: &ProcessContext<{pascal}>,
-    ) -> Result<Option<{pascal}>, ApiError> {{
-        self.store.remove(&{snake}.id);
-        Ok(None)
-    }}
-}}
-"
-            ),
-        });
-    }
-}
-
 fn render_orm_entity(pascal: &str, table_name: &str, fields: &[FieldSpec]) -> String {
     let mut s = format!("//! ORM entity for the `{table_name}` table.\n\n");
     let needs_dt = fields.iter().any(FieldSpec::needs_chrono_datetime);
@@ -1254,6 +964,9 @@ fn render_orm_entity(pascal: &str, table_name: &str, fields: &[FieldSpec]) -> St
         let col_name = field.orm_column_name();
         let col_type = field.orm_column_type();
         let _ = writeln!(s, "    /// `{col_name}` column.");
+        if field.needs_decimal() {
+            s.push_str("    #[sea_orm(column_type = \"Decimal(Some((19, 4)))\")]\n");
+        }
         let _ = writeln!(s, "    pub {col_name}: {col_type},");
     }
     s.push_str("}\n\n");
@@ -1579,7 +1292,6 @@ mod tests {
             dir: PathBuf::from("src"),
             operations: OperationKind::ALL.to_vec(),
             fields,
-            orm: true,
             force: false,
         };
 
@@ -1623,6 +1335,9 @@ mod tests {
         assert!(entity_rs.contains("pub author_id: Uuid,"));
         assert!(entity_rs.contains("use chrono::{DateTime, Utc};"));
         assert!(entity_rs.contains("use rust_decimal::Decimal;"));
+        assert!(entity_rs.contains(
+            "#[sea_orm(column_type = \"Decimal(Some((19, 4)))\")]\n    pub price: Decimal,"
+        ));
 
         let mapper_rs = &files
             .iter()
@@ -1644,33 +1359,9 @@ mod tests {
     }
 
     #[test]
-    fn generates_in_memory_store_with_uuid_v7_only() {
-        let opts = MakeResourceOptions {
-            name: "Note".to_owned(),
-            path: None,
-            dir: PathBuf::from("src"),
-            operations: OperationKind::ALL.to_vec(),
-            fields: FieldSpec::parse_csv("body:String").unwrap(),
-            orm: false,
-            force: false,
-        };
-        let files = generate_resource_files(&opts).unwrap();
-        let store_rs = &files
-            .iter()
-            .find(|f| f.relative_path == Path::new("note/store.rs"))
-            .unwrap()
-            .contents;
-        assert!(store_rs.contains("use uuid::Uuid;"));
-        assert!(store_rs.contains("BTreeMap<Uuid, Note>"));
-        assert!(store_rs.contains("Uuid::now_v7()"));
-        assert!(store_rs.contains("insert(item.id, item.clone())"));
-        assert!(!store_rs.contains("AtomicI32"));
-    }
-
-    #[test]
     fn interactive_prompter_resolves_resource_options() {
         let input = Cursor::new(
-            "Article\nget,post\ntitle:String\nprice:Decimal\n\ny\nis_granted('ROLE_EDITOR')\n",
+            "Article\nget,post\ntitle:String\nprice:Decimal\n\nis_granted('ROLE_EDITOR')\n",
         );
         let mut output = Vec::new();
         let mut prompter = IoPrompter::new(input, &mut output, true);
@@ -1683,13 +1374,13 @@ mod tests {
             None,
             None,
             None,
-            None,
             false,
         )
         .unwrap();
 
         let rendered_prompts = String::from_utf8(output).unwrap();
         assert!(!rendered_prompts.contains("Primary identifier type"));
+        assert!(!rendered_prompts.contains("Generate SeaORM"));
         assert_eq!(opts.name, "Article");
         assert_eq!(
             opts.operations,
@@ -1698,7 +1389,6 @@ mod tests {
         assert_eq!(opts.fields.len(), 2);
         assert_eq!(opts.fields[0].name, "title");
         assert_eq!(opts.fields[1].rust_type, "Decimal");
-        assert!(opts.orm);
         assert_eq!(security.as_deref(), Some("is_granted('ROLE_EDITOR')"));
     }
 
@@ -1713,13 +1403,11 @@ mod tests {
             None,
             None,
             None,
-            None,
             false,
         )
         .unwrap();
         assert_eq!(opts.name, "Note");
         assert_eq!(opts.operations, OperationKind::ALL.to_vec());
-        assert!(!opts.orm);
         assert!(security.is_none());
     }
 
@@ -1743,10 +1431,9 @@ mod tests {
         let field_type = "string";
         let nullable = "n";
         let finish_fields = "";
-        let accept_orm_default = "";
         let no_security_rule = "";
         let create_input = format!(
-            "{resource_name}\n{operations}\n{field_name}\n{field_type}\n{nullable}\n{finish_fields}\n{accept_orm_default}\n{no_security_rule}\n"
+            "{resource_name}\n{operations}\n{field_name}\n{field_type}\n{nullable}\n{finish_fields}\n{no_security_rule}\n"
         );
         let create_in = Cursor::new(create_input);
         let mut out = Vec::new();
@@ -1761,7 +1448,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             false,
         )
         .unwrap();
@@ -1773,7 +1459,6 @@ mod tests {
             panic!("expected Create resolution");
         };
         assert_eq!(opts.name, "Book");
-        assert!(opts.orm);
         assert!(security.is_none());
         assert_eq!(opts.fields.len(), 1);
         assert_eq!(opts.fields[0].name, "title");
@@ -1782,9 +1467,13 @@ mod tests {
         assert!(!plan.is_empty());
         create_resource(&opts).unwrap();
 
-        // 2. Update mode (since src/book/mod.rs now exists and force = false):
-        // name: Book, field: isbn -> string -> y, blank to stop
-        let update_in = Cursor::new("Book\nisbn\nstring\ny\n\n");
+        let update_field_name = "isbn";
+        let update_field_type = "string";
+        let update_nullable = "y";
+        let update_input = format!(
+            "{resource_name}\n{update_field_name}\n{update_field_type}\n{update_nullable}\n{finish_fields}\n"
+        );
+        let update_in = Cursor::new(update_input);
         let mut out2 = Vec::new();
         let mut prompter2 = IoPrompter::new(update_in, &mut out2, true);
         let res2 = resolve_resource_wizard(
@@ -1794,7 +1483,6 @@ mod tests {
             None,
             None,
             dir.clone(),
-            None,
             None,
             None,
             None,

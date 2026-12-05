@@ -15,14 +15,12 @@ pub enum WireItem {
         mod_name: String,
     },
     /// Declares `pub mod`, imports the resource struct, and registers `.resource::<T>()`
-    /// (plus optional `.state(<store_type>::default())`) on `App::new()`.
+    /// on `App::new()`.
     Resource {
         /// Rust module identifier.
         mod_name: String,
         /// Resource struct name.
         struct_name: String,
-        /// Optional in-memory store type to register via `.state(...)`.
-        store_type: Option<String>,
     },
     /// Declares `pub mod` and registers `.voter(<mod_name>::<struct_name>)`.
     Voter {
@@ -85,7 +83,6 @@ pub fn apply_wiring_to_source(source: &str, item: &WireItem) -> (String, Vec<Str
         WireItem::Resource {
             mod_name,
             struct_name,
-            store_type,
         } => {
             let use_line = format!("use crate::{mod_name}::{struct_name};");
             if !contains_line(&updated, &use_line) {
@@ -93,11 +90,7 @@ pub fn apply_wiring_to_source(source: &str, item: &WireItem) -> (String, Vec<Str
                 changes.push(format!("added `{use_line}`"));
             }
 
-            let mut builder_calls = Vec::new();
-            if let Some(store) = store_type {
-                builder_calls.push(format!(".state({store}::default())"));
-            }
-            builder_calls.push(format!(".resource::<{struct_name}>()"));
+            let builder_calls = vec![format!(".resource::<{struct_name}>()")];
 
             insert_builder_calls(
                 &mut updated,
@@ -280,14 +273,12 @@ pub fn build_app() -> veyrheim::BuiltApp {
         let resource = WireItem::Resource {
             mod_name: "author".to_owned(),
             struct_name: "Author".to_owned(),
-            store_type: Some("author::AuthorStore".to_owned()),
         };
         let (after_res, changes, hints) = apply_wiring_to_source(SAMPLE_LIB, &resource);
         assert_eq!(hints, Vec::<String>::new());
-        assert_eq!(changes.len(), 4);
+        assert_eq!(changes.len(), 3);
         assert!(after_res.contains("pub mod author;"));
         assert!(after_res.contains("use crate::author::Author;"));
-        assert!(after_res.contains("        .state(author::AuthorStore::default())\n"));
         assert!(after_res.contains("        .resource::<Author>()\n        .build()"));
 
         // Running again is a no-op.
