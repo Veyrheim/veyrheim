@@ -78,9 +78,9 @@ veyrheim/
 
 ## Delivery Roadmap
 
-- **Phase 0 (current):** Architecture ADRs, `PARITY.md`, workspace skeleton, CI, guide skeleton, README.
-- **Phase 1:** MVP (`#[derive(ApiResource)]`, traits & contexts, registry, GET/GetCollection/POST/PATCH/DELETE, JSON-LD + `hydra:Collection`, Hydra errors, strict content negotiation, basic OpenAPI + Swagger UI, initial `veyrheim-seaorm`, `bookstore` Book example, `trybuild` tests).
-- **Phase 2:** Filters & `{Resource}Filterable`, `apply_filters`/`apply_order`, all pagination modes, `hydra:search`/`hydra:view`, validation & groups, `Iri<T>`/`Embedded<T>`, subresources, name converters, `PUT`.
+- **Phase 0 (done):** Architecture ADRs, `PARITY.md`, workspace skeleton, Makefile, CI, guide skeleton, README.
+- **Phase 1 (done):** MVP (`#[derive(ApiResource)]`, traits & contexts, registry with fail-fast `build()`, GET/GetCollection/POST/PATCH/DELETE, JSON-LD + `hydra:Collection`, Hydra errors, strict content negotiation, OpenAPI 3.1 + Swagger UI, initial `veyrheim-seaorm`, `bookstore` Book example with real HTTP + SQLite integration tests, `trybuild` tests).
+- **Phase 2 (next):** Filters & `{Resource}Filterable`, `apply_filters`/`apply_order`, all pagination modes, `hydra:search`/`hydra:view`, validation & groups, `Iri<T>`/`Embedded<T>`, subresources, name converters, `PUT`.
 - **Phase 3:** Entrypoint `/`, `/contexts/{ShortName}`, `/docs.jsonld`, `Link` header, custom JSON-LD types/IRIs, JSON-LD-flavored OpenAPI schemas, ReDoc/Scalar.
 - **Phase 4:** Decoration, resource-level shorthand, custom operations, input/output DTOs, non-SQL provider, lifecycle hooks, security expressions, `security_post_denormalize`, property security, JWT example.
 - **Phase 5:** Mercure publishing decorator, HTTP caching & IRI invalidation.
