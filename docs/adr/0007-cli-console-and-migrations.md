@@ -29,9 +29,9 @@ Four constraints guide the design of `veyrheim-cli` and its framework hooks:
   2. Otherwise, unless `--static-only` is set, `inspect_project()` runs the project binary with `--veyrheim-inspect`, `VEYRHEIM_INSPECT=1`, `VEYRHEIM_INSPECT_FRAMED=1`, and `RUST_LOG=off`. Passing `--no-build` runs an already-built binary in `target/` instead of `cargo run --quiet`. Parsing stdout with `AppManifest::extract_from_output()` produces a `ManifestSource::AppHook` manifest.
   3. When `--static-only` is set or the compiled hook fails, `inspect_static()` scans `.rs` files under `src/` with `syn`. It builds a `ManifestSource::StaticSource` manifest from `#[derive(ApiResource)]` structs and appends a fallback warning to `InspectResult::warnings`.
 
-### 2. Colon-namespaced command taxonomy and global flags
+### 2. Colon-namespaced command taxonomy, abbreviations, styling, and dynamic completions
 
-`Cli` and `Command` in `crates/veyrheim-cli/src/cli.rs` expose 41 commands across 7 groups. `run_list()` in `crates/veyrheim-cli/src/inspect_cmds.rs` renders the same grouped command catalog:
+`COMMAND_SPECS` in `crates/veyrheim-cli/src/resolver.rs` is the single registry for all 41 commands across 7 groups, shared by `Cli` and `Command` in `crates/veyrheim-cli/src/cli.rs`, `run_list_styled()` in `crates/veyrheim-cli/src/inspect_cmds.rs`, and the interactive command launcher:
 
 - General (4): `list`, `about`, `doctor`, `completions`.
 - Lifecycle (4): `new`, `serve`, `build`, `start`.
@@ -41,11 +41,13 @@ Four constraints guide the design of `veyrheim-cli` and its framework hooks:
 - Migrations (6): `migrations:generate`, `migrations:diff`, `migrations:migrate`, `migrations:rollback`, `migrations:status`, `migrations:fresh`.
 - Codegen (1): `generate:ts`.
 
-Command parsing follows three shared rules:
+Command parsing, resolution, and rendering follow five shared rules:
 
 - Every colon-namespaced command defines a kebab-case alias (such as `route-list`, `make-resource`, `db-schema-validate`, `migrations-migrate`, and `generate-ts`). Additional aliases support common short names and alternate namespaces (`dev`, `check`, `completion`, `debug:router`, `router:match`, `debug:container`, `api:openapi:export`, `api:hydra:export`, `cache:clear`, `schema:validate`, `migration:generate`, `migration:diff`, `migration:up`, `migration:down`, `migration:status`, and `migration:fresh`).
-- The global `-n` and `--no-interaction` flag (`Cli::no_interaction`) disables prompts across all interactive commands. Automated runs either use defaults or fail with an error when a required value is absent.
-- Shared option structs (`InspectArgs` and `DbArgs`) and `OutputFormat` (`table` or `json`) keep flags and structured output consistent across commands.
+- Before `Cli::parse_from()`, `resolver::rewrite_argv()` resolves unambiguous Symfony-style colon-segment and prefix abbreviations (`r:l` to `route:list`, `ma:r` to `make:resource`, `db:s:v` to `db:schema:validate`), disambiguates ambiguous prefixes, and suggests close typos via Levenshtein and subsequence scoring. Running bare `veyrheim` on a TTY launches `resolver::prompt_command_palette()` with project metadata; piped or `--no-interaction` invocations print the grouped command list.
+- Global flags cover interactivity (`-n`/`--no-interaction`), ANSI styling (`--color auto|always|never` and `--no-color`, honoring `NO_COLOR`, `CLICOLOR`, and `CLICOLOR_FORCE`), and write confirmation (`-y`/`--yes` to auto-accept file edit previews without disabling interactive prompts).
+- `theme.rs` and `console.rs` apply the Veyrheim brand palette (`brand/tokens.json`), `comfy-table` styled tables, unified diffs, error chains, SQL highlighting, and stderr spinners (`indicatif`). Structured `--format json` output and `--no-color` runs emit zero ANSI escape sequences.
+- `main.rs` invokes `clap_complete::CompleteEnv::with_factory(Cli::command).complete()` as its first statement. `veyrheim completions <shell>` emits dynamic `COMPLETE=<shell>` registration by default, `--static` emits an offline script, and `--install` idempotently appends the registration snippet to the shell RC file. Dynamic value completers in `crates/veyrheim-cli/src/completions.rs` read `ProjectIndex` to complete live resource names, entity names, and route paths without compiling.
 
 ### 3. Built-in hot reload in `veyrheim serve` and safe `.env` parsing
 
@@ -67,15 +69,16 @@ Database operations, migrations, and schema checks live in `crates/veyrheim-cli/
 - `introspect_database_schema()` queries live table and column metadata across SQLite (`sqlite_master` and `PRAGMA table_info`), PostgreSQL (`information_schema.columns` in `public`), and MySQL (`information_schema.columns` for `DATABASE()`). It skips internal `sqlite_*` tables and `_veyrheim_migrations`.
 - `compute_schema_diff()` builds a `SchemaDiff` from scanned entities and live tables. `migrations:diff` (`generate_diff_migration()` and `render_diff_sql()`) writes additive `CREATE TABLE` and `ALTER TABLE ... ADD COLUMN` statements with matching `-- migrate:down` rollbacks and never generates destructive drops automatically. `db:schema:validate` (`validate_schema()`) checks `SchemaDiff::is_empty()` and exits non-zero when missing or extra tables or columns exist.
 
-### 5. Interactive makers, `Prompter`, and idempotent `src/lib.rs` wiring
+### 5. Interactive makers, `ProjectIndex`, AST updaters, diff previews, and idempotent `src/lib.rs` wiring
 
-Code generators in `crates/veyrheim-cli/src/makers/`, `crates/veyrheim-cli/src/scaffold_project.rs`, and `crates/veyrheim-cli/src/scaffold_resource.rs` share a stream-backed prompt trait and deterministic `src/lib.rs` wiring.
+Code generators in `crates/veyrheim-cli/src/makers/`, `crates/veyrheim-cli/src/scaffold_project.rs`, and `crates/veyrheim-cli/src/scaffold_resource.rs` share a project-aware prompt abstraction, staged file edit previews, and deterministic `src/lib.rs` wiring.
 
-- `Prompter` in `crates/veyrheim-cli/src/prompt.rs` defines `is_interactive()`, `text()`, `confirm()`, `select()`, and `multi_select()` over standard `std::io` streams with zero external terminal-UI dependencies.
-- `IoPrompter<R, W>` reads and writes any `BufRead` and `Write` pair for deterministic scripted tests. `TerminalPrompter::detect(no_interaction)` checks `IsTerminal` on stdin and stdout alongside `-n` and `--no-interaction`. `NonInteractivePrompter` returns defaults without reading stdin and fails when a required `text()` prompt has no default.
-- Interactive resolvers in `new`, `make:resource`, `make:entity`, `make:provider`, `make:processor`, and `make:authenticator` prompt only for arguments omitted on the command line. Code makers refuse to overwrite existing files unless `--force` is passed, while `make:migration` generates unique timestamped filenames. Makers under `crates/veyrheim-cli/src/makers/` return a `MakerOutput` containing written paths, an optional `WireReport`, and a summary.
-- `apply_wiring_to_source()` and `wire_into_lib_rs()` in `crates/veyrheim-cli/src/wiring.rs` wire `WireItem` variants (`Module`, `Resource`, `Voter`, `Hook`, and `Authenticator`) into `src/lib.rs`. `make:resource`, `make:voter`, `make:hook`, and `make:authenticator` call `maybe_wire()` unless `--no-wire` is set.
-- Wiring inserts missing `pub mod`, `use`, and `App::new()` builder lines (`.state(...)`, `.resource::<T>()`, `.voter(...)`, `.hook(...)`, and `.authenticator(...)`) before `.build()`. Running the same wiring twice makes no changes. When `src/lib.rs` has no `App::new()` and `.build()` chain, `WireReport::manual_hints` outputs the exact lines to add manually.
+- `ProjectIndex` in `crates/veyrheim-cli/src/project_index.rs` scans `src/` with `syn` in milliseconds without invoking `cargo build`. It discovers `#[derive(ApiResource)]` structs, `#[derive(DeriveEntityModel)]` entities, route templates, shared state types, `is_granted(...)` security attributes, and migration filenames.
+- `Prompter` in `crates/veyrheim-cli/src/prompt.rs` defines `text()`, `text_with_options()`, `confirm()`, `select()`, `select_items()`, and `multi_select()`. On TTYs, `TerminalPrompter` delegates to `InquirePrompter` with Veyrheim brand styling, fuzzy tab-completion (`FuzzyCompleter`), inline validation retries, and clean `Esc`/`Ctrl-C` cancellation (`PromptCancelled`, exit code 130). `IoPrompter<R, W>` and `NonInteractivePrompter` keep scripted unit tests and `-n` CI runs deterministic with no pseudo-terminal required.
+- All 13 `make:*` commands and `migrations:generate` accept omitted positional arguments and prompt only for missing values using `ProjectIndex` suggestions. `field_wizard.rs` guides field-by-field entry with type aliases (`?` prints the type table), nullability, filterable, sortable, and relation prompts.
+- When `make:resource` or `make:entity` targets a slice that already exists and `--force` is not set, `resolve_resource_wizard()` and `resolve_entity_wizard()` switch to update mode. `makers/updater.rs` parses existing files with `syn` and plans in-place field additions across the resource contract, `SeaORM` entity, bidirectional mapper, and create/update processors.
+- `FileEditPlan` in `crates/veyrheim-cli/src/makers/plan.rs` stages every `Create` and `Modify` operation, including pre-computed `src/lib.rs` wiring from `apply_wiring_to_source()`. Interactive runs render a summary table and unified diffs before prompting to apply unless `-y`/`--yes` is set, and refuse to overwrite existing `Create` targets unless `--force` is passed. After `make:resource` or `make:entity` succeeds interactively, `prompt_follow_up()` offers optional chaining into `migrations:diff`, `make:migration`, `make:test`, or `make:seeder`.
+- `apply_wiring_to_source()` and `wire_into_lib_rs()` in `crates/veyrheim-cli/src/wiring.rs` wire `WireItem` variants (`Module`, `Resource`, `Voter`, `Hook`, and `Authenticator`) into `src/lib.rs` unless `--no-wire` is set. Wiring inserts missing `pub mod`, `use`, and `App::new()` builder lines before `.build()`, stays idempotent across reruns, and emits exact manual hints when no `App::new()` chain is present.
 
 ### 6. Binary-only CLI distribution and independent release cadence
 
@@ -95,5 +98,5 @@ Code generators in `crates/veyrheim-cli/src/makers/`, `crates/veyrheim-cli/src/s
 - Inspection commands return exact compiled routes, handlers, security expressions, and OpenAPI or Hydra documents, and fall back to static source scanning when a crate does not compile.
 - `veyrheim serve` runs with no external watcher binary, releases listening ports on restarts and `Ctrl-C`, and loads `.env` files without `unsafe` code.
 - SQL migrations stay portable across SQLite, PostgreSQL, and MySQL, while `migrations:diff` and `db:schema:validate` detect schema drift without adding persistence attributes to `#[derive(ApiResource)]` structs.
-- Interactive makers and `src/lib.rs` auto-wiring remain deterministic and unit-testable in CI without pseudo-terminals.
+- Interactive makers, AST-based resource and entity updaters, diff previews, command abbreviation resolution, and `src/lib.rs` auto-wiring remain deterministic and unit-testable in CI without pseudo-terminals, while TTY sessions get rich `inquire` prompts, Veyrheim brand styling, and project-aware dynamic completions.
 - `veyrheim-cli` ships updates on `cli-vX.Y.Z` tags without bumping the 9 crates.io packages, and users install prebuilt binaries with `scripts/install.sh`.

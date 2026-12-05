@@ -1,5 +1,9 @@
 //! Library backing the `veyrheim` CLI.
 //!
+//! Provides a Symfony Console and `MakerBundle` inspired developer experience with Veyrheim brand
+//! styling, colon-segment command abbreviations, an interactive command launcher, dynamic shell
+//! completions, project-aware guided makers with diff previews, and SQL-first migrations.
+//!
 //! Command groups:
 //!
 //! - **General**: `list`, `about`, `doctor`, `completions`.
@@ -45,6 +49,7 @@ pub use output::OutputFormat;
 pub use project::{ProjectContext, ToolchainInfo};
 pub use project_index::{IndexedEntity, IndexedField, IndexedResource, ProjectIndex};
 pub use prompt::{InquirePrompter, PromptCancelled, SelectItem, TextPrompt};
+pub use resolver::{CommandSpec, ResolveOutcome, resolve_command_name, rewrite_argv};
 pub use scaffold_project::{
     DbKind, NewProjectOptions, ProjectScaffoldSpec, create_project, create_project_for_spec,
     generate_project_files, generate_project_files_for_spec,

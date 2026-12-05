@@ -2,62 +2,90 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap_complete::engine::ArgValueCompleter;
 use serde_json::Value;
 
-use crate::completions::{CompletionShell, generate_completions};
+use crate::completions::{
+    CompletionShell, complete_auth_kinds, complete_db_kinds, complete_dto_kinds,
+    complete_entity_names, complete_http_methods, complete_id_types, complete_output_formats,
+    complete_processor_kinds, complete_provider_kinds, complete_resource_names,
+    complete_route_paths, complete_shells, generate_completions, generate_dynamic_registration,
+    install_completions,
+};
+use crate::console::{Console, Spinner};
 use crate::db::migrations::{
     MigrationRunReport, generate_migration, migrate_down, migrate_fresh, migrate_up,
-    migration_status, render_migration_status,
+    migration_status, render_migration_status_styled,
 };
-use crate::db::schema_diff::{generate_diff_migration, validate_schema};
+use crate::db::schema_diff::{generate_diff_migration_styled, validate_schema_styled};
 use crate::db::{
-    create_database, drop_database, redact_database_url, run_query, run_seeds, test_connection,
+    create_database, drop_database, redact_database_url, run_query_styled, run_seeds,
+    test_connection,
 };
 use crate::inspect::{InspectOptions, InspectResult, inspect_project};
 use crate::inspect_cmds::{
     CachePurgeOptions, RouteListFilter, build_doctor_checks, export_hydra, export_openapi,
-    match_route, render_about, render_debug_resource, render_debug_security, render_debug_state,
-    render_doctor_report, render_route_list, render_route_match, run_cache_purge, run_list,
+    match_route, render_about_styled, render_debug_resource_styled, render_debug_security_styled,
+    render_debug_state_styled, render_doctor_report_styled, render_route_list_styled,
+    render_route_match_styled, run_cache_purge, run_list_styled,
 };
-use crate::lifecycle::{BuildOptions, ServeOptions, StartOptions, run_build, run_serve, run_start};
-use crate::makers::authenticator::{create_authenticator, resolve_authenticator_interactive};
-use crate::makers::dto::{DtoKind, MakeDtoOptions, create_dto};
-use crate::makers::entity::{create_entity, resolve_entity_interactive};
-use crate::makers::filter::{MakeFilterOptions, create_filter};
-use crate::makers::hook::{MakeHookOptions, create_hook};
-use crate::makers::mapper::{MakeMapperOptions, create_mapper};
-use crate::makers::maybe_wire;
-use crate::makers::processor::{create_processor, resolve_processor_interactive};
-use crate::makers::provider::{create_provider, resolve_provider_interactive};
-use crate::makers::seeder::{MakeSeederOptions, SeederFormat, create_seeder};
-use crate::makers::test_gen::{MakeTestOptions, create_test};
-use crate::makers::voter::{MakeVoterOptions, create_voter};
+use crate::lifecycle::{
+    BuildOptions, ServeOptions, StartOptions, run_build_styled, run_serve_styled, run_start,
+};
+use crate::makers::authenticator::{generate_authenticator_files, resolve_authenticator_wizard};
+use crate::makers::dto::{generate_dto_files, resolve_dto_interactive};
+use crate::makers::entity::{EntityResolution, plan_new_entity, resolve_entity_wizard};
+use crate::makers::filter::{generate_filter_files, resolve_filter_interactive};
+use crate::makers::hook::{generate_hook_files, resolve_hook_interactive};
+use crate::makers::mapper::{generate_mapper_files, resolve_mapper_interactive};
+use crate::makers::plan::{FollowUpAction, prompt_follow_up};
+use crate::makers::processor::{generate_processor_files, resolve_processor_wizard};
+use crate::makers::provider::{generate_provider_files, resolve_provider_wizard};
+use crate::makers::seeder::{generate_seeder_files, resolve_seeder_interactive};
+use crate::makers::test_gen::{generate_test_files, resolve_test_interactive};
+use crate::makers::updater::{plan_entity_update, plan_resource_update};
+use crate::makers::voter::{generate_voter_files, resolve_voter_interactive};
+use crate::makers::{plan_from_generated, resolve_migration_name_interactive};
 use crate::naming::{to_kebab_case, to_pascal_case, to_snake_case};
 use crate::output::OutputFormat;
 use crate::project::ProjectContext;
-use crate::prompt::{Prompter, TerminalPrompter};
+use crate::project_index::ProjectIndex;
+use crate::prompt::{Prompter, SelectItem, TerminalPrompter, TextPrompt};
+use crate::resolver;
 use crate::scaffold_project::{create_project_for_spec, resolve_new_project_interactive};
-use crate::scaffold_resource::{
-    FieldSpec, create_resource_with_security, resolve_resource_options_interactive,
-};
+use crate::scaffold_resource::{ResourceResolution, plan_new_resource, resolve_resource_wizard};
+use crate::theme::{ColorMode, Theme};
 use crate::ts_codegen::{TsCodegenOptions, generate_typescript_from_openapi};
 use crate::wiring::WireItem;
 
 /// Command-line scaffolding, inspection, database, and code-generation tool for **Veyrheim**.
 #[derive(Debug, Parser)]
-#[command(name = "veyrheim", version, about, long_about = None)]
+#[command(name = "veyrheim", version, about, long_about = None, styles = crate::theme::clap_styles())]
 pub struct Cli {
     /// Disable interactive prompts and use defaults or fail when required values are missing.
     #[arg(short = 'n', long, global = true)]
     pub no_interaction: bool,
 
-    /// Subcommand to execute.
+    /// Control ANSI color output (`auto`, `always`, or `never`).
+    #[arg(long, value_enum, default_value_t = ColorMode::Auto, global = true)]
+    pub color: ColorMode,
+
+    /// Disable ANSI color output (equivalent to `--color never`).
+    #[arg(long, global = true)]
+    pub no_color: bool,
+
+    /// Automatically accept file write previews without disabling interactive prompts.
+    #[arg(short = 'y', long, global = true)]
+    pub yes: bool,
+
+    /// Subcommand to execute (launches the interactive command palette when omitted on a TTY).
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 /// Shared flags for commands that introspect a Veyrheim application.
@@ -150,7 +178,7 @@ pub enum GeneralCommand {
     /// Display application, project, and toolchain summary.
     About {
         /// Output format (`table` or `json`).
-        #[arg(long, default_value = "table")]
+        #[arg(long, default_value = "table", add = ArgValueCompleter::new(complete_output_formats))]
         format: String,
         /// Application introspection options.
         #[command(flatten)]
@@ -161,7 +189,7 @@ pub enum GeneralCommand {
     #[command(visible_alias = "check")]
     Doctor {
         /// Output format (`table` or `json`).
-        #[arg(long, default_value = "table")]
+        #[arg(long, default_value = "table", add = ArgValueCompleter::new(complete_output_formats))]
         format: String,
         /// Explicit database connection URL to verify.
         #[arg(long)]
@@ -171,11 +199,18 @@ pub enum GeneralCommand {
         inspect: InspectArgs,
     },
 
-    /// Generate shell completion scripts (`bash`, `zsh`, `fish`, `elvish`, `powershell`).
+    /// Generate or install dynamic and static shell completion scripts.
     #[command(visible_alias = "completion")]
     Completions {
         /// Target shell (`bash`, `zsh`, `fish`, `elvish`, or `powershell`).
-        shell: String,
+        #[arg(add = ArgValueCompleter::new(complete_shells))]
+        shell: Option<String>,
+        /// Emit an offline static completion script instead of dynamic registration.
+        #[arg(long)]
+        r#static: bool,
+        /// Idempotently install the dynamic completion snippet into your shell RC file.
+        #[arg(long)]
+        install: bool,
     },
 }
 
@@ -292,7 +327,7 @@ pub enum LifecycleCommand {
         #[arg(long)]
         resource: Option<String>,
         /// Database backend (`none`, `sqlite`, `postgres`, or `mysql`).
-        #[arg(long)]
+        #[arg(long, add = ArgValueCompleter::new(complete_db_kinds))]
         db: Option<String>,
         /// Compatibility alias for `--db sqlite`.
         #[arg(long)]
@@ -320,10 +355,10 @@ pub enum LifecycleCommand {
 #[derive(Debug, Args)]
 pub struct RouteListArgs {
     /// Filter by HTTP method (e.g. `GET`, `POST`).
-    #[arg(long)]
+    #[arg(long, add = ArgValueCompleter::new(complete_http_methods))]
     pub method: Option<String>,
     /// Filter by owning resource short name.
-    #[arg(long)]
+    #[arg(long, add = ArgValueCompleter::new(complete_resource_names))]
     pub resource: Option<String>,
     /// Filter by path substring.
     #[arg(long)]
@@ -335,7 +370,7 @@ pub struct RouteListArgs {
     #[arg(long)]
     pub api_only: bool,
     /// Output format (`table` or `json`).
-    #[arg(long, default_value = "table")]
+    #[arg(long, default_value = "table", add = ArgValueCompleter::new(complete_output_formats))]
     pub format: String,
     /// Application introspection options.
     #[command(flatten)]
@@ -359,11 +394,13 @@ pub enum InspectCommand {
     )]
     RouteMatch {
         /// HTTP method (e.g. `GET`, `POST`).
+        #[arg(add = ArgValueCompleter::new(complete_http_methods))]
         method: String,
         /// Request path (e.g. `/api/books/123`).
+        #[arg(add = ArgValueCompleter::new(complete_route_paths))]
         path: String,
         /// Output format (`table` or `json`).
-        #[arg(long, default_value = "table")]
+        #[arg(long, default_value = "table", add = ArgValueCompleter::new(complete_output_formats))]
         format: String,
         /// Application introspection options.
         #[command(flatten)]
@@ -374,9 +411,10 @@ pub enum InspectCommand {
     #[command(name = "debug:resource", visible_alias = "debug-resource")]
     DebugResource {
         /// Optional resource short name to inspect in detail.
+        #[arg(add = ArgValueCompleter::new(complete_resource_names))]
         name: Option<String>,
         /// Output format (`table` or `json`).
-        #[arg(long, default_value = "table")]
+        #[arg(long, default_value = "table", add = ArgValueCompleter::new(complete_output_formats))]
         format: String,
         /// Application introspection options.
         #[command(flatten)]
@@ -387,7 +425,7 @@ pub enum InspectCommand {
     #[command(name = "debug:security", visible_alias = "debug-security")]
     DebugSecurity {
         /// Output format (`table` or `json`).
-        #[arg(long, default_value = "table")]
+        #[arg(long, default_value = "table", add = ArgValueCompleter::new(complete_output_formats))]
         format: String,
         /// Application introspection options.
         #[command(flatten)]
@@ -401,7 +439,7 @@ pub enum InspectCommand {
     )]
     DebugState {
         /// Output format (`table` or `json`).
-        #[arg(long, default_value = "table")]
+        #[arg(long, default_value = "table", add = ArgValueCompleter::new(complete_output_formats))]
         format: String,
         /// Application introspection options.
         #[command(flatten)]
@@ -473,6 +511,7 @@ pub enum InspectCommand {
 #[derive(Debug, Args)]
 pub struct MakeResourceArgs {
     /// Resource struct name in `PascalCase` (e.g. `Article`).
+    #[arg(add = ArgValueCompleter::new(complete_resource_names))]
     pub name: Option<String>,
     /// Explicit collection base path (defaults to `/<plural-kebab-name>`).
     #[arg(long)]
@@ -481,7 +520,7 @@ pub struct MakeResourceArgs {
     #[arg(long, default_value = "src")]
     pub dir: PathBuf,
     /// Primary identifier type: `uuid` (UUID v7), `i32`, or `string`.
-    #[arg(long)]
+    #[arg(long, add = ArgValueCompleter::new(complete_id_types))]
     pub id_type: Option<String>,
     /// Comma-separated operations (`get,get_collection,post,put,patch,delete`).
     #[arg(long)]
@@ -507,6 +546,7 @@ pub struct MakeResourceArgs {
 #[derive(Debug, Args)]
 pub struct MakeEntityArgs {
     /// Entity name in `PascalCase` (e.g. `Article`).
+    #[arg(add = ArgValueCompleter::new(complete_entity_names))]
     pub name: Option<String>,
     /// Explicit SQL table name (defaults to plural `snake_case`).
     #[arg(long)]
@@ -515,13 +555,13 @@ pub struct MakeEntityArgs {
     #[arg(long, default_value = "src")]
     pub dir: PathBuf,
     /// Primary key type (`uuid`, `i32`, or `string`).
-    #[arg(long)]
+    #[arg(long, add = ArgValueCompleter::new(complete_id_types))]
     pub id_type: Option<String>,
     /// Comma-separated column definitions (`title:String,pages:i32`).
     #[arg(long)]
     pub fields: Option<String>,
     /// Target entities for `belongs_to` relations (repeatable).
-    #[arg(long = "belongs-to")]
+    #[arg(long = "belongs-to", add = ArgValueCompleter::new(complete_entity_names))]
     pub belongs_to: Vec<String>,
     /// Overwrite existing files if present.
     #[arg(long)]
@@ -534,10 +574,10 @@ pub struct MakeProviderArgs {
     /// Optional explicit provider struct name.
     pub name: Option<String>,
     /// Target resource name in `PascalCase`.
-    #[arg(long)]
+    #[arg(long, add = ArgValueCompleter::new(complete_resource_names))]
     pub resource: Option<String>,
     /// Provider kind (`item`, `collection`, or `subresource`).
-    #[arg(long)]
+    #[arg(long, add = ArgValueCompleter::new(complete_provider_kinds))]
     pub kind: Option<String>,
     /// Optional URI variable name for subresource providers.
     #[arg(long)]
@@ -562,10 +602,10 @@ pub struct MakeProcessorArgs {
     /// Optional explicit processor struct name.
     pub name: Option<String>,
     /// Target resource name in `PascalCase`.
-    #[arg(long)]
+    #[arg(long, add = ArgValueCompleter::new(complete_resource_names))]
     pub resource: Option<String>,
     /// Processor kind (`create`, `update`, `delete`, `custom`, or `messenger`).
-    #[arg(long)]
+    #[arg(long, add = ArgValueCompleter::new(complete_processor_kinds))]
     pub kind: Option<String>,
     /// Custom input DTO type name.
     #[arg(long)]
@@ -591,7 +631,8 @@ pub struct MakeProcessorArgs {
 #[derive(Debug, Args)]
 pub struct MakeSeederArgs {
     /// Seeder name (e.g. `Books`).
-    pub name: String,
+    #[arg(add = ArgValueCompleter::new(complete_entity_names))]
+    pub name: Option<String>,
     /// Generate a SQL seed script under `seeds/`.
     #[arg(long)]
     pub sql: bool,
@@ -616,7 +657,8 @@ pub struct MakeSeederArgs {
 #[derive(Debug, Args)]
 pub struct MakeMapperArgs {
     /// Resource name in `PascalCase` (e.g. `Article`).
-    pub name: String,
+    #[arg(add = ArgValueCompleter::new(complete_resource_names))]
+    pub name: Option<String>,
     /// Parent source directory.
     #[arg(long, default_value = "src")]
     pub dir: PathBuf,
@@ -632,10 +674,13 @@ pub struct MakeMapperArgs {
 #[derive(Debug, Args)]
 pub struct MakeDtoArgs {
     /// Base DTO name in `PascalCase` (e.g. `Discount`).
-    pub name: String,
+    pub name: Option<String>,
+    /// Optional target resource short name.
+    #[arg(long, add = ArgValueCompleter::new(complete_resource_names))]
+    pub resource: Option<String>,
     /// DTO kind (`input`, `output`, or `both`).
-    #[arg(long, default_value = "both")]
-    pub kind: String,
+    #[arg(long, add = ArgValueCompleter::new(complete_dto_kinds))]
+    pub kind: Option<String>,
     /// Comma-separated field definitions.
     #[arg(long)]
     pub fields: Option<String>,
@@ -651,13 +696,13 @@ pub struct MakeDtoArgs {
 #[derive(Debug, Args)]
 pub struct MakeVoterArgs {
     /// Voter struct name in `PascalCase` (e.g. `BookOwnerVoter`).
-    pub name: String,
+    pub name: Option<String>,
     /// Optional target resource short name.
-    #[arg(long)]
+    #[arg(long, add = ArgValueCompleter::new(complete_resource_names))]
     pub resource: Option<String>,
     /// Security attribute checked by `supports`.
-    #[arg(long, default_value = "RESOURCE_EDIT")]
-    pub attribute: String,
+    #[arg(long)]
+    pub attribute: Option<String>,
     /// Parent source directory.
     #[arg(long, default_value = "src")]
     pub dir: PathBuf,
@@ -675,7 +720,7 @@ pub struct MakeAuthenticatorArgs {
     /// Authenticator struct name in `PascalCase`.
     pub name: Option<String>,
     /// Authentication scheme (`jwt`, `api-key`, or `bearer`).
-    #[arg(long)]
+    #[arg(long, add = ArgValueCompleter::new(complete_auth_kinds))]
     pub kind: Option<String>,
     /// Parent source directory.
     #[arg(long, default_value = "src")]
@@ -692,7 +737,7 @@ pub struct MakeAuthenticatorArgs {
 #[derive(Debug, Args)]
 pub struct MakeHookArgs {
     /// Hook struct name in `PascalCase` (e.g. `AuditHook`).
-    pub name: String,
+    pub name: Option<String>,
     /// Parent source directory.
     #[arg(long, default_value = "src")]
     pub dir: PathBuf,
@@ -708,13 +753,13 @@ pub struct MakeHookArgs {
 #[derive(Debug, Args)]
 pub struct MakeFilterArgs {
     /// Filter struct name in `PascalCase` (e.g. `RecentBooksFilter`).
-    pub name: String,
+    pub name: Option<String>,
     /// Query parameter name advertised in OpenAPI and `hydra:search`.
-    #[arg(long, default_value = "q")]
-    pub param: String,
+    #[arg(long)]
+    pub param: Option<String>,
     /// Parsed Rust value type.
-    #[arg(long, default_value = "String")]
-    pub value_type: String,
+    #[arg(long)]
+    pub value_type: Option<String>,
     /// Parent source directory.
     #[arg(long, default_value = "src")]
     pub dir: PathBuf,
@@ -727,7 +772,8 @@ pub struct MakeFilterArgs {
 #[derive(Debug, Args)]
 pub struct MakeTestArgs {
     /// Resource name in `PascalCase` (e.g. `Article`).
-    pub resource: String,
+    #[arg(add = ArgValueCompleter::new(complete_resource_names))]
+    pub resource: Option<String>,
     /// Optional explicit base route path.
     #[arg(long)]
     pub path: Option<String>,
@@ -746,7 +792,7 @@ pub struct MakeTestArgs {
 #[derive(Debug, Args)]
 pub struct MakeMigrationArgs {
     /// Migration name (e.g. `create_books`).
-    pub name: String,
+    pub name: Option<String>,
     /// Migrations directory override.
     #[arg(long)]
     pub dir: Option<PathBuf>,
@@ -848,7 +894,7 @@ pub enum DatabaseCommand {
         /// SQL query string to execute.
         sql: String,
         /// Output format (`table` or `json`).
-        #[arg(long, default_value = "table")]
+        #[arg(long, default_value = "table", add = ArgValueCompleter::new(complete_output_formats))]
         format: String,
         /// Database connection options.
         #[command(flatten)]
@@ -876,7 +922,7 @@ pub enum DatabaseCommand {
     )]
     DbSchemaValidate {
         /// Output format (`table` or `json`).
-        #[arg(long, default_value = "table")]
+        #[arg(long, default_value = "table", add = ArgValueCompleter::new(complete_output_formats))]
         format: String,
         /// Database connection options.
         #[command(flatten)]
@@ -894,7 +940,7 @@ pub enum MigrationsCommand {
     )]
     MigrationsGenerate {
         /// Migration name (e.g. `create_books`).
-        name: String,
+        name: Option<String>,
         /// Migrations directory override.
         #[arg(long)]
         dir: Option<PathBuf>,
@@ -975,7 +1021,7 @@ pub enum MigrationsCommand {
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Output format (`table` or `json`).
-        #[arg(long, default_value = "table")]
+        #[arg(long, default_value = "table", add = ArgValueCompleter::new(complete_output_formats))]
         format: String,
         /// Database connection options.
         #[command(flatten)]
@@ -1043,6 +1089,67 @@ pub enum CodegenCommand {
     GenerateTs(Box<GenerateTsArgs>),
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ExecContext {
+    no_interaction: bool,
+    color_mode: ColorMode,
+    theme: Theme,
+    stderr_theme: Theme,
+    interactive: bool,
+    yes: bool,
+}
+
+impl ExecContext {
+    fn from_cli(cli: &Cli) -> Self {
+        let color_mode = if cli.no_color {
+            ColorMode::Never
+        } else {
+            cli.color
+        };
+        let theme = Theme::detect(color_mode);
+        let stderr_theme = Theme::detect_stderr(color_mode);
+        let interactive = !cli.no_interaction
+            && std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal();
+        Self {
+            no_interaction: cli.no_interaction,
+            color_mode,
+            theme,
+            stderr_theme,
+            interactive,
+            yes: cli.yes,
+        }
+    }
+
+    fn console(self) -> Console {
+        Console::new(self.theme, self.interactive)
+    }
+
+    fn prompter(self) -> TerminalPrompter {
+        TerminalPrompter::detect_with_theme(self.no_interaction, self.stderr_theme)
+    }
+
+    fn push_global_flags(self, argv: &mut Vec<String>) {
+        if self.no_interaction {
+            argv.push("--no-interaction".to_owned());
+        }
+        match self.color_mode {
+            ColorMode::Auto => {}
+            ColorMode::Always => {
+                argv.push("--color".to_owned());
+                argv.push("always".to_owned());
+            }
+            ColorMode::Never => {
+                argv.push("--color".to_owned());
+                argv.push("never".to_owned());
+            }
+        }
+        if self.yes {
+            argv.push("--yes".to_owned());
+        }
+    }
+}
+
 /// Executes a parsed [`Cli`] command and returns its rendered output.
 ///
 /// # Errors
@@ -1054,36 +1161,154 @@ pub async fn execute(cli: Cli) -> Result<String> {
 }
 
 async fn execute_inner(cli: Cli) -> Result<String> {
-    let no_interaction = cli.no_interaction;
-    match cli.command {
-        Command::General(cmd) => Box::pin(dispatch_general(*cmd)).await,
-        Command::Lifecycle(cmd) => Box::pin(dispatch_lifecycle(*cmd, no_interaction)).await,
-        Command::Inspect(cmd) => Box::pin(dispatch_inspect(*cmd)).await,
-        Command::Make(cmd) => dispatch_make(*cmd, no_interaction),
-        Command::Database(cmd) => Box::pin(dispatch_db(*cmd)).await,
-        Command::Migrations(cmd) => Box::pin(dispatch_migrations(*cmd)).await,
-        Command::Codegen(cmd) => Box::pin(dispatch_codegen(*cmd)).await,
+    let ctx = ExecContext::from_cli(&cli);
+    let Some(command) = cli.command else {
+        return Box::pin(dispatch_bare_invocation(ctx)).await;
+    };
+    match command {
+        Command::General(cmd) => Box::pin(dispatch_general(*cmd, ctx)).await,
+        Command::Lifecycle(cmd) => Box::pin(dispatch_lifecycle(*cmd, ctx)).await,
+        Command::Inspect(cmd) => Box::pin(dispatch_inspect(*cmd, ctx)).await,
+        Command::Make(cmd) => Box::pin(dispatch_make(*cmd, ctx)).await,
+        Command::Database(cmd) => Box::pin(dispatch_db(*cmd, ctx)).await,
+        Command::Migrations(cmd) => Box::pin(dispatch_migrations(*cmd, ctx)).await,
+        Command::Codegen(cmd) => Box::pin(dispatch_codegen(*cmd, ctx)).await,
     }
 }
 
-async fn dispatch_general(cmd: GeneralCommand) -> Result<String> {
+async fn dispatch_bare_invocation(ctx: ExecContext) -> Result<String> {
+    if !ctx.interactive {
+        return Ok(run_list_styled(ctx.theme));
+    }
+
+    let index = ProjectIndex::discover_cwd();
+    let mut prompter = ctx.prompter();
+    let Some(chosen) = resolver::prompt_command_palette(&mut prompter, &index, ctx.theme)? else {
+        return Ok(String::new());
+    };
+
+    let mut argv = vec!["veyrheim".to_owned()];
+    ctx.push_global_flags(&mut argv);
+    argv.push(chosen.clone());
+
+    match chosen.as_str() {
+        "route:match" => {
+            let methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+            let method_idx = prompter.select("HTTP method", &methods, 0)?;
+            argv.push(methods[method_idx].to_owned());
+            let path = prompter.text_with_options(
+                TextPrompt::new("Request path")
+                    .placeholder("/api/books/1")
+                    .suggestions(&index.route_paths),
+            )?;
+            argv.push(path);
+        }
+        "cache:purge" => {
+            let iri = prompter.text_with_options(
+                TextPrompt::new("IRI to purge")
+                    .placeholder("/api/books/1")
+                    .suggestions(&index.route_paths),
+            )?;
+            argv.push(iri);
+        }
+        "db:query" => {
+            let sql = prompter.text_with_options(
+                TextPrompt::new("SQL query").placeholder("SELECT * FROM books LIMIT 10"),
+            )?;
+            argv.push(sql);
+        }
+        _ => {}
+    }
+
+    let sub_cli = Cli::try_parse_from(argv)?;
+    Box::pin(execute(sub_cli)).await
+}
+
+async fn dispatch_general(cmd: GeneralCommand, ctx: ExecContext) -> Result<String> {
     match cmd {
-        GeneralCommand::List => Ok(run_list()),
-        GeneralCommand::About { format, inspect } => Box::pin(run_about(&format, &inspect)).await,
+        GeneralCommand::List => Ok(run_list_styled(ctx.theme)),
+        GeneralCommand::About { format, inspect } => {
+            Box::pin(run_about(&format, &inspect, ctx)).await
+        }
         GeneralCommand::Doctor {
             format,
             database_url,
             inspect,
-        } => Box::pin(run_doctor(&format, database_url.as_deref(), &inspect)).await,
-        GeneralCommand::Completions { shell } => {
-            let parsed = CompletionShell::parse(&shell)?;
-            let mut cmd = Cli::command();
-            Ok(generate_completions(parsed, &mut cmd, "veyrheim"))
-        }
+        } => Box::pin(run_doctor(&format, database_url.as_deref(), &inspect, ctx)).await,
+        GeneralCommand::Completions {
+            shell,
+            r#static,
+            install,
+        } => run_completions(shell.as_deref(), r#static, install, ctx),
     }
 }
 
-async fn dispatch_codegen(cmd: CodegenCommand) -> Result<String> {
+fn run_completions(
+    shell: Option<&str>,
+    static_mode: bool,
+    install: bool,
+    ctx: ExecContext,
+) -> Result<String> {
+    let parsed = if let Some(raw) = shell {
+        CompletionShell::parse(raw)?
+    } else if ctx.interactive {
+        let mut prompter = ctx.prompter();
+        let items = [
+            SelectItem::new("zsh", "Z shell (~/.zshrc)"),
+            SelectItem::new("bash", "Bourne-again shell (~/.bashrc)"),
+            SelectItem::new(
+                "fish",
+                "Friendly interactive shell (~/.config/fish/config.fish)",
+            ),
+            SelectItem::new("elvish", "Elvish shell (~/.config/elvish/rc.elv)"),
+            SelectItem::new("powershell", "PowerShell profile"),
+        ];
+        let picked = prompter.select_items("Select target shell", &items, 0)?;
+        CompletionShell::parse(&items[picked].value)?
+    } else {
+        bail!(
+            "missing required `<SHELL>` argument in non-interactive mode (expected one of: bash, zsh, fish, elvish, powershell)"
+        );
+    };
+
+    if install {
+        let home_dir = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "could not determine home directory (`HOME` / `USERPROFILE` is not set)"
+                )
+            })?;
+        let report = install_completions(parsed, "veyrheim", &home_dir)?;
+        let console = ctx.console();
+        let mut out = if report.already_installed {
+            console.render_note(&format!(
+                "Dynamic completions are already installed in `{}`.",
+                report.target_file.display()
+            ))
+        } else {
+            console.render_success(&format!(
+                "Installed dynamic completions in `{}`.",
+                report.target_file.display()
+            ))
+        };
+        out.push_str(&console.render_tip(&format!(
+            "Reload your shell or run `{}` to activate completions immediately.",
+            report.snippet
+        )));
+        return Ok(out);
+    }
+
+    if static_mode {
+        let mut cmd = Cli::command();
+        Ok(generate_completions(parsed, &mut cmd, "veyrheim"))
+    } else {
+        generate_dynamic_registration(parsed, "veyrheim")
+    }
+}
+
+async fn dispatch_codegen(cmd: CodegenCommand, ctx: ExecContext) -> Result<String> {
     match cmd {
         CodegenCommand::GenerateTs(args) => {
             let GenerateTsArgs {
@@ -1109,18 +1334,27 @@ async fn dispatch_codegen(cmd: CodegenCommand) -> Result<String> {
                     no_build: false,
                     project_dir,
                 },
+                ctx,
             ))
             .await
         }
     }
 }
 
-async fn run_about(format: &str, inspect: &InspectArgs) -> Result<String> {
+async fn run_about(format: &str, inspect: &InspectArgs, ctx: ExecContext) -> Result<String> {
     let fmt = OutputFormat::parse(format)?;
     let project =
         ProjectContext::discover(inspect.project_dir.as_deref(), inspect.package.as_deref()).ok();
     let inspected = match project.as_ref() {
-        Some(proj) => inspect_project(proj, &inspect.to_options()).await.ok(),
+        Some(proj) => {
+            let spinner = Spinner::start(
+                "Introspecting Veyrheim application...",
+                !ctx.no_interaction && !inspect.static_only && fmt != OutputFormat::Json,
+            );
+            let res = inspect_project(proj, &inspect.to_options()).await.ok();
+            spinner.finish_and_clear();
+            res
+        }
         None => None,
     };
     let warnings = inspected
@@ -1130,12 +1364,13 @@ async fn run_about(format: &str, inspect: &InspectArgs) -> Result<String> {
         .as_ref()
         .and_then(|p| p.database_url.as_deref())
         .map(redact_database_url);
-    render_about(
+    render_about_styled(
         project.as_ref(),
         inspected.as_ref().map(|r| &r.manifest),
         warnings,
         db_redacted.as_deref(),
         fmt,
+        ctx.theme,
     )
 }
 
@@ -1143,16 +1378,23 @@ async fn run_doctor(
     format: &str,
     database_url: Option<&str>,
     inspect: &InspectArgs,
+    ctx: ExecContext,
 ) -> Result<String> {
     let fmt = OutputFormat::parse(format)?;
     let project =
         ProjectContext::discover(inspect.project_dir.as_deref(), inspect.package.as_deref()).ok();
     let inspect_outcome: Option<Result<InspectResult, String>> = match project.as_ref() {
-        Some(proj) => Some(
-            inspect_project(proj, &inspect.to_options())
+        Some(proj) => {
+            let spinner = Spinner::start(
+                "Running application diagnostics...",
+                !ctx.no_interaction && !inspect.static_only && fmt != OutputFormat::Json,
+            );
+            let res = inspect_project(proj, &inspect.to_options())
                 .await
-                .map_err(|e| format!("{e:#}")),
-        ),
+                .map_err(|e| format!("{e:#}"));
+            spinner.finish_and_clear();
+            Some(res)
+        }
         None => None,
     };
     let effective_db_url = database_url
@@ -1178,7 +1420,7 @@ async fn run_doctor(
         .as_ref()
         .map(|res| res.as_ref().map_err(Clone::clone));
     let checks = build_doctor_checks(project.as_ref(), inspect_ref, db_check, migration_check);
-    let (report, all_ok) = render_doctor_report(&checks, fmt)?;
+    let (report, all_ok) = render_doctor_report_styled(&checks, fmt, ctx.theme)?;
     if all_ok {
         Ok(report)
     } else {
@@ -1187,7 +1429,7 @@ async fn run_doctor(
 }
 
 #[allow(clippy::too_many_lines)]
-async fn dispatch_lifecycle(cmd: LifecycleCommand, no_interaction: bool) -> Result<String> {
+async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<String> {
     match cmd {
         LifecycleCommand::New {
             name,
@@ -1198,7 +1440,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, no_interaction: bool) -> Resu
             port,
             force,
         } => {
-            let mut prompter = TerminalPrompter::detect(no_interaction);
+            let mut prompter = ctx.prompter();
             let spec = resolve_new_project_interactive(
                 &mut prompter,
                 name,
@@ -1210,13 +1452,34 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, no_interaction: bool) -> Resu
                 force,
             )?;
             let written = create_project_for_spec(&spec)?;
-            Ok(format!(
-                "Created Veyrheim project `{}` in `{}` ({} files).\nNext steps:\n  cd {}\n  cargo test\n  cargo run",
+            let console = ctx.console();
+            let mut out = console.render_success(&format!(
+                "Created Veyrheim project `{}` in `{}` ({} files).",
                 to_kebab_case(&spec.name),
                 spec.destination.display(),
                 written.len(),
-                spec.destination.display()
-            ))
+            ));
+            out.push('\n');
+            out.push_str(&console.render_section("Next steps"));
+            let _ = writeln!(
+                out,
+                "  {} cd {}",
+                ctx.theme.accent("▸"),
+                ctx.theme.path(&spec.destination.display().to_string())
+            );
+            let _ = writeln!(
+                out,
+                "  {} {}",
+                ctx.theme.accent("▸"),
+                ctx.theme.command("cargo test")
+            );
+            let _ = writeln!(
+                out,
+                "  {} {}",
+                ctx.theme.accent("▸"),
+                ctx.theme.command("cargo run")
+            );
+            Ok(out)
         }
         LifecycleCommand::Serve(args) => {
             let ServeArgs {
@@ -1233,7 +1496,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, no_interaction: bool) -> Resu
                 project_dir,
             } = *args;
             let project = ProjectContext::discover(project_dir.as_deref(), package.as_deref())?;
-            Box::pin(run_serve(
+            Box::pin(run_serve_styled(
                 &project,
                 &ServeOptions {
                     host,
@@ -1247,6 +1510,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, no_interaction: bool) -> Resu
                     watch_paths,
                     debounce_ms,
                 },
+                ctx.stderr_theme,
             ))
             .await
         }
@@ -1262,7 +1526,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, no_interaction: bool) -> Resu
                 project_dir,
             } = *args;
             let project = ProjectContext::discover(project_dir.as_deref(), package.as_deref())?;
-            Box::pin(run_build(
+            Box::pin(run_build_styled(
                 &project,
                 &BuildOptions {
                     release: !debug,
@@ -1273,6 +1537,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, no_interaction: bool) -> Resu
                     all_features,
                     dump_openapi,
                 },
+                ctx.stderr_theme,
             ))
             .await
         }
@@ -1291,7 +1556,10 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, no_interaction: bool) -> Resu
             let project = ProjectContext::discover(project_dir.as_deref(), package.as_deref())?;
             if migrate {
                 let url = resolve_database_url(database_url.as_deref(), Some(&project))?;
-                let _ = Box::pin(migrate_up(&url, &project.migrations_dir, None, false)).await?;
+                let spinner = Spinner::start("Applying pending migrations...", !ctx.no_interaction);
+                let res = Box::pin(migrate_up(&url, &project.migrations_dir, None, false)).await;
+                spinner.finish_and_clear();
+                let _ = res?;
             }
             Box::pin(run_start(
                 &project,
@@ -1309,7 +1577,8 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, no_interaction: bool) -> Resu
     }
 }
 
-async fn dispatch_inspect(cmd: InspectCommand) -> Result<String> {
+#[allow(clippy::too_many_lines)]
+async fn dispatch_inspect(cmd: InspectCommand, ctx: ExecContext) -> Result<String> {
     match cmd {
         InspectCommand::RouteList(args) => {
             let RouteListArgs {
@@ -1322,8 +1591,9 @@ async fn dispatch_inspect(cmd: InspectCommand) -> Result<String> {
                 inspect,
             } = *args;
             let fmt = OutputFormat::parse(&format)?;
-            let inspected = introspect(&inspect).await?;
-            render_route_list(
+            let inspected =
+                introspect(&inspect, !ctx.no_interaction && fmt != OutputFormat::Json).await?;
+            render_route_list_styled(
                 &inspected.manifest,
                 &RouteListFilter {
                     method,
@@ -1333,6 +1603,7 @@ async fn dispatch_inspect(cmd: InspectCommand) -> Result<String> {
                     include_framework: !api_only,
                 },
                 fmt,
+                ctx.theme,
             )
         }
         InspectCommand::RouteMatch {
@@ -1342,9 +1613,10 @@ async fn dispatch_inspect(cmd: InspectCommand) -> Result<String> {
             inspect,
         } => {
             let fmt = OutputFormat::parse(&format)?;
-            let inspected = introspect(&inspect).await?;
+            let inspected =
+                introspect(&inspect, !ctx.no_interaction && fmt != OutputFormat::Json).await?;
             let matched = match_route(&inspected.manifest, &method, &path);
-            render_route_match(&matched, fmt)
+            render_route_match_styled(&matched, fmt, ctx.theme)
         }
         InspectCommand::DebugResource {
             name,
@@ -1352,25 +1624,28 @@ async fn dispatch_inspect(cmd: InspectCommand) -> Result<String> {
             inspect,
         } => {
             let fmt = OutputFormat::parse(&format)?;
-            let inspected = introspect(&inspect).await?;
-            render_debug_resource(&inspected.manifest, name.as_deref(), fmt)
+            let inspected =
+                introspect(&inspect, !ctx.no_interaction && fmt != OutputFormat::Json).await?;
+            render_debug_resource_styled(&inspected.manifest, name.as_deref(), fmt, ctx.theme)
         }
         InspectCommand::DebugSecurity { format, inspect } => {
             let fmt = OutputFormat::parse(&format)?;
-            let inspected = introspect(&inspect).await?;
-            render_debug_security(&inspected.manifest, fmt)
+            let inspected =
+                introspect(&inspect, !ctx.no_interaction && fmt != OutputFormat::Json).await?;
+            render_debug_security_styled(&inspected.manifest, fmt, ctx.theme)
         }
         InspectCommand::DebugState { format, inspect } => {
             let fmt = OutputFormat::parse(&format)?;
-            let inspected = introspect(&inspect).await?;
-            render_debug_state(&inspected.manifest, fmt)
+            let inspected =
+                introspect(&inspect, !ctx.no_interaction && fmt != OutputFormat::Json).await?;
+            render_debug_state_styled(&inspected.manifest, fmt, ctx.theme)
         }
         InspectCommand::OpenApiExport {
             output,
             compact,
             inspect,
         } => {
-            let inspected = introspect(&inspect).await?;
+            let inspected = introspect(&inspect, !ctx.no_interaction && output != "-").await?;
             export_openapi(&inspected.manifest, &output, !compact)
         }
         InspectCommand::HydraExport {
@@ -1378,7 +1653,7 @@ async fn dispatch_inspect(cmd: InspectCommand) -> Result<String> {
             compact,
             inspect,
         } => {
-            let inspected = introspect(&inspect).await?;
+            let inspected = introspect(&inspect, !ctx.no_interaction && output != "-").await?;
             export_hydra(&inspected.manifest, &output, !compact)
         }
         InspectCommand::CachePurge {
@@ -1405,9 +1680,31 @@ async fn dispatch_inspect(cmd: InspectCommand) -> Result<String> {
     }
 }
 
+fn discover_index_for_dir(src_dir: &Path) -> (Option<ProjectContext>, ProjectIndex) {
+    let project = ProjectContext::discover(Some(src_dir), None)
+        .ok()
+        .or_else(|| {
+            src_dir
+                .parent()
+                .and_then(|p| ProjectContext::discover(Some(p), None).ok())
+        });
+    let mut index = ProjectIndex::scan_dir(src_dir);
+    if let Some(proj) = &project {
+        if index.package_name.is_none() {
+            index.package_name.clone_from(&proj.package_name);
+        }
+        index.has_orm = index.has_orm || proj.has_orm;
+        if index.project_root.is_none() {
+            index.project_root = Some(proj.root.clone());
+        }
+    }
+    (project, index)
+}
+
 #[allow(clippy::too_many_lines)]
-fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
-    let mut prompter = TerminalPrompter::detect(no_interaction);
+async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
+    let mut prompter = ctx.prompter();
+    let console = ctx.console();
     match cmd {
         MakeCommand::MakeResource(args) => {
             let MakeResourceArgs {
@@ -1422,6 +1719,7 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 force,
                 no_wire,
             } = *args;
+            let (project, index) = discover_index_for_dir(&dir);
             let orm_opt = if orm {
                 Some(true)
             } else if prompter.is_interactive() {
@@ -1429,8 +1727,10 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
             } else {
                 Some(false)
             };
-            let (opts, resolved_security) = resolve_resource_options_interactive(
+            let resolution = resolve_resource_wizard(
                 &mut prompter,
+                &index,
+                ctx.theme,
                 name,
                 path,
                 dir,
@@ -1441,25 +1741,68 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 security,
                 force,
             )?;
-            let pascal = to_pascal_case(&opts.name);
-            let snake = to_snake_case(&pascal);
-            let written = create_resource_with_security(&opts, resolved_security.as_deref())?;
-            let wire = maybe_wire(
-                &opts.dir,
-                WireItem::Resource {
-                    mod_name: snake.clone(),
-                    struct_name: pascal.clone(),
-                    store_type: (!opts.orm).then(|| format!("{snake}::store::{pascal}Store")),
-                },
-                no_wire,
-            )?;
-            Ok(format_make_resource_summary(
-                &pascal,
-                &snake,
-                opts.orm,
-                &written,
-                wire.as_ref(),
-            ))
+
+            match resolution {
+                ResourceResolution::Create { opts, security } => {
+                    let pascal = to_pascal_case(&opts.name);
+                    let plan = plan_new_resource(&opts, security.as_deref(), no_wire)?;
+                    let outcome =
+                        plan.confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?;
+                    let mut out = outcome.summary;
+                    if outcome.applied && ctx.interactive {
+                        let follow_up = run_resource_follow_up(
+                            &mut prompter,
+                            &console,
+                            &pascal,
+                            &opts.dir,
+                            opts.orm,
+                            project.as_ref(),
+                            ctx,
+                        )
+                        .await?;
+                        if !follow_up.is_empty() {
+                            out.push('\n');
+                            out.push_str(&follow_up);
+                        }
+                    }
+                    Ok(out)
+                }
+                ResourceResolution::Update {
+                    name,
+                    dir,
+                    new_fields,
+                } => {
+                    let pascal = to_pascal_case(&name);
+                    let snake = to_snake_case(&pascal);
+                    let plan = plan_resource_update(&dir, &name, &new_fields)?;
+                    if plan.is_empty() {
+                        return Ok(console
+                            .render_note("No new fields to add; files are already up to date."));
+                    }
+                    let outcome =
+                        plan.confirm_and_apply(&mut prompter, &console, false, ctx.yes)?;
+                    let mut out = outcome.summary;
+                    if outcome.applied && ctx.interactive {
+                        let has_orm =
+                            dir.join(&snake).join("entity/mod.rs").exists() || index.has_orm;
+                        let follow_up = run_resource_follow_up(
+                            &mut prompter,
+                            &console,
+                            &pascal,
+                            &dir,
+                            has_orm,
+                            project.as_ref(),
+                            ctx,
+                        )
+                        .await?;
+                        if !follow_up.is_empty() {
+                            out.push('\n');
+                            out.push_str(&follow_up);
+                        }
+                    }
+                    Ok(out)
+                }
+            }
         }
         MakeCommand::MakeEntity(args) => {
             let MakeEntityArgs {
@@ -1471,8 +1814,11 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 belongs_to,
                 force,
             } = *args;
-            let opts = resolve_entity_interactive(
+            let (project, index) = discover_index_for_dir(&dir);
+            let resolution = resolve_entity_wizard(
                 &mut prompter,
+                &index,
+                ctx.theme,
                 name,
                 table,
                 dir,
@@ -1481,7 +1827,64 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 belongs_to,
                 force,
             )?;
-            Ok(create_entity(&opts)?.summary)
+
+            match resolution {
+                EntityResolution::Create(opts) => {
+                    let pascal = to_pascal_case(&opts.name);
+                    let plan = plan_new_entity(&opts)?;
+                    let outcome =
+                        plan.confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?;
+                    let mut out = outcome.summary;
+                    if outcome.applied && ctx.interactive {
+                        let follow_up = run_entity_follow_up(
+                            &mut prompter,
+                            &console,
+                            &pascal,
+                            &opts.dir,
+                            project.as_ref(),
+                            ctx,
+                        )
+                        .await?;
+                        if !follow_up.is_empty() {
+                            out.push('\n');
+                            out.push_str(&follow_up);
+                        }
+                    }
+                    Ok(out)
+                }
+                EntityResolution::Update {
+                    name,
+                    dir,
+                    new_fields,
+                    new_belongs_to,
+                } => {
+                    let pascal = to_pascal_case(&name);
+                    let plan = plan_entity_update(&dir, &name, &new_fields, &new_belongs_to)?;
+                    if plan.is_empty() {
+                        return Ok(console
+                            .render_note("No new fields to add; files are already up to date."));
+                    }
+                    let outcome =
+                        plan.confirm_and_apply(&mut prompter, &console, false, ctx.yes)?;
+                    let mut out = outcome.summary;
+                    if outcome.applied && ctx.interactive {
+                        let follow_up = run_entity_follow_up(
+                            &mut prompter,
+                            &console,
+                            &pascal,
+                            &dir,
+                            project.as_ref(),
+                            ctx,
+                        )
+                        .await?;
+                        if !follow_up.is_empty() {
+                            out.push('\n');
+                            out.push_str(&follow_up);
+                        }
+                    }
+                    Ok(out)
+                }
+            }
         }
         MakeCommand::MakeMapper(args) => {
             let MakeMapperArgs {
@@ -1490,14 +1893,30 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 fields,
                 force,
             } = *args;
-            let parsed_fields = parse_optional_fields(fields.as_deref())?;
-            Ok(create_mapper(&MakeMapperOptions {
+            let (_, index) = discover_index_for_dir(&dir);
+            let opts = resolve_mapper_interactive(
+                &mut prompter,
+                &index,
+                ctx.theme,
                 name,
                 dir,
-                fields: parsed_fields,
+                fields,
                 force,
-            })?
-            .summary)
+            )?;
+            let pascal = to_pascal_case(&opts.name);
+            let files = generate_mapper_files(&opts)?;
+            let plan = plan_from_generated(
+                format!("Create mapper for `{pascal}`"),
+                &opts.dir,
+                &files,
+                None,
+                &[format!(
+                    "Wire `mapper::{pascal}Mapper` in your ORM providers and processors."
+                )],
+            )?;
+            Ok(plan
+                .confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?
+                .summary)
         }
         MakeCommand::MakeProvider(args) => {
             let MakeProviderArgs {
@@ -1510,9 +1929,11 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 orm,
                 force,
             } = *args;
+            let (_, index) = discover_index_for_dir(&dir);
             let state_type = orm.then(|| "DatabaseConnection".to_owned());
-            let opts = resolve_provider_interactive(
+            let opts = resolve_provider_wizard(
                 &mut prompter,
+                &index,
                 resource,
                 kind,
                 name,
@@ -1522,7 +1943,17 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 state_type,
                 force,
             )?;
-            Ok(create_provider(&opts)?.summary)
+            let files = generate_provider_files(&opts)?;
+            let plan = plan_from_generated(
+                format!("Create provider for `{}`", to_pascal_case(&opts.resource)),
+                &opts.dir,
+                &files,
+                None,
+                &["Reference the provider in `#[api(operations(...))]`.".to_owned()],
+            )?;
+            Ok(plan
+                .confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?
+                .summary)
         }
         MakeCommand::MakeProcessor(args) => {
             let MakeProcessorArgs {
@@ -1536,9 +1967,11 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 orm,
                 force,
             } = *args;
+            let (_, index) = discover_index_for_dir(&dir);
             let state_type = orm.then(|| "DatabaseConnection".to_owned());
-            let opts = resolve_processor_interactive(
+            let opts = resolve_processor_wizard(
                 &mut prompter,
+                &index,
                 resource,
                 kind,
                 name,
@@ -1549,27 +1982,51 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 state_type,
                 force,
             )?;
-            Ok(create_processor(&opts)?.summary)
+            let files = generate_processor_files(&opts)?;
+            let plan = plan_from_generated(
+                format!("Create processor for `{}`", to_pascal_case(&opts.resource)),
+                &opts.dir,
+                &files,
+                None,
+                &["Reference the processor in `#[api(operations(...))]`.".to_owned()],
+            )?;
+            Ok(plan
+                .confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?
+                .summary)
         }
         MakeCommand::MakeDto(args) => {
             let MakeDtoArgs {
                 name,
+                resource,
                 kind,
                 fields,
                 dir,
                 force,
             } = *args;
-            let parsed_kind = DtoKind::parse(&kind)?;
-            let parsed_fields = parse_optional_fields(fields.as_deref())?;
-            Ok(create_dto(&MakeDtoOptions {
+            let (_, index) = discover_index_for_dir(&dir);
+            let opts = resolve_dto_interactive(
+                &mut prompter,
+                &index,
+                ctx.theme,
                 name,
-                resource: None,
-                kind: parsed_kind,
-                fields: parsed_fields,
+                resource,
+                kind,
+                fields,
                 dir,
                 force,
-            })?
-            .summary)
+            )?;
+            let pascal = to_pascal_case(&opts.name);
+            let files = generate_dto_files(&opts)?;
+            let plan = plan_from_generated(
+                format!("Create DTO `{pascal}`"),
+                &opts.dir,
+                &files,
+                None,
+                &["Bind the DTO via `input = ...` or `output = ...` on an operation.".to_owned()],
+            )?;
+            Ok(plan
+                .confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?
+                .summary)
         }
         MakeCommand::MakeVoter(args) => {
             let MakeVoterArgs {
@@ -1580,15 +2037,37 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 force,
                 no_wire,
             } = *args;
-            Ok(create_voter(&MakeVoterOptions {
+            let (_, index) = discover_index_for_dir(&dir);
+            let opts = resolve_voter_interactive(
+                &mut prompter,
+                &index,
                 name,
                 resource,
                 attribute,
                 dir,
                 no_wire,
                 force,
-            })?
-            .summary)
+            )?;
+            let pascal = to_pascal_case(&opts.name);
+            let snake = to_snake_case(&pascal);
+            let files = generate_voter_files(&opts)?;
+            let wire_item = WireItem::Voter {
+                mod_name: snake,
+                struct_name: pascal.clone(),
+            };
+            let plan = plan_from_generated(
+                format!("Create voter `{pascal}`"),
+                &opts.dir,
+                &files,
+                Some((&opts.dir, &wire_item, opts.no_wire)),
+                &[format!(
+                    "Reference `is_granted('{}')` in `#[api(security = \"...\")]`.",
+                    opts.attribute
+                )],
+            )?;
+            Ok(plan
+                .confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?
+                .summary)
         }
         MakeCommand::MakeAuthenticator(args) => {
             let MakeAuthenticatorArgs {
@@ -1599,8 +2078,27 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 no_wire,
             } = *args;
             let opts =
-                resolve_authenticator_interactive(&mut prompter, name, kind, dir, no_wire, force)?;
-            Ok(create_authenticator(&opts)?.summary)
+                resolve_authenticator_wizard(&mut prompter, name, kind, dir, no_wire, force)?;
+            let pascal = to_pascal_case(&opts.name);
+            let snake = to_snake_case(&pascal);
+            let files = generate_authenticator_files(&opts)?;
+            let wire_item = WireItem::Authenticator {
+                mod_name: snake,
+                struct_name: pascal.clone(),
+            };
+            let plan = plan_from_generated(
+                format!("Create authenticator `{pascal}`"),
+                &opts.dir,
+                &files,
+                Some((&opts.dir, &wire_item, opts.no_wire)),
+                &[
+                    "Replace the placeholder token validation with your production verifier."
+                        .to_owned(),
+                ],
+            )?;
+            Ok(plan
+                .confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?
+                .summary)
         }
         MakeCommand::MakeHook(args) => {
             let MakeHookArgs {
@@ -1609,13 +2107,27 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 force,
                 no_wire,
             } = *args;
-            Ok(create_hook(&MakeHookOptions {
-                name,
-                dir,
-                no_wire,
-                force,
-            })?
-            .summary)
+            let opts = resolve_hook_interactive(&mut prompter, name, dir, no_wire, force)?;
+            let pascal = to_pascal_case(&opts.name);
+            let snake = to_snake_case(&pascal);
+            let files = generate_hook_files(&opts)?;
+            let wire_item = WireItem::Hook {
+                mod_name: snake,
+                struct_name: pascal.clone(),
+            };
+            let plan = plan_from_generated(
+                format!("Create lifecycle hook `{pascal}`"),
+                &opts.dir,
+                &files,
+                Some((&opts.dir, &wire_item, opts.no_wire)),
+                &[
+                    "Return `Err(ApiError::...)` from `on_event` to abort a request at any stage."
+                        .to_owned(),
+                ],
+            )?;
+            Ok(plan
+                .confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?
+                .summary)
         }
         MakeCommand::MakeFilter(args) => {
             let MakeFilterArgs {
@@ -1625,14 +2137,20 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 dir,
                 force,
             } = *args;
-            Ok(create_filter(&MakeFilterOptions {
-                name,
-                param,
-                value_type,
-                dir,
-                force,
-            })?
-            .summary)
+            let opts =
+                resolve_filter_interactive(&mut prompter, name, param, value_type, dir, force)?;
+            let pascal = to_pascal_case(&opts.name);
+            let files = generate_filter_files(&opts)?;
+            let plan = plan_from_generated(
+                format!("Create custom filter `{pascal}`"),
+                &opts.dir,
+                &files,
+                None,
+                &["Register the filter on your resource collection operation.".to_owned()],
+            )?;
+            Ok(plan
+                .confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?
+                .summary)
         }
         MakeCommand::MakeTest(args) => {
             let MakeTestArgs {
@@ -1642,21 +2160,32 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 orm,
                 force,
             } = *args;
-            let discovered = ProjectContext::discover(dir.parent(), None).ok();
-            let crate_name = discovered
-                .as_ref()
-                .and_then(|p| p.package_name.clone())
-                .unwrap_or_else(|| "my_api".to_owned());
-            let use_orm = orm || discovered.is_some_and(|p| p.has_orm);
-            Ok(create_test(&MakeTestOptions {
+            let src_dir = dir
+                .parent()
+                .map_or_else(|| PathBuf::from("src"), |p| p.join("src"));
+            let (_, index) = discover_index_for_dir(&src_dir);
+            let opts = resolve_test_interactive(
+                &mut prompter,
+                &index,
                 resource,
-                crate_name,
+                None,
                 path,
                 dir,
-                orm: use_orm,
+                orm.then_some(true),
                 force,
-            })?
-            .summary)
+            )?;
+            let pascal = to_pascal_case(&opts.resource);
+            let files = generate_test_files(&opts)?;
+            let plan = plan_from_generated(
+                format!("Create integration test for `{pascal}`"),
+                &opts.dir,
+                &files,
+                None,
+                &["Run `cargo test` to execute the generated HTTP integration tests.".to_owned()],
+            )?;
+            Ok(plan
+                .confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?
+                .summary)
         }
         MakeCommand::MakeSeeder(args) => {
             let MakeSeederArgs {
@@ -1668,11 +2197,6 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 seeds_dir,
                 force,
             } = *args;
-            let format = match (sql, rust) {
-                (true, true) => SeederFormat::Both,
-                (false, true) => SeederFormat::Rust,
-                _ => SeederFormat::Sql,
-            };
             let project_dir = dir
                 .or_else(|| {
                     seeds_dir
@@ -1682,15 +2206,29 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 })
                 .or_else(|| ProjectContext::discover(None, None).ok().map(|p| p.root))
                 .unwrap_or_else(|| PathBuf::from("."));
-            Ok(create_seeder(&MakeSeederOptions {
+            let (_, index) = discover_index_for_dir(&project_dir.join("src"));
+            let opts = resolve_seeder_interactive(
+                &mut prompter,
+                &index,
                 name,
+                sql,
+                rust,
                 table,
-                format,
                 project_dir,
-                timestamp: None,
                 force,
-            })?
-            .summary)
+            )?;
+            let pascal = to_pascal_case(&opts.name);
+            let files = generate_seeder_files(&opts)?;
+            let plan = plan_from_generated(
+                format!("Create seeder `{pascal}`"),
+                &opts.project_dir,
+                &files,
+                None,
+                &["Run `veyrheim db:seed` to execute SQL seed scripts.".to_owned()],
+            )?;
+            Ok(plan
+                .confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?
+                .summary)
         }
         MakeCommand::MakeMigration(args) => {
             let MakeMigrationArgs {
@@ -1699,17 +2237,189 @@ fn dispatch_make(cmd: MakeCommand, no_interaction: bool) -> Result<String> {
                 project_dir,
                 package,
             } = *args;
+            let project = ProjectContext::discover(project_dir.as_deref(), package.as_deref()).ok();
+            let index = project
+                .as_ref()
+                .map_or_else(ProjectIndex::discover_cwd, ProjectIndex::from_project);
+            let resolved_name = resolve_migration_name_interactive(&mut prompter, &index, name)?;
             run_generate_migration(
-                &name,
+                &resolved_name,
                 dir.as_deref(),
                 project_dir.as_deref(),
                 package.as_deref(),
+                ctx.theme,
             )
         }
     }
 }
 
-async fn dispatch_db(cmd: DatabaseCommand) -> Result<String> {
+async fn run_resource_follow_up(
+    prompter: &mut dyn Prompter,
+    console: &Console,
+    pascal: &str,
+    src_dir: &Path,
+    has_orm: bool,
+    project: Option<&ProjectContext>,
+    ctx: ExecContext,
+) -> Result<String> {
+    let snake = to_snake_case(pascal);
+    let project_root = project
+        .map(|p| p.root.clone())
+        .or_else(|| src_dir.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let mut actions = vec![FollowUpAction::Done];
+    if has_orm {
+        if project.is_some_and(|p| p.database_url.is_some()) {
+            actions.push(FollowUpAction::RunMigrationsDiff);
+        } else {
+            actions.push(FollowUpAction::MakeMigration {
+                suggested_name: format!("create_{snake}s"),
+            });
+        }
+    }
+    let test_file = project_root.join("tests").join(format!("{snake}_http.rs"));
+    if !test_file.exists() {
+        actions.push(FollowUpAction::MakeTest {
+            resource: pascal.to_owned(),
+        });
+    }
+    if has_orm {
+        actions.push(FollowUpAction::MakeSeeder {
+            name: pascal.to_owned(),
+        });
+    }
+
+    let picked = prompt_follow_up(prompter, &actions)?;
+    execute_follow_up(
+        picked,
+        prompter,
+        console,
+        &project_root,
+        has_orm,
+        project,
+        ctx,
+    )
+    .await
+}
+
+async fn run_entity_follow_up(
+    prompter: &mut dyn Prompter,
+    console: &Console,
+    pascal: &str,
+    src_dir: &Path,
+    project: Option<&ProjectContext>,
+    ctx: ExecContext,
+) -> Result<String> {
+    let snake = to_snake_case(pascal);
+    let project_root = project
+        .map(|p| p.root.clone())
+        .or_else(|| src_dir.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let mut actions = vec![FollowUpAction::Done];
+    if project.is_some_and(|p| p.database_url.is_some()) {
+        actions.push(FollowUpAction::RunMigrationsDiff);
+    } else {
+        actions.push(FollowUpAction::MakeMigration {
+            suggested_name: format!("create_{snake}s"),
+        });
+    }
+    actions.push(FollowUpAction::MakeSeeder {
+        name: pascal.to_owned(),
+    });
+
+    let picked = prompt_follow_up(prompter, &actions)?;
+    execute_follow_up(picked, prompter, console, &project_root, true, project, ctx).await
+}
+
+async fn execute_follow_up(
+    action: FollowUpAction,
+    prompter: &mut dyn Prompter,
+    console: &Console,
+    project_root: &Path,
+    has_orm: bool,
+    project: Option<&ProjectContext>,
+    ctx: ExecContext,
+) -> Result<String> {
+    match action {
+        FollowUpAction::Done => Ok(String::new()),
+        FollowUpAction::RunMigrationsDiff => {
+            let Some(proj) = project else {
+                return Ok(
+                    console.render_warning("Could not locate Cargo project for `migrations:diff`.")
+                );
+            };
+            let url = resolve_database_url(None, Some(proj))?;
+            let spinner = Spinner::start("Diffing schema against database...", !ctx.no_interaction);
+            let res = Box::pin(generate_diff_migration_styled(
+                proj, &url, None, false, ctx.theme,
+            ))
+            .await;
+            spinner.finish_and_clear();
+            res
+        }
+        FollowUpAction::MakeMigration { suggested_name } => run_generate_migration(
+            &suggested_name,
+            None,
+            Some(project_root),
+            project.and_then(|p| p.package_name.as_deref()),
+            ctx.theme,
+        ),
+        FollowUpAction::MakeTest { resource } => {
+            let (_, index) = discover_index_for_dir(&project_root.join("src"));
+            let opts = resolve_test_interactive(
+                prompter,
+                &index,
+                Some(resource),
+                None,
+                None,
+                project_root.join("tests"),
+                Some(has_orm),
+                false,
+            )?;
+            let pascal = to_pascal_case(&opts.resource);
+            let files = generate_test_files(&opts)?;
+            let plan = plan_from_generated(
+                format!("Create integration test for `{pascal}`"),
+                &opts.dir,
+                &files,
+                None,
+                &["Run `cargo test` to execute the generated HTTP integration tests.".to_owned()],
+            )?;
+            Ok(plan
+                .confirm_and_apply(prompter, console, opts.force, ctx.yes)?
+                .summary)
+        }
+        FollowUpAction::MakeSeeder { name } => {
+            let (_, index) = discover_index_for_dir(&project_root.join("src"));
+            let opts = resolve_seeder_interactive(
+                prompter,
+                &index,
+                Some(name),
+                false,
+                false,
+                None,
+                project_root.to_path_buf(),
+                false,
+            )?;
+            let pascal = to_pascal_case(&opts.name);
+            let files = generate_seeder_files(&opts)?;
+            let plan = plan_from_generated(
+                format!("Create seeder `{pascal}`"),
+                &opts.project_dir,
+                &files,
+                None,
+                &["Run `veyrheim db:seed` to execute SQL seed scripts.".to_owned()],
+            )?;
+            Ok(plan
+                .confirm_and_apply(prompter, console, opts.force, ctx.yes)?
+                .summary)
+        }
+    }
+}
+
+async fn dispatch_db(cmd: DatabaseCommand, ctx: ExecContext) -> Result<String> {
     match cmd {
         DatabaseCommand::DbCreate { if_not_exists, db } => {
             let project = discover_optional_project(&db);
@@ -1729,7 +2439,7 @@ async fn dispatch_db(cmd: DatabaseCommand) -> Result<String> {
             let fmt = OutputFormat::parse(&format)?;
             let project = discover_optional_project(&db);
             let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
-            Box::pin(run_query(&url, &sql, fmt)).await
+            Box::pin(run_query_styled(&url, &sql, fmt, ctx.theme)).await
         }
         DatabaseCommand::DbSeed { dir, file, db } => {
             let project = discover_optional_project(&db);
@@ -1746,7 +2456,13 @@ async fn dispatch_db(cmd: DatabaseCommand) -> Result<String> {
             let project =
                 ProjectContext::discover(db.project_dir.as_deref(), db.package.as_deref())?;
             let url = resolve_database_url(db.database_url.as_deref(), Some(&project))?;
-            let (report, is_valid) = Box::pin(validate_schema(&project, &url, fmt)).await?;
+            let spinner = Spinner::start(
+                "Validating database schema...",
+                !ctx.no_interaction && fmt != OutputFormat::Json,
+            );
+            let res = Box::pin(validate_schema_styled(&project, &url, fmt, ctx.theme)).await;
+            spinner.finish_and_clear();
+            let (report, is_valid) = res?;
             if is_valid {
                 Ok(report)
             } else {
@@ -1756,19 +2472,29 @@ async fn dispatch_db(cmd: DatabaseCommand) -> Result<String> {
     }
 }
 
-async fn dispatch_migrations(cmd: MigrationsCommand) -> Result<String> {
+#[allow(clippy::too_many_lines)]
+async fn dispatch_migrations(cmd: MigrationsCommand, ctx: ExecContext) -> Result<String> {
     match cmd {
         MigrationsCommand::MigrationsGenerate {
             name,
             dir,
             project_dir,
             package,
-        } => run_generate_migration(
-            &name,
-            dir.as_deref(),
-            project_dir.as_deref(),
-            package.as_deref(),
-        ),
+        } => {
+            let mut prompter = ctx.prompter();
+            let project = ProjectContext::discover(project_dir.as_deref(), package.as_deref()).ok();
+            let index = project
+                .as_ref()
+                .map_or_else(ProjectIndex::discover_cwd, ProjectIndex::from_project);
+            let resolved_name = resolve_migration_name_interactive(&mut prompter, &index, name)?;
+            run_generate_migration(
+                &resolved_name,
+                dir.as_deref(),
+                project_dir.as_deref(),
+                package.as_deref(),
+                ctx.theme,
+            )
+        }
         MigrationsCommand::MigrationsDiff {
             name,
             dir,
@@ -1781,13 +2507,18 @@ async fn dispatch_migrations(cmd: MigrationsCommand) -> Result<String> {
                 project.migrations_dir = migrations_dir;
             }
             let url = resolve_database_url(db.database_url.as_deref(), Some(&project))?;
-            Box::pin(generate_diff_migration(
+            let spinner =
+                Spinner::start("Diffing entities against database...", !ctx.no_interaction);
+            let res = Box::pin(generate_diff_migration_styled(
                 &project,
                 &url,
                 name.as_deref(),
                 dry_run,
+                ctx.theme,
             ))
-            .await
+            .await;
+            spinner.finish_and_clear();
+            res
         }
         MigrationsCommand::MigrationsMigrate {
             dir,
@@ -1798,8 +2529,18 @@ async fn dispatch_migrations(cmd: MigrationsCommand) -> Result<String> {
             let project = discover_optional_project(&db);
             let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
             let migrations_dir = resolve_migrations_dir(dir.as_deref(), project.as_ref());
-            let report = Box::pin(migrate_up(&url, &migrations_dir, steps, dry_run)).await?;
-            Ok(format_migration_run_report("Applied", &report))
+            let spinner = Spinner::start(
+                if dry_run {
+                    "Previewing pending migrations..."
+                } else {
+                    "Applying pending migrations..."
+                },
+                !ctx.no_interaction,
+            );
+            let res = Box::pin(migrate_up(&url, &migrations_dir, steps, dry_run)).await;
+            spinner.finish_and_clear();
+            let report = res?;
+            Ok(format_migration_run_report("Applied", &report, ctx.theme))
         }
         MigrationsCommand::MigrationsRollback {
             dir,
@@ -1810,8 +2551,22 @@ async fn dispatch_migrations(cmd: MigrationsCommand) -> Result<String> {
             let project = discover_optional_project(&db);
             let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
             let migrations_dir = resolve_migrations_dir(dir.as_deref(), project.as_ref());
-            let report = Box::pin(migrate_down(&url, &migrations_dir, steps, dry_run)).await?;
-            Ok(format_migration_run_report("Rolled back", &report))
+            let spinner = Spinner::start(
+                if dry_run {
+                    "Previewing migration rollback..."
+                } else {
+                    "Rolling back migrations..."
+                },
+                !ctx.no_interaction,
+            );
+            let res = Box::pin(migrate_down(&url, &migrations_dir, steps, dry_run)).await;
+            spinner.finish_and_clear();
+            let report = res?;
+            Ok(format_migration_run_report(
+                "Rolled back",
+                &report,
+                ctx.theme,
+            ))
         }
         MigrationsCommand::MigrationsStatus { dir, format, db } => {
             let fmt = OutputFormat::parse(&format)?;
@@ -1819,7 +2574,7 @@ async fn dispatch_migrations(cmd: MigrationsCommand) -> Result<String> {
             let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
             let migrations_dir = resolve_migrations_dir(dir.as_deref(), project.as_ref());
             let report = Box::pin(migration_status(&url, &migrations_dir)).await?;
-            render_migration_status(&report, fmt)
+            render_migration_status_styled(&report, fmt, ctx.theme)
         }
         MigrationsCommand::MigrationsFresh {
             dir,
@@ -1840,13 +2595,17 @@ async fn dispatch_migrations(cmd: MigrationsCommand) -> Result<String> {
             } else {
                 None
             };
-            Box::pin(migrate_fresh(
+            let spinner =
+                Spinner::start("Rebuilding database from scratch...", !ctx.no_interaction);
+            let res = Box::pin(migrate_fresh(
                 &url,
                 &migrations_dir,
                 force,
                 effective_seeds.as_deref(),
             ))
-            .await
+            .await;
+            spinner.finish_and_clear();
+            res
         }
     }
 }
@@ -1857,11 +2616,12 @@ async fn run_generate_ts(
     client_name: String,
     types_only: bool,
     inspect: &InspectArgs,
+    ctx: ExecContext,
 ) -> Result<String> {
     let openapi = if let Some(src) = input {
         load_openapi_json(src).await?
     } else {
-        let inspected = introspect(inspect).await?;
+        let inspected = introspect(inspect, !ctx.no_interaction && output != "-").await?;
         inspected.manifest.openapi.ok_or_else(|| {
             anyhow::anyhow!(
                 "OpenAPI specification is not available on the inspected application; pass `--input <file-or-url>`"
@@ -1887,16 +2647,22 @@ async fn run_generate_ts(
     }
     fs::write(&out_path, &ts)
         .with_context(|| format!("write TypeScript output `{}`", out_path.display()))?;
-    Ok(format!(
+    Ok(ctx.console().render_success(&format!(
         "Generated TypeScript client and types at `{}` ({} bytes).",
         out_path.display(),
         ts.len()
-    ))
+    )))
 }
 
-async fn introspect(args: &InspectArgs) -> Result<InspectResult> {
+async fn introspect(args: &InspectArgs, spinner_enabled: bool) -> Result<InspectResult> {
     let project = ProjectContext::discover(args.project_dir.as_deref(), args.package.as_deref())?;
-    inspect_project(&project, &args.to_options()).await
+    let spinner = Spinner::start(
+        "Introspecting Veyrheim application...",
+        spinner_enabled && !args.static_only,
+    );
+    let res = inspect_project(&project, &args.to_options()).await;
+    spinner.finish_and_clear();
+    res
 }
 
 fn discover_optional_project(db: &DbArgs) -> Option<ProjectContext> {
@@ -1933,75 +2699,38 @@ fn run_generate_migration(
     dir: Option<&Path>,
     project_dir: Option<&Path>,
     package: Option<&str>,
+    theme: Theme,
 ) -> Result<String> {
     let project = ProjectContext::discover(project_dir, package).ok();
     let migrations_dir = resolve_migrations_dir(dir, project.as_ref());
     let path = generate_migration(&migrations_dir, name, None, None)?;
-    Ok(format!("Generated migration at `{}`.", path.display()))
+    Ok(Console::new(theme, false)
+        .render_success(&format!("Generated migration at `{}`.", path.display())))
 }
 
-fn parse_optional_fields(raw: Option<&str>) -> Result<Vec<FieldSpec>> {
-    match raw {
-        Some(csv) if !csv.trim().is_empty() => FieldSpec::parse_csv(csv),
-        _ => Ok(Vec::new()),
-    }
-}
-
-fn format_make_resource_summary(
-    pascal: &str,
-    snake: &str,
-    orm: bool,
-    written: &[PathBuf],
-    wire: Option<&crate::wiring::WireReport>,
-) -> String {
-    let files_list = written
-        .iter()
-        .map(|p| format!("  - {}", p.display()))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut out = format!(
-        "Generated `{pascal}` resource ({} files):\n{files_list}",
-        written.len()
-    );
-    if let Some(report) = wire
-        && !report.changes.is_empty()
-    {
-        let _ = write!(out, "\n\nUpdated `{}`:", report.file.display());
-        for change in &report.changes {
-            let _ = write!(out, "\n  - {change}");
-        }
-        return out;
-    }
-    let state_hint = if orm {
-        "  // Ensure `.state(db)` (DatabaseConnection) is registered on App".to_owned()
-    } else {
-        format!("  .state({snake}::store::{pascal}Store::default())")
-    };
-    let _ = write!(
-        out,
-        "\n\nWire it in `src/lib.rs`:\n  pub mod {snake};\n{state_hint}\n  .resource::<{snake}::{pascal}>()"
-    );
-    out
-}
-
-fn format_migration_run_report(verb: &str, report: &MigrationRunReport) -> String {
+fn format_migration_run_report(verb: &str, report: &MigrationRunReport, theme: Theme) -> String {
+    let console = Console::new(theme, false);
     if report.executed.is_empty() {
-        return "No migrations to run.".to_owned();
+        return console.render_note("No migrations to run.");
     }
     let mut out = if report.dry_run {
-        format!(
-            "Dry run — would process {} migration(s):",
+        console.render_note(&format!(
+            "Dry run: would process {} migration(s):",
             report.executed.len()
-        )
+        ))
     } else {
-        format!("{verb} {} migration(s):", report.executed.len())
+        console.render_success(&format!("{verb} {} migration(s):", report.executed.len()))
     };
     for name in &report.executed {
-        let _ = write!(out, "\n  - {name}");
+        let _ = writeln!(out, "  {} {}", theme.accent("▸"), theme.path(name));
     }
     if report.dry_run && !report.preview_sql.is_empty() {
         for (version, sql) in &report.preview_sql {
-            let _ = write!(out, "\n\n-- {version}\n{sql}");
+            let _ = writeln!(out, "\n{}", theme.heading(&format!("-- {version}")));
+            out.push_str(&theme.highlight_sql(sql));
+            if !sql.ends_with('\n') {
+                out.push('\n');
+            }
         }
     }
     out

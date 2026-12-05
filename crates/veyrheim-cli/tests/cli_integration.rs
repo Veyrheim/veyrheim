@@ -723,3 +723,217 @@ async fn cli_execute_db_and_migrations_end_to_end() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn bare_veyrheim_non_interactive_renders_grouped_command_list() {
+    let cli = Cli::try_parse_from(["veyrheim", "--no-interaction"]).expect("parse bare cli");
+    assert!(cli.command.is_none());
+    let out = execute(cli).await.expect("execute bare cli");
+    assert!(out.contains("General"));
+    assert!(out.contains("Make (Code Generation)"));
+    assert!(out.contains("route:list"));
+    assert!(out.contains("make:resource"));
+    assert!(out.contains("migrations:migrate"));
+}
+
+#[tokio::test]
+async fn color_flags_control_ansi_output_and_json_stays_plain() {
+    let colored_list = run_cli(&["list", "--color", "always"])
+        .await
+        .expect("colored list");
+    assert!(
+        colored_list.contains('\x1b'),
+        "expected ANSI escape codes with `--color always`"
+    );
+
+    let plain_list = run_cli(&["list", "--no-color"]).await.expect("plain list");
+    assert!(
+        !plain_list.contains('\x1b'),
+        "expected zero ANSI escapes with `--no-color`"
+    );
+
+    let bookstore = bookstore_dir();
+    let bookstore_str = bookstore.to_str().unwrap();
+    let about_json = run_cli(&[
+        "about",
+        "--format",
+        "json",
+        "--color",
+        "always",
+        "--static-only",
+        "--project-dir",
+        bookstore_str,
+    ])
+    .await
+    .expect("about json with color always");
+    assert!(
+        !about_json.contains('\x1b'),
+        "JSON output must never contain ANSI escape sequences"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&about_json).expect("valid json");
+    assert!(parsed.get("veyrheim").is_some());
+}
+
+#[tokio::test]
+async fn completions_dynamic_default_and_static_flag() {
+    let dynamic_zsh = run_cli(&["completions", "zsh"])
+        .await
+        .expect("dynamic zsh completions");
+    assert!(
+        dynamic_zsh.contains("#compdef veyrheim"),
+        "expected dynamic zsh completion registration to include `#compdef veyrheim`"
+    );
+    assert!(
+        dynamic_zsh.contains("_clap_dynamic_completer_veyrheim")
+            && dynamic_zsh.contains("COMPLETE=\"zsh\""),
+        "expected dynamic zsh completion registration to invoke `COMPLETE=\"zsh\"`, got:\n{dynamic_zsh}"
+    );
+
+    let static_zsh = run_cli(&["completions", "zsh", "--static"])
+        .await
+        .expect("static zsh completions");
+    assert!(
+        static_zsh.contains("#compdef veyrheim"),
+        "expected static zsh completion to include `#compdef veyrheim`"
+    );
+    assert!(
+        static_zsh.contains("make:resource"),
+        "expected static zsh completion to enumerate subcommands"
+    );
+}
+
+#[tokio::test]
+async fn make_resource_updates_existing_orm_slice_in_place() {
+    let tmp = unique_temp_dir("update-resource");
+    let src_dir = tmp.join("src");
+    let src_str = src_dir.to_str().unwrap();
+    fs::create_dir_all(&src_dir).expect("create src dir");
+
+    run_cli(&[
+        "make:resource",
+        "Product",
+        "--dir",
+        src_str,
+        "--orm",
+        "--fields",
+        "title:String,price_cents:i32",
+    ])
+    .await
+    .expect("initial make:resource");
+
+    let update_out = run_cli(&[
+        "make:resource",
+        "Product",
+        "--dir",
+        src_str,
+        "--fields",
+        "sku:String,rating:Option<i32>",
+    ])
+    .await
+    .expect("update make:resource");
+    assert!(
+        update_out.contains("Update resource") || update_out.contains("MODIFY"),
+        "expected update summary, got:\n{update_out}"
+    );
+
+    let files = [
+        src_dir.join("product/mod.rs"),
+        src_dir.join("product/entity/mod.rs"),
+        src_dir.join("product/mapper/mod.rs"),
+        src_dir.join("product/processor/create.rs"),
+    ];
+    for file in &files {
+        let contents = fs::read_to_string(file).expect("read updated file");
+        assert!(
+            contents.contains("sku"),
+            "expected `sku` in `{}`:\n{contents}",
+            file.display()
+        );
+        assert!(
+            contents.contains("rating"),
+            "expected `rating` in `{}`:\n{contents}",
+            file.display()
+        );
+        syn::parse_file(&contents).unwrap_or_else(|e| {
+            panic!("updated `{}` must parse as valid Rust: {e}", file.display())
+        });
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
+    use veyrheim_cli::prompt::NonInteractivePrompter;
+    use veyrheim_cli::{Theme, rewrite_argv};
+
+    let bookstore = bookstore_dir();
+    let bookstore_str = bookstore.to_str().unwrap();
+    let mut non_int = NonInteractivePrompter;
+
+    // `r:l` -> `route:list`
+    let route_argv = rewrite_argv(
+        vec![
+            "veyrheim".to_owned(),
+            "-n".to_owned(),
+            "r:l".to_owned(),
+            "--static-only".to_owned(),
+            "--project-dir".to_owned(),
+            bookstore_str.to_owned(),
+        ],
+        &mut non_int,
+        Theme::plain(),
+    )
+    .expect("rewrite r:l");
+    assert_eq!(route_argv[2], "route:list");
+    let route_cli = Cli::try_parse_from(&route_argv).expect("parse rewritten route:list");
+    let route_out = execute(route_cli).await.expect("execute route:list");
+    assert!(route_out.contains("/api/books"));
+
+    // `ma:r` -> `make:resource`
+    let tmp = unique_temp_dir("abbrev-make");
+    let src_dir = tmp.join("src");
+    let make_argv = rewrite_argv(
+        vec![
+            "veyrheim".to_owned(),
+            "-n".to_owned(),
+            "ma:r".to_owned(),
+            "Gadget".to_owned(),
+            "--dir".to_owned(),
+            src_dir.to_str().unwrap().to_owned(),
+            "--fields".to_owned(),
+            "label:String".to_owned(),
+        ],
+        &mut non_int,
+        Theme::plain(),
+    )
+    .expect("rewrite ma:r");
+    assert_eq!(make_argv[2], "make:resource");
+    let make_cli = Cli::try_parse_from(&make_argv).expect("parse rewritten make:resource");
+    execute(make_cli).await.expect("execute make:resource");
+    assert!(src_dir.join("gadget/mod.rs").exists());
+
+    // `db:s:v` -> `db:schema:validate`
+    let val_argv = rewrite_argv(
+        vec![
+            "veyrheim".to_owned(),
+            "-n".to_owned(),
+            "db:s:v".to_owned(),
+            "--project-dir".to_owned(),
+            bookstore_str.to_owned(),
+            "--database-url".to_owned(),
+            "sqlite::memory:".to_owned(),
+        ],
+        &mut non_int,
+        Theme::plain(),
+    )
+    .expect("rewrite db:s:v");
+    assert_eq!(val_argv[2], "db:schema:validate");
+    let val_cli = Cli::try_parse_from(&val_argv).expect("parse rewritten db:schema:validate");
+    let val_err = execute(val_cli)
+        .await
+        .expect_err("in-memory db should report missing tables");
+    assert!(val_err.to_string().contains("missing_table"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
