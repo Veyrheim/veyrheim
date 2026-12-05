@@ -1,25 +1,27 @@
-# Filters, Relations, Validation & Subresources
+---
+title: Filters, Relations, Validation & Subresources
+description: Typed filters, exhaustive Filterable column enums, Iri and Embedded relations, subresources, garde validation, and pagination modes.
+---
 
-Phase 2 adds Veyrheim's full data-query, relation, validation, and pagination layer while keeping
-API resources completely free of database or mapping attributes.
+Veyrheim's data-query, relation, validation, and pagination layer keeps API resources completely
+free of database or object-mapper attributes while preserving full compile-time safety.
 
 ## 1. Typed Filters & Exhaustive `{Resource}Filterable` Mapping
 
 Declare filters and sortable fields on resource properties (plus `related_filter(...)` for joined
 paths and `custom_filter(...)` for `CustomFilter` implementations):
 
-```rust,ignore
+```rust title="src/book/mod.rs"
 #[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
 #[garde(allow_unvalidated)]
 #[api(
     short_name = "Book",
-    path = "/books",
+    path = "/api/books",
     property_filter,
     order(title = "asc"),
     related_filter(path = "author.name", kind = "search", strategy = "partial", case_insensitive),
     operations(
         get_collection(provider = BookCollectionProvider),
-        // ...
     ),
 )]
 pub struct Book {
@@ -42,7 +44,7 @@ pub struct Book {
 `#[derive(ApiResource)]` generates `BookFilterable` and `BookFilters`. Inside your SeaORM
 provider, map `BookFilterable` with an **exhaustive `match`**:
 
-```rust,ignore
+```rust title="src/book/mapper/mod.rs"
 fn book_column(prop: BookFilterable) -> SimpleExpr {
     match prop {
         BookFilterable::Title => entity::book::Column::Title.into_simple_expr(),
@@ -55,15 +57,18 @@ fn book_column(prop: BookFilterable) -> SimpleExpr {
 }
 ```
 
-Adding a new filterable/sortable field on `Book` produces a compile error in `book_column` until
-you explicitly map it. Invalid query values (`?price[between]=bad`, `?order[id]=asc`, etc.) fail
+<Callout title="Compile-time column coverage">
+Adding a new filterable or sortable field on `Book` produces a Rust compiler error in `book_column`
+until you explicitly map it. Invalid query values (`?price[between]=bad`, `?order[id]=asc`) fail
 with `400 Bad Request` as a `hydra:Error` **before** your provider is called.
+</Callout>
 
 ## 2. Relations: `Iri<T>` and `Embedded<T>`
 
-- **`Iri<T>`** serializes as `"/authors/<uuid-v7>"` and route-validates incoming write payloads
-  (`400` on malformed or foreign IRIs such as `"/books/<uuid>"`). Verify database existence inside
-  processors via `veyrheim::seaorm::ensure_iri_exists` (returning `422 ConstraintViolation`).
+- **`Iri<T>`** serializes as `"/api/authors/<uuid-v7>"` and route-validates incoming write
+  payloads (`400` on malformed or foreign IRIs such as `"/api/books/<uuid>"`). Verify database
+  existence explicitly inside processors via `veyrheim::seaorm::ensure_iri_exists` (returning
+  `422 ConstraintViolation`).
 - **`Embedded<T>`** lets providers choose between `Embedded::loaded(resource)` (serialized inline)
   and `Embedded::reference(iri)` (serialized as an IRI string). Set `#[api(max_depth = 1)]` to
   automatically compact deeper nested resources into their `@id` IRI strings.
@@ -72,10 +77,10 @@ with `400 Bad Request` as a `hydra:Error` **before** your provider is called.
 
 Declare subresource routes with strongly typed `uri_variables(...)`:
 
-```rust,ignore
+```rust
 subresource(
     name = "author_books",
-    path = "/authors/{author_id}/books",
+    path = "/api/authors/{author_id}/books",
     uri_variables(author_id: Uuid),
     provider = AuthorBooksCollectionProvider,
 )
@@ -99,8 +104,8 @@ operations, and `veyrheim::when_group("create", rule)` for per-operation validat
   OpenAPI schemas, and validation `propertyPath` consistently.
 - `#[api(groups(read = ["book:list", "book:detail"], write = ["book:write"]))]` +
   `normalization_groups = [...]` generates typed per-operation DTOs.
-- `put(provider = ..., processor = ...)` replaces all writable fields while preserving non-writable
-  fields from `previous_data`.
+- `put(provider = ..., processor = ...)` replaces all writable fields while preserving
+  non-writable fields from `previous_data`.
 - Enable `pagination(client_partial = true, cursor = true)` to support `?partial=true` (no
   `COUNT(*)`) and `?cursor=<token>` keyset pagination alongside standard numbered pagination,
   complete with query-preserving `hydra:view` and `hydra:search` (`hydra:IriTemplate`).

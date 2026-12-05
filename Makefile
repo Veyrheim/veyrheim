@@ -13,7 +13,7 @@ PROD_LOG ?= bookstore=info,warn
         build-bookstore run-bookstore-prod \
         test test-all test-no-default test-doc test-bookstore insta-review bench bench-quick \
         fmt fmt-check clippy check build msrv ci \
-        doc doc-open book book-serve \
+        doc doc-open docs-install docs-dev docs-build docs-check \
         clean
 
 help: ## Show available make targets grouped by category
@@ -171,14 +171,21 @@ doc: ## Build workspace rustdoc with warnings denied
 doc-open: ## Build and open workspace rustdoc in browser
 	RUSTDOCFLAGS="$(RUSTDOCFLAGS_STRICT)" $(CARGO) doc --workspace --all-features --no-deps --open
 
-book: ## Build the mdBook user guide (requires mdbook)
-	mdbook build docs/guide
+docs-install: ## Install Fumadocs documentation site dependencies (pnpm)
+	pnpm --dir docs/site install
 
-book-serve: ## Serve the mdBook user guide locally with live reload
-	mdbook serve docs/guide --open
+docs-dev: ## Start the Fumadocs documentation dev server (http://localhost:3000)
+	pnpm --dir docs/site dev
+
+docs-build: ## Build the static Fumadocs documentation site into docs/site/out
+	pnpm --dir docs/site run build
+
+docs-check: ## Type-check and build the Fumadocs documentation site
+	pnpm --dir docs/site run types:check
+	pnpm --dir docs/site run build
 
 ##@ Maintenance
 
-clean: ## Remove build artifacts and generated mdBook output
+clean: ## Remove build artifacts and generated documentation output
 	$(CARGO) clean
-	rm -rf docs/guide/book
+	rm -rf docs/site/.next docs/site/.source docs/site/out

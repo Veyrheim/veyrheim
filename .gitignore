@@ -1,5 +1,8 @@
 /target
-/docs/guide/book
+/docs/site/node_modules
+/docs/site/.next
+/docs/site/.source
+/docs/site/out
 **/*.rs.bk
 *.swp
 .DS_Store

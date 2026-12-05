@@ -1,0 +1,9 @@
+{
+  "title": "Tooling & Performance",
+  "defaultOpen": true,
+  "pages": [
+    "testing",
+    "cli-and-codegen",
+    "benchmarks"
+  ]
+}

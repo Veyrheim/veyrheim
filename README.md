@@ -122,7 +122,7 @@ veyrheim/
 │   └── bookstore/          # End-to-end reference API (SeaORM + non-SQL FeaturedQuote + JWT + Mercure + caching)
 ├── docs/
 │   ├── adr/                # Architecture Decision Records (ADRs 0001–0006)
-│   └── guide/              # Complete 9-chapter mdBook user guide
+│   └── site/               # Fumadocs documentation site (Next.js + MDX static export)
 └── PARITY.md               # API Platform v4.2+ feature parity matrix
 ```
 
@@ -136,7 +136,7 @@ veyrheim/
   - [ADR 0005 — Phase 4 Extensibility & Security Architecture](docs/adr/0005-phase4-extensibility-and-security.md)
   - [ADR 0006 — Phase 5 Real-Time Mercure Publishing & HTTP Caching Architecture](docs/adr/0006-phase5-mercure-and-caching.md)
 - [Feature Parity Matrix (`PARITY.md`)](PARITY.md)
-- [User Guide (`docs/guide/`)](docs/guide/src/SUMMARY.md)
+- [Framework Documentation (`docs/site/`, Fumadocs)](docs/site/content/docs/index.mdx)
 
 ## Delivery Roadmap
 
@@ -146,15 +146,16 @@ veyrheim/
 - **Phase 3 (done):** Hydra Entrypoint (`/`), standalone `/contexts/{ShortName}` + `/contexts/{Entrypoint,Error,ConstraintViolation}`, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, operation overrides (`status`, `deprecated`, `sunset`), enriched OpenAPI 3.1 (Hydra view/search/violation schemas, examples, security schemes), JSON Schema Draft 2020-12 export (`/schemas/{ShortName}.json`), built-in ReDoc & Scalar UIs, plus `#[provider]` / `#[processor]` impl macros with `App::state(...)` startup DI.
 - **Phase 4 (done):** Compile-time security expressions & typed guards (`security`, `security_post_denormalize`, property-level security), `SecurityVoter`, pluggable `Authenticator` + HS256 JWT example, `LifecycleHook` stages (`PreRead`..`PostProcess`), `App::decorate_*` provider/processor decoration, resource-level `provider`/`processor` shorthand, custom operations & per-operation `input`/`output` DTOs, zero-config enum resources, non-SQL provider example, async `messenger` dispatch (`202 Accepted`), and opt-in `inventory` auto-discovery.
 - **Phase 5 (done):** Mercure real-time JSON-LD publishing (`veyrheim-mercure`, `#[api(mercure)]`, `HttpMercurePublisher`, `InMemoryMercurePublisher`, `Link: <hub>; rel="mercure"`), HTTP caching (`veyrheim-cache`, `#[api(cache(...))]`, strong SHA-256 `ETag`, `If-None-Match` -> `304 Not Modified`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`), and IRI/tag cache invalidation (`CachePurger`, `VarnishBanPurger`, `InMemoryCachePurger`).
-- **Phase 6 (done):** `veyrheim-test` (`TestClient`, JSON-LD/Hydra/JSON Schema Draft 2020-12 assertions, `InMemoryStore` & `StaticFixtureProvider`), `veyrheim-cli` (`veyrheim new`, `veyrheim make:resource`, `veyrheim generate:ts`), complete 9-chapter mdBook user guide, and Criterion Axum baseline benchmarks (`make bench`).
+- **Phase 6 (done):** `veyrheim-test` (`TestClient`, JSON-LD/Hydra/JSON Schema Draft 2020-12 assertions, `InMemoryStore` & `StaticFixtureProvider`), `veyrheim-cli` (`veyrheim new`, `veyrheim make:resource`, `veyrheim generate:ts`), Fumadocs documentation site (`docs/site/`), and Criterion Axum baseline benchmarks (`make bench`).
 
 ## Development
 
 Requires **Rust 1.94+** (Edition 2024). Run `make help` for all development, production, testing, benchmarking, and documentation targets:
 
 ```bash
-make dev                  # Start seeded bookstore dev server and open Swagger UI
+make dev                  # Start seeded bookstore dev server and open landing page
 make run-bookstore-prod   # Build & run optimized release bookstore binary
+make docs-dev             # Run the Fumadocs documentation site locally
 make bench-quick          # Run Criterion benchmarks vs raw Axum
 make ci                   # fmt-check, clippy (-D warnings), test (--all-features & --no-default-features), strict rustdoc
 ```

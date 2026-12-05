@@ -1,4 +1,7 @@
-# Performance & Axum Baseline Benchmarks
+---
+title: Performance & Axum Baseline Benchmarks
+description: Criterion microbenchmarks comparing Veyrheim against hand-written Axum handlers on identical JSON-LD workloads.
+---
 
 Veyrheim generates static resource metadata, typed DTOs, and handler pipelines at compile time so
 runtime request overhead remains close to hand-written Axum handlers.
@@ -47,14 +50,8 @@ Measured with `make bench-quick` (`rustc 1.100.1`, release/bench profile, Apple 
 | `get_collection_30` (`GET /items?page=1&itemsPerPage=30`) | `22.05 µs` | `21.72 µs` | `-0.33 µs` |
 | `post_create` (`POST /items` + `garde` validation) | `2.42 µs` | `3.08 µs` | `+0.66 µs` |
 
-Takeaways:
-
-- Single-item reads and validated writes add **under 1 microsecond** of framework overhead over raw
-  Axum while delivering strict content negotiation, `garde` validation, Hydra `Link` headers,
-  lifecycle/security pipelines, and RFC 9457 Hydra errors.
-- On 30-item collections, Veyrheim's typed DTO serialization matches or slightly outperforms
-  hand-written `serde_json::json!` map construction even while emitting full `hydra:view` and
-  `hydra:search` metadata.
-- For production deployments of the reference bookstore example, use `make build-bookstore` and
-  `make run-bookstore-prod` (optimized with thin LTO, single codegen unit, symbol stripping, and
-  `RUST_LOG=bookstore=info,warn`).
+<Callout title="Production release builds">
+For production deployments of the reference bookstore example, run `make build-bookstore` and
+`make run-bookstore-prod` (built with thin LTO, single codegen unit, stripped symbols, and
+`RUST_LOG=bookstore=info,warn`).
+</Callout>

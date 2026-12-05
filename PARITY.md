@@ -141,7 +141,7 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 | CLI project scaffolding (`veyrheim new`) | API Platform distribution installer | done | `veyrheim-cli` | [cli_integration.rs](crates/veyrheim-cli/tests/cli_integration.rs) | Phase 6; Edition 2024 in-memory & `--seaorm` SQLite templates with `veyrheim-test` suite |
 | CLI resource + provider/processor generator (`veyrheim make:resource`) | MakerBundle | done | `veyrheim-cli` | [cli_integration.rs](crates/veyrheim-cli/tests/cli_integration.rs) | Phase 6; vertical per-resource slice with optional `--seaorm` entity/mapper/`Filterable` skeleton |
 | TypeScript type & client generation from OpenAPI | API Platform Client Generator | done | `veyrheim-cli` | [cli_integration.rs](crates/veyrheim-cli/tests/cli_integration.rs), [article_ts_client.snap](crates/veyrheim-cli/tests/snapshots/cli_integration__article_ts_client.snap) | Phase 6; `veyrheim generate:ts` from file or live `/docs.json` URL with typed JSON-LD/Merge Patch `fetch` client |
-| mdBook user guide & benchmark suite vs hand-written Axum | API Platform docs | done | `docs/guide`, `veyrheim-axum` | [vs_raw_axum.rs](crates/veyrheim-axum/benches/vs_raw_axum.rs), [SUMMARY.md](docs/guide/src/SUMMARY.md) | Phase 6; complete 9-chapter mdBook guide + Criterion benchmark suite (`make bench` / `make bench-quick`) |
+| Framework documentation site (Fumadocs) & benchmark suite vs hand-written Axum | API Platform docs | done | `docs/site`, `veyrheim-axum` | [vs_raw_axum.rs](crates/veyrheim-axum/benches/vs_raw_axum.rs), [index.mdx](docs/site/content/docs/index.mdx) | Phase 6; Next.js + Fumadocs MDX static docs site with Orama search & `llms.txt` + Criterion benchmark suite (`make docs-build`, `make bench`) |
 
 ---
 

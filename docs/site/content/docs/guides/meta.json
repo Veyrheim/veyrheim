@@ -1,0 +1,10 @@
+{
+  "title": "Core Guides",
+  "defaultOpen": true,
+  "pages": [
+    "data-layer",
+    "hydra-and-docs",
+    "extensibility-and-security",
+    "realtime-and-caching"
+  ]
+}

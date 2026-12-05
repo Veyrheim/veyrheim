@@ -1,0 +1,45 @@
+---
+title: Workspace Overview & Design Principles
+description: Modular Cargo workspace boundaries separating core contracts, macros, serialization, HTTP transport, persistence helpers, and tooling.
+---
+
+Veyrheim is structured as a modular Cargo workspace (Rust Edition 2024, MSRV 1.94) so the core
+domain contracts and macro metadata remain completely independent of HTTP servers and database
+libraries.
+
+## Crate Overview
+
+| Crate | Responsibility |
+| --- | --- |
+| `veyrheim` | Facade crate re-exporting sub-crates behind Cargo feature flags |
+| `veyrheim-core` | Metadata types, `ItemProvider`, `CollectionProvider`, `Processor`, typed contexts, `Page<R>`, `Iri<T>`, `Embedded<T>`, security expressions & voters, lifecycle hooks, errors, filters (no Axum, no SeaORM) |
+| `veyrheim-macros` | `#[derive(ApiResource)]`, `#[provider(...)]`, and `#[processor(...)]` proc macros with spanned compile errors |
+| `veyrheim-jsonld` | JSON-LD / Hydra serialization, `@context`, collections, views, search, entrypoint, Hydra docs |
+| `veyrheim-openapi` | OpenAPI 3.1 + JSON Schema Draft 2020-12 generation (`utoipa`) |
+| `veyrheim-axum` | Axum router, `App::prefix`, request pipelines, content negotiation, startup DI registry, decorators, Criterion benchmarks |
+| `veyrheim-seaorm` | Reusable SeaORM helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`, error conversion) |
+| `veyrheim-mercure` | Mercure real-time JSON-LD publishing (`Processor` decorator, HS256 JWT, `HttpMercurePublisher`, `InMemoryMercurePublisher`) |
+| `veyrheim-cache` | HTTP caching (SHA-256 `ETag`, `304`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`) and IRI invalidation (`VarnishBanPurger`, `InMemoryCachePurger`) |
+| `veyrheim-test` | In-process `TestClient`, JSON-LD / Hydra / JSON Schema assertions, `InMemoryStore` and `StaticFixtureProvider` fakes |
+| `veyrheim-cli` | Scaffolding (`veyrheim new`, `veyrheim make:resource`) and OpenAPI 3.1 TypeScript SDK generation (`veyrheim generate:ts`) |
+
+## Reference Example Layout (`examples/bookstore`)
+
+The reference bookstore organizes each resource as a **vertical slice** keeping the pure API
+contract at the root (`mod.rs`) and persistence/state logic in dedicated subfolders:
+
+```text
+examples/bookstore/src/
+├── author/
+│   ├── mod.rs           # Pure #[derive(ApiResource)] contract
+│   ├── entity/mod.rs    # SeaORM model
+│   ├── mapper/mod.rs    # Exhaustive AuthorFilterable -> Column + Model -> Author
+│   ├── provider/        # item.rs, collection.rs
+│   └── processor/       # create.rs, update.rs, delete.rs
+├── book/                # Same vertical slice + subresource + custom discount op
+├── review/              # camelCase + Embedded<Book> + subresource
+├── status/mod.rs        # Zero-config read-only enum resource
+├── quote/               # Non-SQL in-memory provider + property-level security
+├── auth/mod.rs          # HS256 JWT Authenticator + TracingLifecycleHook
+└── landing.rs           # Editorial HTML landing page at GET / alongside /api
+```

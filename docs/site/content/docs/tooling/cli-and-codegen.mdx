@@ -1,4 +1,7 @@
-# CLI Scaffolding & TypeScript Code Generation
+---
+title: CLI Scaffolding & TypeScript Code Generation
+description: Scaffold projects with veyrheim new, generate vertical resource slices with make:resource, and emit TypeScript SDKs with generate:ts.
+---
 
 The `veyrheim-cli` crate provides the `veyrheim` binary for scaffolding projects, generating
 vertical resource slices, and producing strict TypeScript SDKs from OpenAPI 3.1 specifications.
@@ -73,13 +76,13 @@ src/article/
 ## `veyrheim generate:ts` — TypeScript Types & JSON-LD Client
 
 Reads an OpenAPI 3.1 JSON document from a local file **or** directly from a live Veyrheim server
-URL (for example `http://127.0.0.1:3000/docs.json`) and emits strict TypeScript interfaces plus a
-typed `fetch`-based JSON-LD / Hydra client:
+URL (for example `http://127.0.0.1:3000/api/docs.json`) and emits strict TypeScript interfaces plus
+a typed `fetch`-based JSON-LD / Hydra client:
 
 ```bash
 # Generate directly from a running bookstore dev server
 veyrheim generate:ts \
-  --input http://127.0.0.1:3000/docs.json \
+  --input http://127.0.0.1:3000/api/docs.json \
   --output frontend/src/api/bookstore.ts \
   --client-name BookstoreClient
 
@@ -99,8 +102,9 @@ What the generated TypeScript SDK handles automatically:
 - OpenAPI 3.1 nullable unions (`string | null`), typed write/patch DTOs, and query parameter
   interfaces (including bracket filters like `"order[title]"` and array sparse fieldsets like
   `"properties[]"`).
-- Strict content negotiation headers: `Accept: application/ld+json`, `Content-Type: application/ld+json`
-  on `POST`/`PUT`, and `Content-Type: application/merge-patch+json` on `PATCH`.
+- Strict content negotiation headers: `Accept: application/ld+json`,
+  `Content-Type: application/ld+json` on `POST`/`PUT`, and
+  `Content-Type: application/merge-patch+json` on `PATCH`.
 - Typed `VeyrheimApiError` carrying `status`, `problem?: HydraError | HydraConstraintViolation`,
   and the raw `Response`.
 - `@deprecated` JSDoc annotations preserved from operation overrides.
