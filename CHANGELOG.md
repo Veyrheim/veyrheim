@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [cli-v0.2.0] - 2026-12-05
+
 ### CLI
 - Added Symfony-style console UX with Veyrheim brand theming, categorized command output on bare `veyrheim` and `--help`, colon-segment and namespace prefix resolution, project-aware dynamic shell completions, interactive `inquire` wizards, AST-based in-place resource and entity updaters, and staged diff previews.
 - Enforced time-ordered UUID v7 primary keys (`id: Uuid`) across `make:resource` and `make:entity`, removing `--id-type`.
