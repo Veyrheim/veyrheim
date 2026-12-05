@@ -1,0 +1,45 @@
+---
+source: crates/veyrheim-jsonld/tests/snapshots.rs
+expression: doc
+---
+{
+  "@context": "/contexts/Book",
+  "@id": "/books",
+  "@type": "hydra:Collection",
+  "hydra:member": [
+    {
+      "@id": "/books/1",
+      "@type": "https://schema.org/Book",
+      "id": 1,
+      "price_cents": 1999,
+      "title": "Dune"
+    }
+  ],
+  "hydra:search": {
+    "@type": "hydra:IriTemplate",
+    "hydra:mapping": [
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "title",
+        "required": false,
+        "variable": "title"
+      },
+      {
+        "@type": "hydra:IriTemplateMapping",
+        "property": "title",
+        "required": false,
+        "variable": "order[title]"
+      }
+    ],
+    "hydra:template": "/books{?title,order[title]}",
+    "hydra:variableRepresentation": "hydra:BasicRepresentation"
+  },
+  "hydra:totalItems": 2,
+  "hydra:view": {
+    "@id": "/books?title=Dune&itemsPerPage=1&order[title]=asc&page=1",
+    "@type": "hydra:PartialCollectionView",
+    "hydra:first": "/books?title=Dune&itemsPerPage=1&order[title]=asc&page=1",
+    "hydra:last": "/books?title=Dune&itemsPerPage=1&order[title]=asc&page=2",
+    "hydra:next": "/books?title=Dune&itemsPerPage=1&order[title]=asc&page=2"
+  }
+}

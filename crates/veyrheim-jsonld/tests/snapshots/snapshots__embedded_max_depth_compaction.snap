@@ -1,0 +1,18 @@
+---
+source: crates/veyrheim-jsonld/tests/snapshots.rs
+expression: doc
+---
+{
+  "@context": "/contexts/Author",
+  "@id": "/authors/1",
+  "@type": "https://schema.org/Person",
+  "id": 1,
+  "mentor": {
+    "@id": "/authors/2",
+    "@type": "https://schema.org/Person",
+    "id": 2,
+    "mentor": "/authors/3",
+    "name": "Direct Mentor"
+  },
+  "name": "Apprentice"
+}

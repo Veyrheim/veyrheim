@@ -1,11 +1,93 @@
-//! Snapshot tests for JSON-LD items, `hydra:Collection`, `hydra:Error`, and `ConstraintViolation`.
+//! Snapshot tests for JSON-LD items, `hydra:Collection`, `hydra:search`, `hydra:view`,
+//! `hydra:Error`, `ConstraintViolation`, sparse fieldsets, and `Embedded<T>` `max_depth`.
 
 use serde::{Deserialize, Serialize};
 use veyrheim_core::{
-    ApiError, ApiResource, ConstraintViolation, Page, PaginationConfig, PropertyMetadata,
-    PropertyType, ResourceMetadata, SingleId,
+    ApiError, ApiResource, ConstraintViolation, Embedded, FilterKind, FilterMetadata, NoFilterable,
+    NoFilters, Page, PaginationConfig, PropertyMetadata, PropertyType, QueryParams, RelationKind,
+    ResourceMetadata, SearchStrategy, SingleId, ValidateResource,
 };
-use veyrheim_jsonld::{ContextMode, serialize_collection, serialize_error, serialize_item};
+use veyrheim_jsonld::{
+    ContextMode, SerializeOptions, serialize_collection, serialize_collection_with_options,
+    serialize_error, serialize_item, serialize_item_with_options,
+};
+
+#[derive(Clone, Debug)]
+struct SampleAuthor {
+    id: i32,
+    name: String,
+    mentor: Option<Embedded<SampleAuthor>>,
+}
+
+#[derive(Serialize)]
+struct SampleAuthorRead {
+    id: i32,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mentor: Option<Embedded<SampleAuthor>>,
+}
+
+#[derive(Deserialize)]
+struct SampleAuthorWrite {
+    name: String,
+}
+
+impl ValidateResource for SampleAuthor {}
+
+impl ApiResource for SampleAuthor {
+    type Id = i32;
+    type UriVariables = SingleId<i32>;
+    type Filterable = NoFilterable;
+    type Filters = NoFilters;
+    type ReadDto = SampleAuthorRead;
+    type WriteDto = SampleAuthorWrite;
+    type PatchDto = SampleAuthorWrite;
+
+    const METADATA: &'static ResourceMetadata = &ResourceMetadata {
+        short_name: "Author",
+        rust_type_name: "SampleAuthor",
+        base_path: "/authors",
+        jsonld_types: &["https://schema.org/Person"],
+        description: None,
+        properties: &[],
+        operations: &[],
+        pagination: PaginationConfig::DEFAULT,
+        filters: &[],
+        default_order: &[],
+        property_filter_enabled: false,
+        max_depth: Some(1),
+    };
+
+    fn id(&self) -> &Self::Id {
+        &self.id
+    }
+
+    fn to_read_dto(&self) -> Self::ReadDto {
+        SampleAuthorRead {
+            id: self.id,
+            name: self.name.clone(),
+            mentor: self.mentor.clone(),
+        }
+    }
+
+    fn from_write_dto(dto: Self::WriteDto) -> Result<Self, ApiError> {
+        Ok(Self {
+            id: 0,
+            name: dto.name,
+            mentor: None,
+        })
+    }
+
+    fn apply_write_dto(&mut self, dto: Self::WriteDto) -> Result<(), ApiError> {
+        self.name = dto.name;
+        Ok(())
+    }
+
+    fn apply_patch_dto(&mut self, dto: Self::PatchDto) -> Result<(), ApiError> {
+        self.name = dto.name;
+        Ok(())
+    }
+}
 
 #[derive(Clone, Debug)]
 struct SampleBook {
@@ -27,9 +109,13 @@ struct SampleBookWrite {
     price_cents: i32,
 }
 
+impl ValidateResource for SampleBook {}
+
 impl ApiResource for SampleBook {
     type Id = i32;
     type UriVariables = SingleId<i32>;
+    type Filterable = NoFilterable;
+    type Filters = NoFilters;
     type ReadDto = SampleBookRead;
     type WriteDto = SampleBookWrite;
     type PatchDto = SampleBookWrite;
@@ -52,6 +138,10 @@ impl ApiResource for SampleBook {
                 identifier: true,
                 required: false,
                 nullable: false,
+                sortable: false,
+                relation: RelationKind::None,
+                read_groups: &[],
+                write_groups: &[],
             },
             PropertyMetadata {
                 name: "title",
@@ -64,6 +154,10 @@ impl ApiResource for SampleBook {
                 identifier: false,
                 required: true,
                 nullable: false,
+                sortable: true,
+                relation: RelationKind::None,
+                read_groups: &[],
+                write_groups: &[],
             },
             PropertyMetadata {
                 name: "price_cents",
@@ -76,10 +170,18 @@ impl ApiResource for SampleBook {
                 identifier: false,
                 required: true,
                 nullable: false,
+                sortable: false,
+                relation: RelationKind::None,
+                read_groups: &[],
+                write_groups: &[],
             },
         ],
         operations: &[],
         pagination: PaginationConfig::DEFAULT,
+        filters: &[],
+        default_order: &[],
+        property_filter_enabled: true,
+        max_depth: None,
     };
 
     fn id(&self) -> &Self::Id {
@@ -102,10 +204,72 @@ impl ApiResource for SampleBook {
         })
     }
 
+    fn apply_write_dto(&mut self, dto: Self::WriteDto) -> Result<(), ApiError> {
+        self.title = dto.title;
+        self.price_cents = dto.price_cents;
+        Ok(())
+    }
+
     fn apply_patch_dto(&mut self, dto: Self::PatchDto) -> Result<(), ApiError> {
         self.title = dto.title;
         self.price_cents = dto.price_cents;
         Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct SearchableBook(SampleBook);
+
+impl ValidateResource for SearchableBook {}
+
+impl ApiResource for SearchableBook {
+    type Id = i32;
+    type UriVariables = SingleId<i32>;
+    type Filterable = NoFilterable;
+    type Filters = NoFilters;
+    type ReadDto = SampleBookRead;
+    type WriteDto = SampleBookWrite;
+    type PatchDto = SampleBookWrite;
+
+    const METADATA: &'static ResourceMetadata = &ResourceMetadata {
+        filters: &[
+            FilterMetadata {
+                variable: "title",
+                property: "title",
+                kind: FilterKind::Search {
+                    strategy: SearchStrategy::Partial,
+                    case_insensitive: true,
+                },
+                required: false,
+            },
+            FilterMetadata {
+                variable: "order[title]",
+                property: "title",
+                kind: FilterKind::Order,
+                required: false,
+            },
+        ],
+        ..*SampleBook::METADATA
+    };
+
+    fn id(&self) -> &Self::Id {
+        &self.0.id
+    }
+
+    fn to_read_dto(&self) -> Self::ReadDto {
+        self.0.to_read_dto()
+    }
+
+    fn from_write_dto(dto: Self::WriteDto) -> Result<Self, ApiError> {
+        SampleBook::from_write_dto(dto).map(Self)
+    }
+
+    fn apply_write_dto(&mut self, dto: Self::WriteDto) -> Result<(), ApiError> {
+        self.0.apply_write_dto(dto)
+    }
+
+    fn apply_patch_dto(&mut self, dto: Self::PatchDto) -> Result<(), ApiError> {
+        self.0.apply_patch_dto(dto)
     }
 }
 
@@ -152,6 +316,66 @@ fn snapshot_hydra_collection_paginated() {
     );
     let doc = serialize_collection(&page, "/books", ContextMode::External).expect("serialize");
     insta::assert_json_snapshot!("hydra_collection_paginated", doc);
+}
+
+#[test]
+fn snapshot_hydra_collection_with_search_and_preserved_query() {
+    let page = Page::numbered(
+        vec![SearchableBook(SampleBook {
+            id: 1,
+            title: "Dune".to_owned(),
+            price_cents: 1999,
+        })],
+        1,
+        1,
+        2,
+    );
+    let query = QueryParams::parse(Some("title=Dune&itemsPerPage=1&order[title]=asc"));
+    let doc =
+        serialize_collection_with_options(&page, "/books", &query, &SerializeOptions::default())
+            .expect("serialize");
+    insta::assert_json_snapshot!("hydra_collection_search_and_view", doc);
+}
+
+#[test]
+fn snapshot_item_sparse_fieldset() {
+    let book = SampleBook {
+        id: 1,
+        title: "Dune".to_owned(),
+        price_cents: 1999,
+    };
+    let sparse = vec!["title".to_owned()];
+    let doc = serialize_item_with_options(
+        &book,
+        &SerializeOptions {
+            sparse_fields: Some(&sparse),
+            ..SerializeOptions::default()
+        },
+    )
+    .expect("serialize");
+    insta::assert_json_snapshot!("item_sparse_fieldset", doc);
+}
+
+#[test]
+fn snapshot_embedded_max_depth_compaction() {
+    let grand_mentor = SampleAuthor {
+        id: 3,
+        name: "Grand Mentor".to_owned(),
+        mentor: None,
+    };
+    let mentor = SampleAuthor {
+        id: 2,
+        name: "Direct Mentor".to_owned(),
+        mentor: Some(Embedded::loaded(grand_mentor)),
+    };
+    let author = SampleAuthor {
+        id: 1,
+        name: "Apprentice".to_owned(),
+        mentor: Some(Embedded::loaded(mentor)),
+    };
+    // max_depth = 1 on SampleAuthor: depth 1 (`Direct Mentor`) stays inline; depth 2 (`Grand Mentor`) compacts to "/authors/3".
+    let doc = serialize_item(&author, ContextMode::External).expect("serialize");
+    insta::assert_json_snapshot!("embedded_max_depth_compaction", doc);
 }
 
 #[test]

@@ -28,10 +28,10 @@ expression: collection
   ],
   "hydra:totalItems": 3,
   "hydra:view": {
-    "@id": "/books?page=1",
+    "@id": "/books?itemsPerPage=2&page=1",
     "@type": "hydra:PartialCollectionView",
-    "hydra:first": "/books?page=1",
-    "hydra:last": "/books?page=2",
-    "hydra:next": "/books?page=2"
+    "hydra:first": "/books?itemsPerPage=2&page=1",
+    "hydra:last": "/books?itemsPerPage=2&page=2",
+    "hydra:next": "/books?itemsPerPage=2&page=2"
   }
 }
