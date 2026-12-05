@@ -29,6 +29,15 @@ use self::provider::{AuthorBooksCollectionProvider, BookCollectionProvider, Book
     path = "/books",
     types = ["https://schema.org/Book"],
     description = "A book available in the bookstore catalog.",
+    mercure,
+    cache(
+        max_age = 30,
+        shared_max_age = 120,
+        stale_while_revalidate = 60,
+        public = true,
+        vary = ["Accept", "Authorization"],
+        etag = true,
+    ),
     property_filter,
     pagination(
         items_per_page = 30,

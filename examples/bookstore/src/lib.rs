@@ -19,6 +19,8 @@ use sea_orm::{
     PaginatorTrait, Schema,
 };
 use uuid::Uuid;
+use veyrheim::cache::{CachePurger, InMemoryCachePurger};
+use veyrheim::mercure::MercurePublisher;
 use veyrheim::openapi::OpenApiInfo;
 use veyrheim::{App, BuildError, BuiltApp};
 
@@ -180,7 +182,8 @@ pub fn build_app(db: &DatabaseConnection) -> Result<BuiltApp, BuildError> {
     build_app_with_jwt_secret(db, DEFAULT_JWT_SECRET)
 }
 
-/// Builds the bookstore [`BuiltApp`] using an explicit HS256 JWT signing secret.
+/// Builds the bookstore [`BuiltApp`] using an explicit HS256 JWT signing secret and in-memory
+/// cache invalidation.
 ///
 /// # Errors
 ///
@@ -189,6 +192,35 @@ pub fn build_app_with_jwt_secret(
     db: &DatabaseConnection,
     jwt_secret: impl Into<String>,
 ) -> Result<BuiltApp, BuildError> {
+    base_app_builder(db, jwt_secret)
+        .cache_purger(InMemoryCachePurger::new())
+        .build()
+}
+
+/// Builds the bookstore [`BuiltApp`] with explicit Mercure publishing and HTTP cache purger
+/// backends (for example `HttpMercurePublisher` and `VarnishBanPurger`).
+///
+/// # Errors
+///
+/// Returns [`BuildError`] if any required provider, processor, or shared state is missing.
+pub fn build_app_with_realtime<M, C>(
+    db: &DatabaseConnection,
+    jwt_secret: impl Into<String>,
+    mercure_hub_url: impl Into<String>,
+    mercure_publisher: M,
+    cache_purger: C,
+) -> Result<BuiltApp, BuildError>
+where
+    M: MercurePublisher,
+    C: CachePurger,
+{
+    base_app_builder(db, jwt_secret)
+        .mercure(mercure_hub_url, mercure_publisher)
+        .cache_purger(cache_purger)
+        .build()
+}
+
+fn base_app_builder(db: &DatabaseConnection, jwt_secret: impl Into<String>) -> App {
     App::new()
         .authenticator(JwtAuthenticator::new(jwt_secret))
         .hook(TracingLifecycleHook)
@@ -206,5 +238,4 @@ pub fn build_app_with_jwt_secret(
         .docs("/docs")
         .redoc("/redoc")
         .scalar("/scalar")
-        .build()
 }
