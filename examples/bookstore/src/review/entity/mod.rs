@@ -27,14 +27,14 @@ pub struct Model {
 pub enum Relation {
     /// Each review belongs to one book.
     #[sea_orm(
-        belongs_to = "super::book::Entity",
+        belongs_to = "crate::book::entity::Entity",
         from = "Column::BookId",
-        to = "super::book::Column::Id"
+        to = "crate::book::entity::Column::Id"
     )]
     Book,
 }
 
-impl Related<super::book::Entity> for Entity {
+impl Related<crate::book::entity::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Book.def()
     }

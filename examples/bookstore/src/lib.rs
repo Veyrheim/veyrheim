@@ -1,13 +1,12 @@
 //! **Bookstore** — the reference example application for **Veyrheim**.
 //!
-//! Demonstrates `Author`, `Book`, and `Review` resources with UUID v7 primary keys, `Iri<T>` and
-//! `Embedded<T>` relations, subresources (`/authors/{author_id}/books`,
-//! `/books/{book_id}/reviews`), exhaustive `{Resource}Filterable` SeaORM filtering & ordering,
-//! `garde` validation, `PUT` + RFC 7396 `PATCH`, sparse fieldsets, partial & cursor pagination,
-//! JSON-LD / Hydra responses, OpenAPI 3.1, and Swagger UI.
+//! Organized by vertical resource slice ([`author`], [`book`], [`review`]). Each resource folder
+//! keeps its pure API contract at the root (`mod.rs`), with dedicated subfolders for `entity/`,
+//! `mapper/`, `provider/`, and `processor/`.
 
-pub mod entity;
-pub mod resource;
+pub mod author;
+pub mod book;
+pub mod review;
 
 use chrono::Utc;
 use rust_decimal::Decimal;
@@ -20,17 +19,20 @@ use uuid::Uuid;
 use veyrheim::openapi::OpenApiInfo;
 use veyrheim::{App, BuildError, BuiltApp};
 
-use crate::resource::author::{
-    Author, AuthorCollectionProvider, AuthorItemProvider, CreateAuthorProcessor,
-    DeleteAuthorProcessor, UpdateAuthorProcessor,
+use crate::author::Author;
+use crate::author::processor::{
+    CreateAuthorProcessor, DeleteAuthorProcessor, UpdateAuthorProcessor,
 };
-use crate::resource::book::{
-    AuthorBooksCollectionProvider, Book, BookCollectionProvider, BookItemProvider,
-    CreateBookProcessor, DeleteBookProcessor, UpdateBookProcessor,
+use crate::author::provider::{AuthorCollectionProvider, AuthorItemProvider};
+use crate::book::Book;
+use crate::book::processor::{CreateBookProcessor, DeleteBookProcessor, UpdateBookProcessor};
+use crate::book::provider::{
+    AuthorBooksCollectionProvider, BookCollectionProvider, BookItemProvider,
 };
-use crate::resource::review::{
-    BookReviewsCollectionProvider, CreateReviewProcessor, DeleteReviewProcessor, Review,
-    ReviewCollectionProvider, ReviewItemProvider,
+use crate::review::Review;
+use crate::review::processor::{CreateReviewProcessor, DeleteReviewProcessor};
+use crate::review::provider::{
+    BookReviewsCollectionProvider, ReviewCollectionProvider, ReviewItemProvider,
 };
 
 /// Bookstore example crate version.
@@ -53,15 +55,15 @@ pub async fn setup_database(database_url: &str) -> Result<DatabaseConnection, Db
     let backend = db.get_database_backend();
     let schema = Schema::new(backend);
 
-    let mut create_authors = schema.create_table_from_entity(entity::author::Entity);
+    let mut create_authors = schema.create_table_from_entity(author::entity::Entity);
     create_authors.if_not_exists();
     db.execute(&create_authors).await?;
 
-    let mut create_books = schema.create_table_from_entity(entity::book::Entity);
+    let mut create_books = schema.create_table_from_entity(book::entity::Entity);
     create_books.if_not_exists();
     db.execute(&create_books).await?;
 
-    let mut create_reviews = schema.create_table_from_entity(entity::review::Entity);
+    let mut create_reviews = schema.create_table_from_entity(review::entity::Entity);
     create_reviews.if_not_exists();
     db.execute(&create_reviews).await?;
 
@@ -77,7 +79,7 @@ pub async fn setup_database(database_url: &str) -> Result<DatabaseConnection, Db
 ///
 /// Returns [`DbErr`] if querying or inserting fails.
 pub async fn seed_sample_data(db: &DatabaseConnection) -> Result<(), DbErr> {
-    if entity::author::Entity::find().count(db).await? > 0 {
+    if author::entity::Entity::find().count(db).await? > 0 {
         return Ok(());
     }
 
@@ -98,7 +100,7 @@ pub async fn seed_sample_data(db: &DatabaseConnection) -> Result<(), DbErr> {
         ),
         (simmons_id, "Dan Simmons", None),
     ] {
-        entity::author::ActiveModel {
+        author::entity::ActiveModel {
             id: Set(id),
             name: Set(name.to_owned()),
             bio: Set(bio.map(str::to_owned)),
@@ -138,7 +140,7 @@ pub async fn seed_sample_data(db: &DatabaseConnection) -> Result<(), DbErr> {
             simmons_id,
         ),
     ] {
-        entity::book::ActiveModel {
+        book::entity::ActiveModel {
             id: Set(id),
             title: Set(title.to_owned()),
             price: Set(price),
@@ -160,7 +162,7 @@ pub async fn seed_sample_data(db: &DatabaseConnection) -> Result<(), DbErr> {
         ),
         (foundation_id, "Bob", 5, Some("Brilliant grand sweep.")),
     ] {
-        entity::review::ActiveModel {
+        review::entity::ActiveModel {
             id: Set(Uuid::now_v7()),
             book_id: Set(book_id),
             reviewer_name: Set(reviewer_name.to_owned()),
