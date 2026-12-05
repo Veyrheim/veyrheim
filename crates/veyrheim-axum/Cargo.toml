@@ -21,8 +21,10 @@ veyrheim-openapi = { workspace = true, optional = true }
 utoipa-swagger-ui = { workspace = true, optional = true }
 
 [dev-dependencies]
+garde.workspace = true
 tokio.workspace = true
 tower.workspace = true
+uuid.workspace = true
 veyrheim-macros.workspace = true
 
 [features]

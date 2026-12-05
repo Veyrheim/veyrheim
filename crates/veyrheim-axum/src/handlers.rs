@@ -1,24 +1,32 @@
-//! Typed Axum handlers implementing Veyrheim's end-to-end request pipelines.
+//! Typed Axum handlers implementing Veyrheim's end-to-end Phase 1 + Phase 2 request pipelines.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery};
 use axum::response::Response;
-use axum::routing::{MethodRouter, delete, get, patch, post};
+use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use http::HeaderMap;
 use veyrheim_core::{
     ApiError, ApiResource, CollectionContext, ErasedCollectionProvider, ErasedItemProvider,
-    ErasedProcessor, ItemContext, OperationMetadata, PaginationConfig, PaginationInput,
-    ProcessContext, ResolvedOperation, ResolvedResourceOperations, UriVariables,
+    ErasedProcessor, ErasedSubresourceCollectionProvider, ItemContext, OperationMetadata,
+    PaginationConfig, PaginationInput, ProcessContext, QueryParams, ResolvedOperation,
+    ResolvedResourceOperations, ResourceFilters, UriVariables, ValidationContext,
+    parse_sparse_fields,
 };
-use veyrheim_jsonld::{ContextMode, serialize_collection, serialize_item};
+use veyrheim_jsonld::{
+    ContextMode, SerializeOptions, serialize_collection_with_options, serialize_item_with_options,
+};
 
 use crate::negotiation::{
     ExpectedContentType, NegotiationConfig, check_accept, check_content_type,
 };
 use crate::response::{created_jsonld_response, finish, jsonld_response, no_content_response};
+
+type BoxHandlerFuture = Pin<Box<dyn Future<Output = Response> + Send>>;
 
 /// Runtime settings shared by all generated operation handlers.
 #[derive(Debug, Clone, Copy)]
@@ -30,7 +38,8 @@ pub struct RuntimeConfig {
 }
 
 /// Registers every resolved operation of `R` into the path-grouped `MethodRouter` map so multiple
-/// HTTP methods sharing a URI template (e.g. `GET` + `POST` on `/books`) merge cleanly in Axum 0.8.
+/// HTTP methods sharing a URI template (e.g. `GET` + `POST` on `/books`, or `GET` + `PUT` +
+/// `PATCH` + `DELETE` on `/books/{id}`) merge cleanly in Axum 0.8.
 pub fn mount_resource_operations<R: ApiResource>(
     resolved: ResolvedResourceOperations<R>,
     runtime: RuntimeConfig,
@@ -49,12 +58,29 @@ pub fn mount_resource_operations<R: ApiResource>(
                     make_get_collection_handler(metadata, pagination_config, provider, runtime);
                 merge_route(routes, metadata.uri_template, get(handler));
             }
+            ResolvedOperation::SubresourceGetCollection { metadata, provider } => {
+                let handler = make_subresource_collection_handler(
+                    metadata,
+                    pagination_config,
+                    provider,
+                    runtime,
+                );
+                merge_route(routes, metadata.uri_template, get(handler));
+            }
             ResolvedOperation::Post {
                 metadata,
                 processor,
             } => {
                 let handler = make_post_handler(metadata, processor, runtime);
                 merge_route(routes, metadata.uri_template, post(handler));
+            }
+            ResolvedOperation::Put {
+                metadata,
+                provider,
+                processor,
+            } => {
+                let handler = make_put_handler(metadata, provider, processor, runtime);
+                merge_route(routes, metadata.uri_template, put(handler));
             }
             ResolvedOperation::Patch {
                 metadata,
@@ -93,30 +119,37 @@ fn make_get_handler<R: ApiResource>(
     metadata: &'static OperationMetadata,
     provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
     runtime: RuntimeConfig,
-) -> impl Fn(
-    HeaderMap,
-    Path<String>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send>>
-+ Clone
-+ Send
-+ Sync
-+ 'static {
-    move |headers: HeaderMap, Path(raw_id): Path<String>| {
+) -> impl Fn(HeaderMap, Path<String>, RawQuery) -> BoxHandlerFuture + Clone + Send + Sync + 'static
+{
+    move |headers: HeaderMap, Path(raw_id): Path<String>, RawQuery(raw_query): RawQuery| {
         let provider = Arc::clone(&provider);
-        Box::pin(
-            async move { finish(handle_get(headers, &raw_id, metadata, provider, runtime).await) },
-        )
+        Box::pin(async move {
+            finish(
+                handle_get(
+                    headers,
+                    &raw_id,
+                    raw_query.as_deref(),
+                    metadata,
+                    provider,
+                    runtime,
+                )
+                .await,
+            )
+        })
     }
 }
 
 async fn handle_get<R: ApiResource>(
     headers: HeaderMap,
     raw_id: &str,
+    raw_query: Option<&str>,
     metadata: &'static OperationMetadata,
     provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
     runtime: RuntimeConfig,
 ) -> Result<Response, ApiError> {
     check_accept(&headers, runtime.negotiation)?;
+    let query = QueryParams::parse(raw_query);
+    let sparse_fields = parse_sparse_fields(&query, R::METADATA)?;
     let vars = R::UriVariables::parse_single_segment(raw_id)?;
     let ctx = ItemContext::<R, R::UriVariables>::new(vars, metadata, None);
     let item = provider.provide_erased(&ctx).await?.ok_or_else(|| {
@@ -125,7 +158,13 @@ async fn handle_get<R: ApiResource>(
             R::METADATA.short_name
         ))
     })?;
-    let body = serialize_item(&item, runtime.context_mode)?;
+    let options = SerializeOptions {
+        context_mode: runtime.context_mode,
+        operation_name: Some(metadata.name),
+        sparse_fields: sparse_fields.as_deref(),
+        max_depth: None,
+    };
+    let body = serialize_item_with_options(&item, &options)?;
     Ok(jsonld_response(metadata.status_code, &body))
 }
 
@@ -134,14 +173,7 @@ fn make_get_collection_handler<R: ApiResource>(
     pagination_config: PaginationConfig,
     provider: Arc<dyn ErasedCollectionProvider<R, ()>>,
     runtime: RuntimeConfig,
-) -> impl Fn(
-    HeaderMap,
-    RawQuery,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send>>
-+ Clone
-+ Send
-+ Sync
-+ 'static {
+) -> impl Fn(HeaderMap, RawQuery) -> BoxHandlerFuture + Clone + Send + Sync + 'static {
     move |headers: HeaderMap, RawQuery(raw_query): RawQuery| {
         let provider = Arc::clone(&provider);
         Box::pin(async move {
@@ -169,23 +201,105 @@ async fn handle_get_collection<R: ApiResource>(
     runtime: RuntimeConfig,
 ) -> Result<Response, ApiError> {
     check_accept(&headers, runtime.negotiation)?;
-    let (raw_page, raw_items_per_page) = parse_pagination_query(raw_query)?;
-    let pagination = PaginationInput::from_query(raw_page, raw_items_per_page, pagination_config)?;
-    let ctx = CollectionContext::<R, ()>::new((), pagination, metadata, None);
+    let query = QueryParams::parse(raw_query);
+    let pagination = PaginationInput::from_query_params(&query, pagination_config)?;
+    let filters = R::Filters::parse_query(&query)?;
+    let order = R::Filters::parse_order(&query)?;
+    let sparse_fields = parse_sparse_fields(&query, R::METADATA)?;
+
+    let ctx =
+        CollectionContext::<R, ()>::with_query((), filters, order, pagination, metadata, None);
     let page = provider.provide_erased(&ctx).await?;
-    let body = serialize_collection(&page, R::METADATA.base_path, runtime.context_mode)?;
+    let options = SerializeOptions {
+        context_mode: runtime.context_mode,
+        operation_name: Some(metadata.name),
+        sparse_fields: sparse_fields.as_deref(),
+        max_depth: None,
+    };
+    let body = serialize_collection_with_options(&page, R::METADATA.base_path, &query, &options)?;
     Ok(jsonld_response(metadata.status_code, &body))
+}
+
+fn make_subresource_collection_handler<R: ApiResource>(
+    metadata: &'static OperationMetadata,
+    pagination_config: PaginationConfig,
+    provider: Arc<dyn ErasedSubresourceCollectionProvider<R>>,
+    runtime: RuntimeConfig,
+) -> impl Fn(HeaderMap, Path<HashMap<String, String>>, RawQuery) -> BoxHandlerFuture
++ Clone
++ Send
++ Sync
++ 'static {
+    move |headers: HeaderMap,
+          Path(path_params): Path<HashMap<String, String>>,
+          RawQuery(raw_query): RawQuery| {
+        let provider = Arc::clone(&provider);
+        Box::pin(async move {
+            finish(
+                handle_subresource_collection(
+                    headers,
+                    &path_params,
+                    raw_query.as_deref(),
+                    metadata,
+                    pagination_config,
+                    provider,
+                    runtime,
+                )
+                .await,
+            )
+        })
+    }
+}
+
+async fn handle_subresource_collection<R: ApiResource>(
+    headers: HeaderMap,
+    path_params: &HashMap<String, String>,
+    raw_query: Option<&str>,
+    metadata: &'static OperationMetadata,
+    pagination_config: PaginationConfig,
+    provider: Arc<dyn ErasedSubresourceCollectionProvider<R>>,
+    runtime: RuntimeConfig,
+) -> Result<Response, ApiError> {
+    check_accept(&headers, runtime.negotiation)?;
+    let query = QueryParams::parse(raw_query);
+    let pagination = PaginationInput::from_query_params(&query, pagination_config)?;
+    let filters = R::Filters::parse_query(&query)?;
+    let order = R::Filters::parse_order(&query)?;
+    let sparse_fields = parse_sparse_fields(&query, R::METADATA)?;
+
+    let segments: Vec<(&str, &str)> = path_params
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+
+    let page = provider
+        .provide_subresource(&segments, filters, order, pagination, metadata, None)
+        .await?;
+
+    let resolved_iri = resolve_uri_template(metadata.uri_template, path_params);
+    let options = SerializeOptions {
+        context_mode: runtime.context_mode,
+        operation_name: Some(metadata.name),
+        sparse_fields: sparse_fields.as_deref(),
+        max_depth: None,
+    };
+    let body = serialize_collection_with_options(&page, &resolved_iri, &query, &options)?;
+    Ok(jsonld_response(metadata.status_code, &body))
+}
+
+fn resolve_uri_template(template: &str, params: &HashMap<String, String>) -> String {
+    let mut resolved = template.to_owned();
+    for (key, value) in params {
+        resolved = resolved.replace(&format!("{{{key}}}"), value);
+    }
+    resolved
 }
 
 fn make_post_handler<R: ApiResource>(
     metadata: &'static OperationMetadata,
     processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
     runtime: RuntimeConfig,
-) -> impl Fn(HeaderMap, Bytes) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send>>
-+ Clone
-+ Send
-+ Sync
-+ 'static {
+) -> impl Fn(HeaderMap, Bytes) -> BoxHandlerFuture + Clone + Send + Sync + 'static {
     move |headers: HeaderMap, body: Bytes| {
         let processor = Arc::clone(&processor);
         Box::pin(
@@ -204,16 +318,89 @@ async fn handle_post<R: ApiResource>(
     check_accept(&headers, runtime.negotiation)?;
     check_content_type(&headers, ExpectedContentType::JsonLd, runtime.negotiation)?;
 
-    let dto: R::WriteDto = serde_json::from_slice(body)
-        .map_err(|err| ApiError::bad_request(format!("Invalid JSON-LD request body: {err}")))?;
-    let resource = R::from_write_dto(dto)?;
+    let resource = R::from_write_bytes_for_operation(metadata.name, body)?;
+    let val_ctx = ValidationContext::new(metadata.validation_groups);
+    resource
+        .validate_resource(&val_ctx)
+        .map_err(ApiError::validation)?;
 
     let ctx = ProcessContext::<R, R::UriVariables>::new(None, None, metadata, None);
     match processor.process_erased(resource, &ctx).await? {
         Some(created) => {
             let iri = created.iri();
-            let payload = serialize_item(&created, runtime.context_mode)?;
+            let options = SerializeOptions {
+                context_mode: runtime.context_mode,
+                operation_name: Some(metadata.name),
+                sparse_fields: None,
+                max_depth: None,
+            };
+            let payload = serialize_item_with_options(&created, &options)?;
             Ok(created_jsonld_response(&iri, &payload))
+        }
+        None => Ok(no_content_response()),
+    }
+}
+
+fn make_put_handler<R: ApiResource>(
+    metadata: &'static OperationMetadata,
+    provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
+    processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
+    runtime: RuntimeConfig,
+) -> impl Fn(HeaderMap, Path<String>, Bytes) -> BoxHandlerFuture + Clone + Send + Sync + 'static {
+    move |headers: HeaderMap, Path(raw_id): Path<String>, body: Bytes| {
+        let provider = Arc::clone(&provider);
+        let processor = Arc::clone(&processor);
+        Box::pin(async move {
+            finish(
+                handle_put(
+                    headers, &raw_id, &body, metadata, provider, processor, runtime,
+                )
+                .await,
+            )
+        })
+    }
+}
+
+async fn handle_put<R: ApiResource>(
+    headers: HeaderMap,
+    raw_id: &str,
+    body: &[u8],
+    metadata: &'static OperationMetadata,
+    provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
+    processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
+    runtime: RuntimeConfig,
+) -> Result<Response, ApiError> {
+    check_accept(&headers, runtime.negotiation)?;
+    check_content_type(&headers, ExpectedContentType::JsonLd, runtime.negotiation)?;
+
+    let vars = R::UriVariables::parse_single_segment(raw_id)?;
+    let item_ctx = ItemContext::<R, R::UriVariables>::new(vars.clone(), metadata, None);
+    let mut current = provider.provide_erased(&item_ctx).await?.ok_or_else(|| {
+        ApiError::not_found(format!(
+            "{} `{raw_id}` was not found.",
+            R::METADATA.short_name
+        ))
+    })?;
+    let previous = current.clone();
+
+    current.apply_write_bytes_for_operation(metadata.name, body)?;
+    let val_ctx = ValidationContext::new(metadata.validation_groups);
+    current
+        .validate_resource(&val_ctx)
+        .map_err(ApiError::validation)?;
+
+    let process_ctx =
+        ProcessContext::<R, R::UriVariables>::new(Some(vars), Some(previous), metadata, None);
+    match processor.process_erased(current, &process_ctx).await? {
+        Some(updated) => {
+            let options = SerializeOptions {
+                context_mode: runtime.context_mode,
+                operation_name: Some(metadata.name),
+                sparse_fields: None,
+                max_depth: None,
+            };
+            let payload = serialize_item_with_options(&updated, &options)?;
+            Ok(jsonld_response(metadata.status_code, &payload))
         }
         None => Ok(no_content_response()),
     }
@@ -224,15 +411,7 @@ fn make_patch_handler<R: ApiResource>(
     provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
     processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
     runtime: RuntimeConfig,
-) -> impl Fn(
-    HeaderMap,
-    Path<String>,
-    Bytes,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send>>
-+ Clone
-+ Send
-+ Sync
-+ 'static {
+) -> impl Fn(HeaderMap, Path<String>, Bytes) -> BoxHandlerFuture + Clone + Send + Sync + 'static {
     move |headers: HeaderMap, Path(raw_id): Path<String>, body: Bytes| {
         let provider = Arc::clone(&provider);
         let processor = Arc::clone(&processor);
@@ -273,15 +452,23 @@ async fn handle_patch<R: ApiResource>(
     })?;
     let previous = current.clone();
 
-    let patch_dto: R::PatchDto = serde_json::from_slice(body)
-        .map_err(|err| ApiError::bad_request(format!("Invalid merge-patch payload: {err}")))?;
-    current.apply_patch_dto(patch_dto)?;
+    current.apply_patch_bytes_for_operation(metadata.name, body)?;
+    let val_ctx = ValidationContext::new(metadata.validation_groups);
+    current
+        .validate_resource(&val_ctx)
+        .map_err(ApiError::validation)?;
 
     let process_ctx =
         ProcessContext::<R, R::UriVariables>::new(Some(vars), Some(previous), metadata, None);
     match processor.process_erased(current, &process_ctx).await? {
         Some(updated) => {
-            let payload = serialize_item(&updated, runtime.context_mode)?;
+            let options = SerializeOptions {
+                context_mode: runtime.context_mode,
+                operation_name: Some(metadata.name),
+                sparse_fields: None,
+                max_depth: None,
+            };
+            let payload = serialize_item_with_options(&updated, &options)?;
             Ok(jsonld_response(metadata.status_code, &payload))
         }
         None => Ok(no_content_response()),
@@ -293,14 +480,7 @@ fn make_delete_handler<R: ApiResource>(
     provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
     processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
     runtime: RuntimeConfig,
-) -> impl Fn(
-    HeaderMap,
-    Path<String>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send>>
-+ Clone
-+ Send
-+ Sync
-+ 'static {
+) -> impl Fn(HeaderMap, Path<String>) -> BoxHandlerFuture + Clone + Send + Sync + 'static {
     move |headers: HeaderMap, Path(raw_id): Path<String>| {
         let provider = Arc::clone(&provider);
         let processor = Arc::clone(&processor);
@@ -333,41 +513,4 @@ async fn handle_delete<R: ApiResource>(
         ProcessContext::<R, R::UriVariables>::new(Some(vars), Some(previous), metadata, None);
     let _ = processor.process_erased(current, &process_ctx).await?;
     Ok(no_content_response())
-}
-
-fn parse_pagination_query(raw_query: Option<&str>) -> Result<(Option<u64>, Option<u64>), ApiError> {
-    let Some(query) = raw_query else {
-        return Ok((None, None));
-    };
-
-    let mut page: Option<u64> = None;
-    let mut items_per_page: Option<u64> = None;
-
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        match key {
-            "page" => {
-                let parsed = value.parse::<u64>().map_err(|_| {
-                    ApiError::bad_request(format!(
-                        "Invalid integer value `{value}` for query parameter `page`."
-                    ))
-                })?;
-                page = Some(parsed);
-            }
-            "itemsPerPage" => {
-                let parsed = value.parse::<u64>().map_err(|_| {
-                    ApiError::bad_request(format!(
-                        "Invalid integer value `{value}` for query parameter `itemsPerPage`."
-                    ))
-                })?;
-                items_per_page = Some(parsed);
-            }
-            _ => {}
-        }
-    }
-
-    Ok((page, items_per_page))
 }
