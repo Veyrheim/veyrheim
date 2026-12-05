@@ -1,6 +1,6 @@
-//! Pagination input parsing and paginated collection results (`Page<R>`).
+//! Pagination input parsing (page-based, partial, and cursor) and paginated results (`Page<R>`).
 
-use crate::{ApiError, PaginationConfig};
+use crate::{ApiError, PaginationConfig, QueryParams, parse_bool_query};
 
 /// Validated pagination parameters passed into [`crate::CollectionContext`].
 ///
@@ -14,14 +14,17 @@ use crate::{ApiError, PaginationConfig};
 /// assert_eq!(input.items_per_page(), 30);
 /// assert_eq!(input.offset(), 30);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaginationInput {
     page: u64,
     items_per_page: u64,
+    partial: bool,
+    cursor: Option<String>,
 }
 
 impl PaginationInput {
-    /// Creates a new [`PaginationInput`] directly (intended for programmatic callers and tests).
+    /// Creates a new numbered [`PaginationInput`] directly (intended for programmatic callers and
+    /// tests).
     ///
     /// # Errors
     ///
@@ -40,17 +43,30 @@ impl PaginationInput {
         Ok(Self {
             page,
             items_per_page,
+            partial: false,
+            cursor: None,
         })
     }
 
-    /// Validates raw `page` and `itemsPerPage` query values against a [`PaginationConfig`].
+    /// Marks this pagination input as partial (skipping total item count queries).
+    #[must_use]
+    pub const fn with_partial(mut self, partial: bool) -> Self {
+        self.partial = partial;
+        self
+    }
+
+    /// Attaches an opaque cursor token for cursor-based pagination.
+    #[must_use]
+    pub fn with_cursor(mut self, cursor: Option<String>) -> Self {
+        self.cursor = cursor;
+        self
+    }
+
+    /// Validates raw `page` and `itemsPerPage` values against a [`PaginationConfig`].
     ///
     /// # Errors
     ///
-    /// Returns `400 Bad Request` when:
-    /// - `page` is `0`;
-    /// - `itemsPerPage` is supplied while `client_items_per_page` is disabled;
-    /// - `itemsPerPage` is `0` or exceeds `config.max_items_per_page`.
+    /// Returns `400 Bad Request` on invalid `page` or `itemsPerPage`.
     pub fn from_query(
         page: Option<u64>,
         items_per_page: Option<u64>,
@@ -63,33 +79,76 @@ impl PaginationInput {
             ));
         }
 
-        let resolved_items_per_page = match items_per_page {
-            Some(requested) => {
-                if !config.client_items_per_page {
-                    return Err(ApiError::bad_request(
-                        "Client override via `itemsPerPage` is disabled for this resource.",
-                    ));
-                }
-                if requested == 0 {
-                    return Err(ApiError::bad_request(
-                        "Query parameter `itemsPerPage` must be greater than or equal to 1.",
-                    ));
-                }
-                if requested > config.max_items_per_page {
-                    return Err(ApiError::bad_request(format!(
-                        "Query parameter `itemsPerPage` ({requested}) exceeds maximum allowed ({}).",
-                        config.max_items_per_page
-                    )));
-                }
-                requested
-            }
-            None => config.items_per_page,
-        };
-
+        let resolved_items_per_page = resolve_items_per_page(items_per_page, config)?;
         Ok(Self {
             page,
             items_per_page: resolved_items_per_page,
+            partial: config.partial,
+            cursor: None,
         })
+    }
+
+    /// Parses and validates all pagination query parameters (`page`, `itemsPerPage`, `partial`,
+    /// `cursor`) from [`QueryParams`] against `config`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `400 Bad Request` when any parameter is malformed, disallowed by `config`, or
+    /// combines `page` with `cursor`.
+    pub fn from_query_params(
+        query: &QueryParams,
+        config: PaginationConfig,
+    ) -> Result<Self, ApiError> {
+        let raw_page = query
+            .get_one("page")?
+            .map(|raw| {
+                raw.parse::<u64>().map_err(|_| {
+                    ApiError::bad_request(format!(
+                        "Invalid integer value `{raw}` for query parameter `page`."
+                    ))
+                })
+            })
+            .transpose()?;
+
+        let raw_items_per_page = query
+            .get_one("itemsPerPage")?
+            .map(|raw| {
+                raw.parse::<u64>().map_err(|_| {
+                    ApiError::bad_request(format!(
+                        "Invalid integer value `{raw}` for query parameter `itemsPerPage`."
+                    ))
+                })
+            })
+            .transpose()?;
+
+        let cursor = query.get_one("cursor")?.map(str::to_owned);
+        if cursor.is_some() && !config.cursor {
+            return Err(ApiError::bad_request(
+                "Cursor pagination (`cursor`) is not enabled for this resource.",
+            ));
+        }
+        if cursor.is_some() && raw_page.is_some() {
+            return Err(ApiError::bad_request(
+                "Query parameters `page` and `cursor` cannot be combined.",
+            ));
+        }
+
+        let partial = match query.get_one("partial")? {
+            Some(raw) => {
+                if !config.client_partial {
+                    return Err(ApiError::bad_request(
+                        "Client override via `partial` is disabled for this resource.",
+                    ));
+                }
+                parse_bool_query(raw, "partial")?
+            }
+            None => config.partial,
+        };
+
+        let mut input = Self::from_query(raw_page, raw_items_per_page, config)?;
+        input.partial = partial;
+        input.cursor = cursor;
+        Ok(input)
     }
 
     /// Returns the 1-based page number.
@@ -110,6 +169,44 @@ impl PaginationInput {
     /// Returns the zero-based SQL `OFFSET` (`(page - 1) * items_per_page`).
     pub const fn offset(&self) -> u64 {
         self.zero_based_page().saturating_mul(self.items_per_page)
+    }
+
+    /// Returns `true` when partial pagination (no `COUNT(*)`) is requested.
+    pub const fn is_partial(&self) -> bool {
+        self.partial
+    }
+
+    /// Returns the opaque cursor token if cursor pagination was supplied.
+    pub fn cursor(&self) -> Option<&str> {
+        self.cursor.as_deref()
+    }
+}
+
+fn resolve_items_per_page(
+    requested: Option<u64>,
+    config: PaginationConfig,
+) -> Result<u64, ApiError> {
+    match requested {
+        Some(value) => {
+            if !config.client_items_per_page {
+                return Err(ApiError::bad_request(
+                    "Client override via `itemsPerPage` is disabled for this resource.",
+                ));
+            }
+            if value == 0 {
+                return Err(ApiError::bad_request(
+                    "Query parameter `itemsPerPage` must be greater than or equal to 1.",
+                ));
+            }
+            if value > config.max_items_per_page {
+                return Err(ApiError::bad_request(format!(
+                    "Query parameter `itemsPerPage` ({value}) exceeds maximum allowed ({}).",
+                    config.max_items_per_page
+                )));
+            }
+            Ok(value)
+        }
+        None => Ok(config.items_per_page),
     }
 }
 
@@ -261,6 +358,7 @@ mod tests {
             items_per_page: 20,
             max_items_per_page: 50,
             client_items_per_page: true,
+            ..PaginationConfig::DEFAULT
         };
 
         let ok = PaginationInput::from_query(Some(3), Some(25), cfg).expect("valid");
@@ -272,6 +370,27 @@ mod tests {
         let err = PaginationInput::from_query(Some(1), Some(51), cfg)
             .expect_err("exceeds max_items_per_page");
         assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn parses_partial_and_cursor_pagination_flags() {
+        let cfg = PaginationConfig {
+            client_partial: true,
+            cursor: true,
+            ..PaginationConfig::DEFAULT
+        };
+        let q = QueryParams::parse(Some("cursor=abc123&partial=true"));
+        let parsed = PaginationInput::from_query_params(&q, cfg).expect("valid");
+        assert_eq!(parsed.cursor(), Some("abc123"));
+        assert!(parsed.is_partial());
+
+        let conflict = QueryParams::parse(Some("page=2&cursor=abc123"));
+        assert_eq!(
+            PaginationInput::from_query_params(&conflict, cfg)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[test]

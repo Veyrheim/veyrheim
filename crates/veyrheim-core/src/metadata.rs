@@ -1,10 +1,11 @@
-//! Static compile-time metadata describing API resources, operations, and properties.
+//! Static compile-time metadata describing API resources, operations, filters, relations, and
+//! properties.
 //!
 //! `#[derive(ApiResource)]` generates a `'static` [`ResourceMetadata`] value for each resource.
-//! The JSON-LD, Hydra, OpenAPI, and HTTP routing layers all consume this single source of truth
-//! without runtime reflection.
+//! The JSON-LD, Hydra, OpenAPI, validation, and HTTP routing layers all consume this single source
+//! of truth without runtime reflection.
 
-use crate::StatusCode;
+use crate::{DateNullManagement, SearchStrategy, SortDirection, StatusCode};
 
 /// HTTP verb associated with an API operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -96,6 +97,7 @@ impl OperationKind {
 /// assert_eq!(cfg.items_per_page, 30);
 /// assert!(!cfg.client_items_per_page);
 /// ```
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PaginationConfig {
     /// Default number of items returned per page when not overridden by the client.
@@ -104,6 +106,12 @@ pub struct PaginationConfig {
     pub max_items_per_page: u64,
     /// Whether clients may specify `?itemsPerPage=N`.
     pub client_items_per_page: bool,
+    /// Whether partial pagination (skipping `COUNT(*)`) is enabled by default.
+    pub partial: bool,
+    /// Whether clients may toggle `?partial=true|false`.
+    pub client_partial: bool,
+    /// Whether cursor-based pagination (`?cursor=...`) is enabled.
+    pub cursor: bool,
 }
 
 impl PaginationConfig {
@@ -112,6 +120,9 @@ impl PaginationConfig {
         items_per_page: 30,
         max_items_per_page: 100,
         client_items_per_page: false,
+        partial: false,
+        client_partial: false,
+        cursor: false,
     };
 }
 
@@ -138,10 +149,87 @@ pub enum PropertyType {
     Decimal,
     /// UUID string (`uuid::Uuid`).
     Uuid,
+    /// JSON-LD IRI string referencing another resource (`Iri<T>`).
+    Iri,
     /// JSON array (`Vec<T>`).
     Array,
-    /// Nested JSON object or custom type.
+    /// Nested JSON object or embedded resource (`Embedded<T>`).
     Object,
+}
+
+/// Relation classification for a resource property.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RelationKind {
+    /// Not a resource relation.
+    None,
+    /// Serialized and accepted as an IRI string (`Iri<T>`).
+    Iri {
+        /// Target resource Rust type name.
+        target: &'static str,
+    },
+    /// Embedded inline resource or IRI fallback (`Embedded<T>`).
+    Embedded {
+        /// Target resource Rust type name.
+        target: &'static str,
+        /// Optional field-level max nesting depth.
+        max_depth: Option<usize>,
+    },
+}
+
+/// Filter kind advertised in [`ResourceMetadata`] for `hydra:search` and OpenAPI documentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FilterKind {
+    /// String search filter (`?field=value`).
+    Search {
+        /// Matching strategy.
+        strategy: SearchStrategy,
+        /// Whether matching is case-insensitive.
+        case_insensitive: bool,
+    },
+    /// Exact typed equality filter (`?field=value`, including IRI relations).
+    Exact,
+    /// Range filter (`?field[gt]=...`, `[gte]`, `[lt]`, `[lte]`, `[between]`).
+    Range,
+    /// Date filter (`?field[before]=...`, `[strictly_before]`, `[after]`, `[strictly_after]`).
+    Date {
+        /// Null-handling mode.
+        null_management: DateNullManagement,
+    },
+    /// Boolean equality filter (`?field=true|false`).
+    Boolean,
+    /// Numeric equality filter (`?field=42`).
+    Numeric,
+    /// Null-existence filter (`?exists[field]=true|false`).
+    Exists,
+    /// Order filter (`?order[field]=asc|desc`).
+    Order,
+    /// Sparse fieldset filter (`?properties[]=...`).
+    Property,
+    /// Custom user-defined filter parameter.
+    Custom,
+}
+
+/// Compile-time descriptor for a single query filter variable advertised in `hydra:search` and
+/// OpenAPI documentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilterMetadata {
+    /// Query parameter variable name (for example `"title"`, `"price[gte]"`, `"order[title]"`).
+    pub variable: &'static str,
+    /// Associated API property name (for example `"title"`, `"price"`, `"author.name"`).
+    pub property: &'static str,
+    /// Filter classification.
+    pub kind: FilterKind,
+    /// Whether the filter variable is required.
+    pub required: bool,
+}
+
+/// Compile-time metadata for a URI path variable declared on an operation or subresource.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UriVariableMetadata {
+    /// Variable placeholder name in the URI template (for example `"author_id"`).
+    pub name: &'static str,
+    /// Inferred schema type for OpenAPI documentation.
+    pub property_type: PropertyType,
 }
 
 /// Compile-time metadata for a single property on an API resource.
@@ -150,7 +238,7 @@ pub enum PropertyType {
 pub struct PropertyMetadata {
     /// Rust struct field identifier.
     pub name: &'static str,
-    /// Serialized JSON property key.
+    /// Serialized JSON property key (after applying any name converter).
     pub serialized_name: &'static str,
     /// Rust type expression as a string (for diagnostics and schema mapping).
     pub rust_type: &'static str,
@@ -168,6 +256,14 @@ pub struct PropertyMetadata {
     pub required: bool,
     /// Whether `null` is a valid value (`Option<T>`).
     pub nullable: bool,
+    /// Whether this property can be used in `?order[...]`.
+    pub sortable: bool,
+    /// Relation classification (`None`, `Iri`, or `Embedded`).
+    pub relation: RelationKind,
+    /// Named normalization groups including this field (empty when using default `read`).
+    pub read_groups: &'static [&'static str],
+    /// Named denormalization groups including this field (empty when using default `write`).
+    pub write_groups: &'static [&'static str],
 }
 
 /// Compile-time metadata for a single operation declared on an API resource.
@@ -179,7 +275,7 @@ pub struct OperationMetadata {
     pub kind: OperationKind,
     /// HTTP method handled by this operation.
     pub method: HttpMethod,
-    /// Route URI template (for example `"/books"` or `"/books/{id}"`).
+    /// Route URI template (for example `"/books"`, `"/books/{id}"`, or `"/authors/{author_id}/books"`).
     pub uri_template: &'static str,
     /// Default HTTP status code returned on success.
     pub status_code: StatusCode,
@@ -189,6 +285,12 @@ pub struct OperationMetadata {
     pub processor_type: Option<&'static str>,
     /// Optional human-readable summary for OpenAPI / Hydra docs.
     pub summary: Option<&'static str>,
+    /// Validation groups active for write operations (defaults to `&["Default"]`).
+    pub validation_groups: &'static [&'static str],
+    /// Explicit URI path variables for subresources or custom templates.
+    pub uri_variables: &'static [UriVariableMetadata],
+    /// Whether this operation is a subresource route.
+    pub is_subresource: bool,
 }
 
 /// Complete compile-time metadata for an API resource.
@@ -210,6 +312,14 @@ pub struct ResourceMetadata {
     pub operations: &'static [OperationMetadata],
     /// Resource-level pagination defaults.
     pub pagination: PaginationConfig,
+    /// Query filters advertised in `hydra:search` and OpenAPI.
+    pub filters: &'static [FilterMetadata],
+    /// Resource default ordering (serialized property names).
+    pub default_order: &'static [(&'static str, SortDirection)],
+    /// Whether `?properties[]=...` sparse fieldsets are enabled.
+    pub property_filter_enabled: bool,
+    /// Optional maximum embedding depth for nested [`crate::Embedded`] resources.
+    pub max_depth: Option<usize>,
 }
 
 impl ResourceMetadata {
@@ -231,6 +341,10 @@ impl ResourceMetadata {
     ///     properties: &[],
     ///     operations: &[],
     ///     pagination: PaginationConfig::DEFAULT,
+    ///     filters: &[],
+    ///     default_order: &[],
+    ///     property_filter_enabled: false,
+    ///     max_depth: None,
     /// };
     ///
     /// assert_eq!(META.primary_type(), "https://schema.org/Book");
@@ -246,5 +360,14 @@ impl ResourceMetadata {
     /// Returns the first identifier property declared on this resource, if any.
     pub fn identifier_property(&self) -> Option<&'static PropertyMetadata> {
         self.properties.iter().find(|p| p.identifier)
+    }
+
+    /// Maps a Rust struct field name to its serialized JSON property name (or returns `rust_name`
+    /// unchanged if not found).
+    pub fn serialized_name_for<'a>(&self, rust_name: &'a str) -> &'a str {
+        self.properties
+            .iter()
+            .find(|p| p.name == rust_name)
+            .map_or(rust_name, |p| p.serialized_name)
     }
 }

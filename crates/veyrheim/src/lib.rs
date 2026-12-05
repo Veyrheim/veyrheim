@@ -23,9 +23,13 @@ pub use veyrheim_jsonld as jsonld;
 pub use veyrheim_macros as macros;
 
 pub use veyrheim_core::{
-    ApiError, ApiResource, CollectionContext, CollectionProvider, ConstraintViolation, ItemContext,
-    ItemProvider, Page, PageMode, PaginationConfig, PaginationInput, PatchField, Principal,
-    ProcessContext, Processor, ResourceMetadata, SingleId, StateRegistry, StatusCode, Uuid,
+    ApiError, ApiResource, BooleanFilter, CollectionContext, CollectionProvider,
+    ConstraintViolation, CustomFilter, DateFilter, DateNullManagement, DateTime, Decimal, Embedded,
+    ExactFilter, ExistsFilter, FilterCondition, FilterQueryParam, FilterScalar, Iri, ItemContext,
+    ItemProvider, NumericFilter, OrderSpec, Page, PageMode, PaginationConfig, PaginationInput,
+    PatchField, Principal, ProcessContext, Processor, QueryParams, RangeFilter, ResourceFilters,
+    ResourceMetadata, SearchFilter, SearchStrategy, SingleId, SortDirection, StateRegistry,
+    StatusCode, Utc, Uuid, ValidateResource, ValidationContext, garde, when_group,
 };
 pub use veyrheim_macros::ApiResource;
 

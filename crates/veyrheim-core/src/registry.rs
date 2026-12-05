@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use crate::{
     ApiResource, CollectionProvider, ErasedCollectionProvider, ErasedItemProvider, ErasedProcessor,
-    ItemProvider, OperationMetadata, Processor, ResourceMetadata, UriVariables,
+    ErasedSubresourceCollectionProvider, ItemProvider, OperationMetadata, Processor,
+    ResourceMetadata, SubresourceCollectionAdapter, UriVariables,
 };
 
 /// Role of a state handler referenced by an operation.
@@ -170,6 +171,35 @@ impl StateRegistry {
             })
     }
 
+    /// Resolves a registered concrete type `P` as an erased subresource [`CollectionProvider`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MissingBinding`] if `P` has not been registered.
+    pub fn resolve_subresource_collection_provider<R, V, P>(
+        &self,
+        resource_name: &'static str,
+        operation: &'static OperationMetadata,
+    ) -> Result<Arc<dyn ErasedSubresourceCollectionProvider<R>>, MissingBinding>
+    where
+        R: ApiResource,
+        V: UriVariables,
+        P: CollectionProvider<R, V>,
+    {
+        self.get::<P>()
+            .map(|arc| {
+                let erased: Arc<dyn ErasedSubresourceCollectionProvider<R>> =
+                    Arc::new(SubresourceCollectionAdapter::<R, V, P>::new(arc));
+                erased
+            })
+            .ok_or(MissingBinding {
+                resource_name,
+                operation,
+                role: BindingRole::CollectionProvider,
+                type_name: type_name::<P>(),
+            })
+    }
+
     /// Resolves a registered concrete type `Pr` as an erased [`Processor`].
     ///
     /// # Errors
@@ -217,11 +247,27 @@ pub enum ResolvedOperation<R: ApiResource> {
         /// Resolved collection provider.
         provider: Arc<dyn ErasedCollectionProvider<R, ()>>,
     },
+    /// `GET /parents/{parent_id}/children`
+    SubresourceGetCollection {
+        /// Operation metadata (including `uri_variables` and `uri_template`).
+        metadata: &'static OperationMetadata,
+        /// Resolved subresource collection provider.
+        provider: Arc<dyn ErasedSubresourceCollectionProvider<R>>,
+    },
     /// `POST /{path}`
     Post {
         /// Operation metadata.
         metadata: &'static OperationMetadata,
         /// Resolved processor.
+        processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
+    },
+    /// `PUT /{path}/{id}`
+    Put {
+        /// Operation metadata.
+        metadata: &'static OperationMetadata,
+        /// Resolved item provider to load `previous_data`.
+        provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
+        /// Resolved processor to persist the replaced resource.
         processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
     },
     /// `PATCH /{path}/{id}`

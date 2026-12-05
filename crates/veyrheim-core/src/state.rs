@@ -2,14 +2,17 @@
 //!
 //! As decided in ADR 0001, public traits use native `impl Future<...> + Send` (allowing callers
 //! to write plain `async fn` in `impl` blocks without `#[async_trait]`), while internal
-//! object-safe erasure traits allow runtime registry storage and dynamic decoration.
+//! object-safe erasure traits allow runtime registry storage, subresource routing, and dynamic
+//! decoration.
 
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use crate::{
-    ApiError, ApiResource, OperationMetadata, Page, PaginationInput, SingleId, UriVariables,
+    ApiError, ApiResource, OperationMetadata, OrderSpec, Page, PaginationInput, SingleId,
+    UriVariables,
 };
 
 /// Heap-allocated, `Send` boxed future used across object-safe erased provider/processor seams.
@@ -110,15 +113,16 @@ impl<R: ApiResource, Id> ItemContext<R, SingleId<Id>> {
 #[derive(Debug)]
 pub struct CollectionContext<R: ApiResource, V = ()> {
     uri_variables: V,
+    filters: R::Filters,
+    order: OrderSpec<R::Filterable>,
     pagination: PaginationInput,
     operation: &'static OperationMetadata,
     user: Option<Principal>,
-    _resource: PhantomData<fn() -> R>,
 }
 
 impl<R: ApiResource, V> CollectionContext<R, V> {
-    /// Creates a new [`CollectionContext`].
-    pub const fn new(
+    /// Creates a [`CollectionContext`] with empty filters and default ordering.
+    pub fn new(
         uri_variables: V,
         pagination: PaginationInput,
         operation: &'static OperationMetadata,
@@ -126,17 +130,47 @@ impl<R: ApiResource, V> CollectionContext<R, V> {
     ) -> Self {
         Self {
             uri_variables,
+            filters: R::Filters::default(),
+            order: OrderSpec::default(),
             pagination,
             operation,
             user,
-            _resource: PhantomData,
         }
     }
 
-    /// Returns the typed URI variables (empty `()` for top-level collections, or parent IDs for
+    /// Creates a [`CollectionContext`] carrying parsed filters and ordering.
+    pub const fn with_query(
+        uri_variables: V,
+        filters: R::Filters,
+        order: OrderSpec<R::Filterable>,
+        pagination: PaginationInput,
+        operation: &'static OperationMetadata,
+        user: Option<Principal>,
+    ) -> Self {
+        Self {
+            uri_variables,
+            filters,
+            order,
+            pagination,
+            operation,
+            user,
+        }
+    }
+
+    /// Returns the typed URI variables (`()` for top-level collections, or parent identifiers for
     /// subresources).
     pub const fn uri_variables(&self) -> &V {
         &self.uri_variables
+    }
+
+    /// Returns the parsed, strongly typed filters for this resource.
+    pub const fn filters(&self) -> &R::Filters {
+        &self.filters
+    }
+
+    /// Returns the parsed, strongly typed ordering specification for this resource.
+    pub const fn order(&self) -> &OrderSpec<R::Filterable> {
+        &self.order
     }
 
     /// Returns the validated pagination parameters.
@@ -305,6 +339,63 @@ where
         ctx: &'a CollectionContext<R, V>,
     ) -> BoxFuture<'a, Result<Page<R>, ApiError>> {
         Box::pin(self.provide(ctx))
+    }
+}
+
+/// Object-safe erased bridge over a subresource [`CollectionProvider<R, V>`] that parses raw path
+/// segments into typed `V` before invoking the provider.
+pub trait ErasedSubresourceCollectionProvider<R: ApiResource>: Send + Sync + 'static {
+    /// Parses `segments` into the subresource's typed [`UriVariables`] and invokes the provider.
+    fn provide_subresource<'a>(
+        &'a self,
+        segments: &'a [(&'a str, &'a str)],
+        filters: R::Filters,
+        order: OrderSpec<R::Filterable>,
+        pagination: PaginationInput,
+        operation: &'static OperationMetadata,
+        user: Option<Principal>,
+    ) -> BoxFuture<'a, Result<Page<R>, ApiError>>;
+}
+
+/// Concrete adapter turning an `Arc<P>` (where `P: CollectionProvider<R, V>`) into an
+/// [`ErasedSubresourceCollectionProvider<R>`].
+pub struct SubresourceCollectionAdapter<R, V, P> {
+    provider: Arc<P>,
+    _marker: PhantomData<fn() -> (R, V)>,
+}
+
+impl<R, V, P> SubresourceCollectionAdapter<R, V, P> {
+    /// Wraps a resolved `Arc<P>` provider for subresource dispatch.
+    pub const fn new(provider: Arc<P>) -> Self {
+        Self {
+            provider,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<R, V, P> ErasedSubresourceCollectionProvider<R> for SubresourceCollectionAdapter<R, V, P>
+where
+    R: ApiResource,
+    V: UriVariables,
+    P: CollectionProvider<R, V>,
+{
+    fn provide_subresource<'a>(
+        &'a self,
+        segments: &'a [(&'a str, &'a str)],
+        filters: R::Filters,
+        order: OrderSpec<R::Filterable>,
+        pagination: PaginationInput,
+        operation: &'static OperationMetadata,
+        user: Option<Principal>,
+    ) -> BoxFuture<'a, Result<Page<R>, ApiError>> {
+        Box::pin(async move {
+            let vars = V::parse_segments(segments)?;
+            let ctx = CollectionContext::<R, V>::with_query(
+                vars, filters, order, pagination, operation, user,
+            );
+            self.provider.provide(&ctx).await
+        })
     }
 }
 
