@@ -1,6 +1,7 @@
 [package]
 name = "veyrheim"
 description = "A compile-time JSON-LD / Hydra REST API framework for Rust."
+readme = "../../README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

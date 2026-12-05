@@ -1,0 +1,152 @@
+name: Release Crates
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run packaging and verification without publishing to crates.io
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  verify:
+    name: Verify Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify tag matches workspace version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          WS_VERSION="$(python3 -c 'import re; t = open("Cargo.toml").read(); m = re.search(r"(?ms)^\[workspace\.package\]\s*(.*?)(?=^\[|\Z)", t); print(re.search(r"(?m)^version\s*=\s*\"([^\"]+)\"", m.group(1)).group(1))')"
+          if [ "$TAG_VERSION" != "$WS_VERSION" ]; then
+            echo "Tag version ($TAG_VERSION) does not match Cargo.toml workspace version ($WS_VERSION)" >&2
+            exit 1
+          fi
+
+      - name: Run release check
+        run: ./scripts/release.sh check
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Run tests (--all-features)
+        run: cargo test --workspace --all-features
+
+      - name: Run tests (--no-default-features)
+        run: cargo test --workspace --no-default-features
+
+      - name: Build strict rustdoc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --all-features --no-deps
+
+  publish:
+    name: Publish to crates.io
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Publish crates in topological order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c 'import re; t = open("Cargo.toml").read(); m = re.search(r"(?ms)^\[workspace\.package\]\s*(.*?)(?=^\[|\Z)", t); print(re.search(r"(?m)^version\s*=\s*\"([^\"]+)\"", m.group(1)).group(1))')"
+          CRATES=(
+            veyrheim-core
+            veyrheim-macros
+            veyrheim-jsonld
+            veyrheim-cache
+            veyrheim-orm
+            veyrheim-openapi
+            veyrheim-http
+            veyrheim-test
+            veyrheim
+          )
+
+          for crate in "${CRATES[@]}"; do
+            if [ "${DRY_RUN}" = "true" ]; then
+              echo "[dry-run] Packaging ${crate} ${VERSION}..."
+              cargo package -p "${crate}" --allow-dirty --no-verify
+              continue
+            fi
+
+            status="$(curl -s -o /dev/null -w '%{http_code}' -H 'User-Agent: veyrheim-release' "https://crates.io/api/v1/crates/${crate}/${VERSION}")"
+            if [ "$status" = "200" ]; then
+              echo "Skipping ${crate} ${VERSION} (already published on crates.io)"
+              continue
+            fi
+
+            echo "Publishing ${crate} ${VERSION}..."
+            cargo publish -p "${crate}" --locked
+            echo "Waiting for crates.io index propagation..."
+            sleep 25
+          done
+
+  github-release:
+    name: GitHub Release
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Extract changelog notes
+        id: notes
+        run: |
+          python3 - "$GITHUB_REF_NAME" <<'PY' > release_notes.md
+          import re
+          import sys
+          from pathlib import Path
+
+          tag = sys.argv[1]
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pat = re.compile(r"(?ms)^## \[" + re.escape(tag) + r"\][^\n]*\n(.*?)(?=^## \[|\Z)")
+          m = pat.search(text)
+          if m and m.group(1).strip():
+              print(m.group(1).strip())
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            if [ -s release_notes.md ]; then
+              gh release edit "$GITHUB_REF_NAME" --notes-file release_notes.md
+            fi
+          else
+            if [ -s release_notes.md ]; then
+              gh release create "$GITHUB_REF_NAME" \
+                --title "Veyrheim ${GITHUB_REF_NAME}" \
+                --notes-file release_notes.md \
+                --generate-notes
+            else
+              gh release create "$GITHUB_REF_NAME" \
+                --title "Veyrheim ${GITHUB_REF_NAME}" \
+                --generate-notes
+            fi
+          fi
