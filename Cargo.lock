@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "bookstore"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4557,7 +4557,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "veyrheim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "garde",
@@ -4579,7 +4579,7 @@ dependencies = [
 
 [[package]]
 name = "veyrheim-cache"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "chrono",
@@ -4623,7 +4623,7 @@ dependencies = [
 
 [[package]]
 name = "veyrheim-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "garde",
@@ -4637,7 +4637,7 @@ dependencies = [
 
 [[package]]
 name = "veyrheim-http"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "criterion",
@@ -4662,7 +4662,7 @@ dependencies = [
 
 [[package]]
 name = "veyrheim-jsonld"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "insta",
  "serde",
@@ -4672,7 +4672,7 @@ dependencies = [
 
 [[package]]
 name = "veyrheim-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4681,7 +4681,7 @@ dependencies = [
 
 [[package]]
 name = "veyrheim-openapi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "insta",
  "serde_json",
@@ -4692,7 +4692,7 @@ dependencies = [
 
 [[package]]
 name = "veyrheim-orm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "rust_decimal",
@@ -4704,7 +4704,7 @@ dependencies = [
 
 [[package]]
 name = "veyrheim-test"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "garde",

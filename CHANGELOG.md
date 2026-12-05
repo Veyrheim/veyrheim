@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-05
+
 ### Framework
 - Made `LIKE` wildcard escaping in `veyrheim-orm` ANSI-portable (`ESCAPE '!'`) across SQLite, PostgreSQL, and MySQL.
 - Added multi-database integration tests across file-backed SQLite, PostgreSQL 17, and MySQL 8.4 for `veyrheim-orm` and `examples/bookstore`, backed by `compose.yaml`, `make db-up`, `make test-db`, and the CI `test-databases` job.
