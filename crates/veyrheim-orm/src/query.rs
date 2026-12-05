@@ -1,7 +1,7 @@
 //! Exhaustive-match filter and ordering helpers (`apply_filters` / `apply_order`) for ORM
 //! `Select<E>` queries.
 
-use sea_orm::sea_query::{Expr, ExprTrait, Func, SimpleExpr};
+use sea_orm::sea_query::{Expr, ExprTrait, Func, LikeExpr, SimpleExpr};
 use sea_orm::{
     Condition, EntityTrait, IntoSimpleExpr, Order, QueryFilter, QueryOrder, Select, Value,
 };
@@ -105,13 +105,13 @@ fn apply_search<E: EntityTrait>(
         let escaped = escape_like(&needle);
         let cond_expr = match search.strategy {
             SearchStrategy::Exact => lhs.clone().eq(needle),
-            SearchStrategy::Partial => lhs.clone().like(format!("%{escaped}%")),
-            SearchStrategy::Start => lhs.clone().like(format!("{escaped}%")),
-            SearchStrategy::End => lhs.clone().like(format!("%{escaped}")),
+            SearchStrategy::Partial => lhs.clone().like(like_pattern(format!("%{escaped}%"))),
+            SearchStrategy::Start => lhs.clone().like(like_pattern(format!("{escaped}%"))),
+            SearchStrategy::End => lhs.clone().like(like_pattern(format!("%{escaped}"))),
             SearchStrategy::WordStart => {
                 let mut word = Condition::any();
-                word = word.add(lhs.clone().like(format!("{escaped}%")));
-                word = word.add(lhs.clone().like(format!("% {escaped}%")));
+                word = word.add(lhs.clone().like(like_pattern(format!("{escaped}%"))));
+                word = word.add(lhs.clone().like(like_pattern(format!("% {escaped}%"))));
                 any = any.add(word);
                 continue;
             }
@@ -211,5 +211,12 @@ fn scalar_to_sea_value(scalar: &FilterScalar) -> Value {
 }
 
 fn escape_like(input: &str) -> String {
-    input.replace('%', "\\%").replace('_', "\\_")
+    input
+        .replace('!', "!!")
+        .replace('%', "!%")
+        .replace('_', "!_")
+}
+
+fn like_pattern(pattern: String) -> LikeExpr {
+    LikeExpr::new(pattern).escape('!')
 }

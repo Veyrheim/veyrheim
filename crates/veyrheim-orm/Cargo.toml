@@ -18,7 +18,7 @@ veyrheim-core.workspace = true
 [dev-dependencies]
 chrono.workspace = true
 rust_decimal.workspace = true
-sea-orm = { workspace = true, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "with-chrono", "with-rust_decimal", "with-uuid"] }
+sea-orm = { workspace = true, features = ["macros", "runtime-tokio-rustls", "sqlx-mysql", "sqlx-postgres", "sqlx-sqlite", "with-chrono", "with-rust_decimal", "with-uuid"] }
 tokio.workspace = true
 uuid.workspace = true
 
