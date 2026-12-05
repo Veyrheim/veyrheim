@@ -11,8 +11,8 @@ ADRs created in Phase 0 start with status `Proposed` and are promoted to `Accept
 | [0002](0002-content-negotiation-and-jsonld.md) | JSON-LD Content Negotiation, `application/json` Alias, and `@context` Strategy | Accepted | Phase 0 |
 | [0003](0003-validation-crate.md) | Validation Engine Selection (`garde` vs `validator`) | Accepted | Phase 0 |
 | [0004](0004-phase2-data-layer.md) | Phase 2 Data Layer: Filters, `{Resource}Filterable`, Relations, Validation, Subresources, and `PUT` | Accepted | Phase 2 |
+| [0005](0005-phase4-extensibility-and-security.md) | Phase 4 Extensibility & Security Architecture | Accepted | Phase 4 |
 
 ## Planned ADRs (Later Phases)
 
-- **Phase 4**: Security expression language vs typed authorization closures/voters, and lifecycle hook architecture.
 - **Phase 5**: Mercure decorator protocol and HTTP caching / IRI invalidation model.
