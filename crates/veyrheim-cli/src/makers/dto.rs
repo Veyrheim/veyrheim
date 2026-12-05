@@ -5,9 +5,13 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
+use crate::makers::field_wizard::{FieldWizardMode, prompt_fields_wizard};
 use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
+use crate::project_index::ProjectIndex;
+use crate::prompt::{Prompter, SelectItem, TextPrompt};
 use crate::scaffold_resource::{FieldSpec, GeneratedFile, write_generated_files};
+use crate::theme::Theme;
 
 /// Kind of DTO structs to generate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -52,6 +56,101 @@ pub struct MakeDtoOptions {
     pub dir: PathBuf,
     /// Overwrite existing files if present.
     pub force: bool,
+}
+
+/// Resolves [`MakeDtoOptions`] interactively using project autocomplete and the field wizard.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing or invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_dto_interactive(
+    prompter: &mut dyn Prompter,
+    index: &ProjectIndex,
+    theme: Theme,
+    name: Option<String>,
+    resource: Option<String>,
+    kind: Option<String>,
+    fields: Option<String>,
+    dir: PathBuf,
+    force: bool,
+) -> Result<MakeDtoOptions> {
+    let resolved_name = if let Some(n) = name {
+        n
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid DTO identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("DTO base name (PascalCase, e.g. Discount)")
+                .placeholder("Discount")
+                .validator(&validator),
+        )?
+    };
+
+    let resolved_resource = match resource {
+        Some(r) => {
+            let trimmed = r.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        }
+        None if prompter.is_interactive() => {
+            let suggestions = index.resource_names();
+            let raw = prompter.text_with_options(
+                TextPrompt::new("Owning resource (blank for shared `src/dto/`)")
+                    .default("")
+                    .placeholder("e.g. Book")
+                    .suggestions(&suggestions),
+            )?;
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(to_pascal_case(trimmed))
+            }
+        }
+        None => None,
+    };
+
+    let resolved_kind = match kind {
+        Some(raw) => DtoKind::parse(&raw)?,
+        None if prompter.is_interactive() => {
+            let items = [
+                SelectItem::new("both", "Generate both `<Name>Input` and `<Name>Output`"),
+                SelectItem::new("input", "Deserialized + validated `<Name>Input` only"),
+                SelectItem::new("output", "Serialized `<Name>Output` only"),
+            ];
+            let idx = prompter.select_items("DTO kind", &items, 0)?;
+            match idx {
+                1 => DtoKind::Input,
+                2 => DtoKind::Output,
+                _ => DtoKind::Both,
+            }
+        }
+        None => DtoKind::Both,
+    };
+
+    let resolved_fields = match fields {
+        Some(csv) => FieldSpec::parse_csv(&csv)?,
+        None => prompt_fields_wizard(prompter, index, &[], FieldWizardMode::Dto, theme)?,
+    };
+
+    Ok(MakeDtoOptions {
+        name: resolved_name,
+        resource: resolved_resource,
+        kind: resolved_kind,
+        fields: resolved_fields,
+        dir,
+        force,
+    })
 }
 
 /// Renders the DTO source file without touching disk.

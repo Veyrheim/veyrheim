@@ -6,6 +6,8 @@ use anyhow::{Result, bail};
 
 use crate::makers::{MakerOutput, format_maker_summary, maybe_wire};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
+use crate::project_index::ProjectIndex;
+use crate::prompt::{Prompter, TextPrompt};
 use crate::scaffold_resource::{GeneratedFile, write_generated_files};
 use crate::wiring::WireItem;
 
@@ -24,6 +26,98 @@ pub struct MakeVoterOptions {
     pub no_wire: bool,
     /// Overwrite existing files if present.
     pub force: bool,
+}
+
+/// Resolves [`MakeVoterOptions`] interactively with resource autocomplete and a smart
+/// `<RESOURCE>_EDIT` default attribute.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing or invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_voter_interactive(
+    prompter: &mut dyn Prompter,
+    index: &ProjectIndex,
+    name: Option<String>,
+    resource: Option<String>,
+    attribute: Option<String>,
+    dir: PathBuf,
+    no_wire: bool,
+    force: bool,
+) -> Result<MakeVoterOptions> {
+    let resolved_name = if let Some(n) = name {
+        n
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid voter identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("Voter name (PascalCase, e.g. BookOwnerVoter)")
+                .placeholder("BookOwnerVoter")
+                .validator(&validator),
+        )?
+    };
+
+    let resolved_resource = match resource {
+        Some(r) => {
+            let trimmed = r.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(to_pascal_case(trimmed))
+            }
+        }
+        None if prompter.is_interactive() => {
+            let suggestions = index.resource_names();
+            let raw = prompter.text_with_options(
+                TextPrompt::new("Target resource (blank for all resources)")
+                    .default("")
+                    .placeholder("e.g. Book")
+                    .suggestions(&suggestions),
+            )?;
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(to_pascal_case(trimmed))
+            }
+        }
+        None => None,
+    };
+
+    let default_attr = resolved_resource.as_deref().map_or_else(
+        || {
+            format!(
+                "{}_ACCESS",
+                to_snake_case(&resolved_name).to_ascii_uppercase()
+            )
+        },
+        |res| format!("{}_EDIT", to_snake_case(res).to_ascii_uppercase()),
+    );
+
+    let resolved_attribute = match attribute {
+        Some(attr) => attr,
+        None if prompter.is_interactive() => prompter.text_with_options(
+            TextPrompt::new("Security attribute checked by `is_granted(...)`")
+                .default(&default_attr)
+                .suggestions(&index.security_attributes),
+        )?,
+        None => default_attr,
+    };
+
+    Ok(MakeVoterOptions {
+        name: resolved_name,
+        resource: resolved_resource,
+        attribute: resolved_attribute,
+        dir,
+        no_wire,
+        force,
+    })
 }
 
 /// Renders the `veyrheim::SecurityVoter` source file without touching disk.

@@ -6,8 +6,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+use crate::makers::field_wizard::{FieldWizardMode, prompt_fields_wizard};
+use crate::makers::plan::FileEditPlan;
+use crate::makers::plan_from_generated;
+use crate::makers::updater::parse_existing_struct_fields;
 use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
-use crate::prompt::Prompter;
+use crate::project_index::ProjectIndex;
+use crate::prompt::{Prompter, SelectItem, TextPrompt};
+use crate::theme::Theme;
+use crate::wiring::WireItem;
 
 /// Supported primary identifier types for generated resources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -149,7 +156,15 @@ impl FieldSpec {
     }
 
     fn is_option(&self) -> bool {
-        self.rust_type.starts_with("Option<")
+        self.rust_type.starts_with("Option<") && self.rust_type.ends_with('>')
+    }
+
+    /// Returns the inner Rust type if wrapped in `Option<T>`, or the full type otherwise.
+    pub fn inner_type(&self) -> &str {
+        self.rust_type
+            .strip_prefix("Option<")
+            .and_then(|rest| rest.strip_suffix('>'))
+            .map_or(self.rust_type.as_str(), str::trim)
     }
 
     /// Returns the inner resource type if this field is `Iri<T>`.
@@ -161,9 +176,32 @@ impl FieldSpec {
             .filter(|s| !s.is_empty())
     }
 
-    /// Returns `true` if this field is `Embedded<T>`.
+    /// Returns the inner resource type if this field is `Option<Iri<T>>`.
+    pub fn option_iri_target(&self) -> Option<&str> {
+        if !self.is_option() {
+            return None;
+        }
+        self.inner_type()
+            .strip_prefix("Iri<")
+            .and_then(|rest| rest.strip_suffix('>'))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Returns `true` if this field is `Option<Iri<T>>`.
+    pub fn is_option_iri(&self) -> bool {
+        self.option_iri_target().is_some()
+    }
+
+    /// Returns the target resource type for either `Iri<T>` or `Option<Iri<T>>`.
+    pub fn any_iri_target(&self) -> Option<&str> {
+        self.iri_target().or_else(|| self.option_iri_target())
+    }
+
+    /// Returns `true` if this field is `Embedded<T>` (or `Option<Embedded<T>>`).
     pub fn is_embedded(&self) -> bool {
-        self.rust_type.starts_with("Embedded<") && self.rust_type.ends_with('>')
+        let inner = self.inner_type();
+        inner.starts_with("Embedded<") && inner.ends_with('>')
     }
 
     /// Returns `true` if this field is `DateTime<Utc>`.
@@ -171,9 +209,37 @@ impl FieldSpec {
         self.rust_type == "DateTime<Utc>" || self.rust_type == "chrono::DateTime<chrono::Utc>"
     }
 
+    /// Returns `true` if this field requires `chrono::{DateTime, Utc}` (including `Option<DateTime<Utc>>`).
+    pub fn needs_chrono_datetime(&self) -> bool {
+        matches!(
+            self.inner_type(),
+            "DateTime<Utc>" | "chrono::DateTime<chrono::Utc>"
+        )
+    }
+
+    /// Returns `true` if this field is `NaiveDate`.
+    pub fn is_naive_date(&self) -> bool {
+        matches!(self.rust_type.as_str(), "NaiveDate" | "chrono::NaiveDate")
+    }
+
+    /// Returns `true` if this field requires `chrono::NaiveDate` (including `Option<NaiveDate>`).
+    pub fn needs_chrono_naive_date(&self) -> bool {
+        matches!(self.inner_type(), "NaiveDate" | "chrono::NaiveDate")
+    }
+
     /// Returns `true` if this field is `Decimal`.
     pub fn is_decimal(&self) -> bool {
         self.rust_type == "Decimal" || self.rust_type == "rust_decimal::Decimal"
+    }
+
+    /// Returns `true` if this field requires `rust_decimal::Decimal` (including `Option<Decimal>`).
+    pub fn needs_decimal(&self) -> bool {
+        matches!(self.inner_type(), "Decimal" | "rust_decimal::Decimal")
+    }
+
+    /// Returns `true` if this field is `serde_json::Value` (or `Option<serde_json::Value>`).
+    pub fn is_json_value(&self) -> bool {
+        matches!(self.inner_type(), "serde_json::Value" | "Value")
     }
 
     /// Returns `true` if this field is `bool`.
@@ -186,19 +252,22 @@ impl FieldSpec {
         matches!(self.rust_type.as_str(), "i32" | "i64" | "u32" | "u64")
     }
 
-    /// Returns the ORM column field name (appending `_id` for `Iri<T>` fields).
+    /// Returns the ORM column field name (appending `_id` for `Iri<T>` and `Option<Iri<T>>` fields).
     pub fn orm_column_name(&self) -> String {
-        if self.iri_target().is_some() {
+        if self.any_iri_target().is_some() {
             format!("{}_id", self.name)
         } else {
             self.name.clone()
         }
     }
 
-    /// Returns the ORM column Rust type (`Uuid` for `Iri<T>` fields, otherwise `rust_type`).
+    /// Returns the ORM column Rust type (`Uuid` for `Iri<T>`, `Option<Uuid>` for `Option<Iri<T>>`,
+    /// otherwise `rust_type`).
     pub fn orm_column_type(&self) -> &str {
         if self.iri_target().is_some() {
             "Uuid"
+        } else if self.is_option_iri() {
+            "Option<Uuid>"
         } else {
             &self.rust_type
         }
@@ -351,6 +420,251 @@ pub fn resolve_resource_options_interactive(
         },
         resolved_security,
     ))
+}
+
+/// Outcome of [`resolve_resource_wizard`]: either scaffold a brand-new resource or add fields
+/// to an existing resource slice.
+#[derive(Debug, Clone)]
+pub enum ResourceResolution {
+    /// Scaffold a new resource vertical slice.
+    Create {
+        /// Resolved resource generation options.
+        opts: MakeResourceOptions,
+        /// Optional resource-level `security` expression.
+        security: Option<String>,
+    },
+    /// Add new fields to an existing resource slice in place.
+    Update {
+        /// Existing resource name in `PascalCase`.
+        name: String,
+        /// Parent source directory containing `<snake>/mod.rs`.
+        dir: PathBuf,
+        /// Newly requested fields to append.
+        new_fields: Vec<FieldSpec>,
+    },
+}
+
+/// Project-aware interactive wizard for `veyrheim make:resource`.
+///
+/// Detects existing `<dir>/<snake>/mod.rs` when `!force` and enters Update mode to add fields
+/// in place. Otherwise guides through ID type, operations, field-by-field wizard, ORM toggle,
+/// and security expression with autocomplete from `index`.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing, validation fails, or reading an existing
+/// resource file fails.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn resolve_resource_wizard(
+    prompter: &mut dyn Prompter,
+    index: &ProjectIndex,
+    theme: Theme,
+    name: Option<String>,
+    path: Option<String>,
+    dir: PathBuf,
+    id_type: Option<String>,
+    operations: Option<String>,
+    fields: Option<String>,
+    orm: Option<bool>,
+    security: Option<String>,
+    force: bool,
+) -> Result<ResourceResolution> {
+    let resource_suggestions = index.resource_names();
+    let resolved_name = if let Some(n) = name {
+        n
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid Rust resource identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("Resource name (PascalCase, e.g. Article)")
+                .placeholder("Article")
+                .suggestions(&resource_suggestions)
+                .validator(&validator),
+        )?
+    };
+
+    let pascal = to_pascal_case(&resolved_name);
+    if !is_valid_rust_ident(&pascal) {
+        bail!("invalid resource name `{resolved_name}`");
+    }
+    let snake = to_snake_case(&pascal);
+    let existing_mod = dir.join(&snake).join("mod.rs");
+
+    if !force && existing_mod.exists() {
+        prompter.print_note(&format!(
+            "Resource `{pascal}` already exists! Let's add new fields."
+        ));
+        let source = fs::read_to_string(&existing_mod)
+            .with_context(|| format!("failed to read `{}`", existing_mod.display()))?;
+        let existing_fields = parse_existing_struct_fields(&source, "ApiResource")
+            .unwrap_or_else(|_| vec!["id".to_owned()]);
+        let new_fields = match fields {
+            Some(csv) => FieldSpec::parse_csv(&csv)?,
+            None => prompt_fields_wizard(
+                prompter,
+                index,
+                &existing_fields,
+                FieldWizardMode::Resource,
+                theme,
+            )?,
+        };
+        return Ok(ResourceResolution::Update {
+            name: pascal,
+            dir,
+            new_fields,
+        });
+    }
+
+    let resolved_id_type = match id_type {
+        Some(raw) => IdType::parse(&raw)?,
+        None if prompter.is_interactive() => {
+            let items = [
+                SelectItem::new("uuid", "Time-ordered UUID v7 (recommended)"),
+                SelectItem::new("i32", "Auto-increment 32-bit signed integer"),
+                SelectItem::new("string", "Custom string slug identifier"),
+            ];
+            let idx = prompter.select_items("Primary identifier type", &items, 0)?;
+            match idx {
+                1 => IdType::I32,
+                2 => IdType::String,
+                _ => IdType::Uuid,
+            }
+        }
+        None => IdType::Uuid,
+    };
+
+    let resolved_ops = match operations {
+        Some(csv) => OperationKind::parse_csv(&csv)?,
+        None if prompter.is_interactive() => {
+            let choices = ["get", "get_collection", "post", "put", "patch", "delete"];
+            let selected = prompter.multi_select("Operations", &choices, &[0, 1, 2, 3, 4, 5])?;
+            let ops: Vec<OperationKind> = selected
+                .into_iter()
+                .filter_map(|i| OperationKind::ALL.get(i).copied())
+                .collect();
+            if ops.is_empty() {
+                bail!("at least one operation must be selected");
+            }
+            ops
+        }
+        None => OperationKind::ALL.to_vec(),
+    };
+
+    let resolved_fields = match fields {
+        Some(csv) => FieldSpec::parse_csv(&csv)?,
+        None => prompt_fields_wizard(
+            prompter,
+            index,
+            &["id".to_owned()],
+            FieldWizardMode::Resource,
+            theme,
+        )?,
+    };
+
+    let resolved_orm = match orm {
+        Some(v) => v,
+        None if prompter.is_interactive() => prompter.confirm(
+            "Generate SeaORM entity, mapper, and DB providers?",
+            index.has_orm,
+        )?,
+        None => index.has_orm,
+    };
+
+    let resolved_security = match security {
+        Some(rule) => {
+            let trimmed = rule.trim().to_owned();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        }
+        None if prompter.is_interactive() => {
+            let sec_suggestions: Vec<String> = index
+                .security_attributes
+                .iter()
+                .map(|attr| format!("is_granted('{attr}')"))
+                .collect();
+            let rule = prompter.text_with_options(
+                TextPrompt::new("Optional security rule (blank for public)")
+                    .default("")
+                    .placeholder("is_granted('ROLE_USER')")
+                    .suggestions(&sec_suggestions),
+            )?;
+            let trimmed = rule.trim().to_owned();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        }
+        None => None,
+    };
+
+    Ok(ResourceResolution::Create {
+        opts: MakeResourceOptions {
+            name: pascal,
+            path,
+            dir,
+            id_type: resolved_id_type,
+            operations: resolved_ops,
+            fields: resolved_fields,
+            orm: resolved_orm,
+            force,
+        },
+        security: resolved_security,
+    })
+}
+
+/// Builds a [`FileEditPlan`] for scaffolding a new resource vertical slice and optionally
+/// wiring it into `<opts.dir>/lib.rs`.
+///
+/// # Errors
+///
+/// Returns an error if the resource name is invalid or `lib.rs` cannot be read for wiring.
+pub fn plan_new_resource(
+    opts: &MakeResourceOptions,
+    security: Option<&str>,
+    no_wire: bool,
+) -> Result<FileEditPlan> {
+    let pascal = to_pascal_case(&opts.name);
+    let snake = to_snake_case(&pascal);
+    let files = generate_resource_files_with_security(opts, security)?;
+    let store_type = if opts.orm {
+        None
+    } else {
+        Some(format!("{snake}::{pascal}Store"))
+    };
+    let wire_item = WireItem::Resource {
+        mod_name: snake,
+        struct_name: pascal.clone(),
+        store_type,
+    };
+    let next_steps = if opts.orm {
+        vec![
+            "Run `veyrheim migrations:diff` to generate a SQL migration for the new entity."
+                .to_owned(),
+            format!("Run `veyrheim make:test {pascal}` to scaffold HTTP integration tests."),
+        ]
+    } else {
+        vec![format!(
+            "Run `veyrheim make:test {pascal}` to scaffold HTTP integration tests."
+        )]
+    };
+
+    plan_from_generated(
+        format!("Create resource `{pascal}`"),
+        &opts.dir,
+        &files,
+        Some((&opts.dir, &wire_item, no_wire)),
+        &next_steps,
+    )
 }
 
 /// Configuration for `veyrheim make:resource`.
@@ -565,18 +879,24 @@ fn render_resource_mod(
     }
     s.push('\n');
 
-    let needs_chrono = fields.iter().any(FieldSpec::is_datetime);
-    let needs_decimal = fields.iter().any(FieldSpec::is_decimal);
-    let needs_iri = fields.iter().any(|f| f.iri_target().is_some());
+    let needs_chrono_dt = fields.iter().any(FieldSpec::needs_chrono_datetime);
+    let needs_chrono_date = fields.iter().any(FieldSpec::needs_chrono_naive_date);
+    let needs_decimal = fields.iter().any(FieldSpec::needs_decimal);
+    let needs_uuid =
+        opts.id_type == IdType::Uuid || fields.iter().any(|f| f.inner_type() == "Uuid");
+    let needs_iri = fields.iter().any(|f| f.any_iri_target().is_some());
     let needs_embedded = fields.iter().any(FieldSpec::is_embedded);
 
-    if needs_chrono {
-        s.push_str("use chrono::{DateTime, Utc};\n");
+    match (needs_chrono_dt, needs_chrono_date) {
+        (true, true) => s.push_str("use chrono::{DateTime, NaiveDate, Utc};\n"),
+        (true, false) => s.push_str("use chrono::{DateTime, Utc};\n"),
+        (false, true) => s.push_str("use chrono::NaiveDate;\n"),
+        (false, false) => {}
     }
     if needs_decimal {
         s.push_str("use rust_decimal::Decimal;\n");
     }
-    if opts.id_type == IdType::Uuid {
+    if needs_uuid {
         s.push_str("use uuid::Uuid;\n");
     }
     let mut veyrheim_imports = vec!["ApiResource"];
@@ -632,32 +952,42 @@ fn render_resource_mod(
     );
     for field in fields {
         s.push('\n');
-        let _ = writeln!(s, "    /// `{}` property.", field.name);
-        if field.iri_target().is_some() {
-            s.push_str("    #[api(read, write, filter(exact))]\n");
-        } else if field.is_embedded() {
-            s.push_str("    #[api(read, write)]\n");
-        } else if field.is_datetime() {
-            s.push_str("    #[api(read, filter(date), sortable)]\n");
-        } else if field.is_decimal() {
-            s.push_str("    #[api(read, write, filter(range), sortable)]\n");
-        } else if field.is_bool() {
-            s.push_str("    #[api(read, write, filter(boolean))]\n");
-        } else if field.is_integer() {
-            s.push_str("    #[api(read, write, filter(numeric), sortable)]\n");
-        } else if field.is_string() {
-            s.push_str(
-                "    #[api(read, write, filter(search = \"partial\", case_insensitive), sortable)]\n",
-            );
-            s.push_str("    #[garde(length(min = 1))]\n");
-        } else if field.is_option() {
-            s.push_str("    #[api(read, write, filter(exists))]\n");
-        } else {
-            s.push_str("    #[api(read, write, sortable)]\n");
-        }
-        let _ = writeln!(s, "    pub {}: {},", field.name, field.rust_type);
+        s.push_str(&render_resource_field(field));
     }
     s.push_str("}\n");
+    s
+}
+
+/// Renders a single annotated `ApiResource` struct field block (including leading doc comment
+/// and `#[api(...)]` / `#[garde(...)]` attributes).
+pub(crate) fn render_resource_field(field: &FieldSpec) -> String {
+    let mut s = String::new();
+    let _ = writeln!(s, "    /// `{}` property.", field.name);
+    if field.iri_target().is_some() {
+        s.push_str("    #[api(read, write, filter(exact))]\n");
+    } else if field.is_option_iri() {
+        s.push_str("    #[api(read, write, filter(exists))]\n");
+    } else if field.is_embedded() || field.is_json_value() {
+        s.push_str("    #[api(read, write)]\n");
+    } else if field.is_datetime() || field.is_naive_date() {
+        s.push_str("    #[api(read, filter(date), sortable)]\n");
+    } else if field.is_decimal() {
+        s.push_str("    #[api(read, write, filter(range), sortable)]\n");
+    } else if field.is_bool() {
+        s.push_str("    #[api(read, write, filter(boolean))]\n");
+    } else if field.is_integer() {
+        s.push_str("    #[api(read, write, filter(numeric), sortable)]\n");
+    } else if field.is_string() {
+        s.push_str(
+            "    #[api(read, write, filter(search = \"partial\", case_insensitive), sortable)]\n",
+        );
+        s.push_str("    #[garde(length(min = 1))]\n");
+    } else if field.is_option() {
+        s.push_str("    #[api(read, write, filter(exists))]\n");
+    } else {
+        s.push_str("    #[api(read, write, sortable)]\n");
+    }
+    let _ = writeln!(s, "    pub {}: {},", field.name, field.rust_type);
     s
 }
 
@@ -1010,10 +1340,15 @@ fn render_orm_entity(
     fields: &[FieldSpec],
 ) -> String {
     let mut s = format!("//! ORM entity for the `{table_name}` table.\n\n");
-    if fields.iter().any(FieldSpec::is_datetime) {
-        s.push_str("use chrono::{DateTime, Utc};\n");
+    let needs_dt = fields.iter().any(FieldSpec::needs_chrono_datetime);
+    let needs_date = fields.iter().any(FieldSpec::needs_chrono_naive_date);
+    match (needs_dt, needs_date) {
+        (true, true) => s.push_str("use chrono::{DateTime, NaiveDate, Utc};\n"),
+        (true, false) => s.push_str("use chrono::{DateTime, Utc};\n"),
+        (false, true) => s.push_str("use chrono::NaiveDate;\n"),
+        (false, false) => {}
     }
-    if fields.iter().any(FieldSpec::is_decimal) {
+    if fields.iter().any(FieldSpec::needs_decimal) {
         s.push_str("use rust_decimal::Decimal;\n");
     }
     s.push_str("use sea_orm::entity::prelude::*;\n\n");
@@ -1043,7 +1378,7 @@ fn render_orm_entity(
 }
 
 fn render_orm_mapper(pascal: &str, snake: &str, fields: &[FieldSpec]) -> String {
-    let has_iri = fields.iter().any(|f| f.iri_target().is_some());
+    let has_iri = fields.iter().any(|f| f.any_iri_target().is_some());
     let iri_import = if has_iri {
         "use veyrheim::Iri;\n\n"
     } else {
@@ -1068,6 +1403,13 @@ pub fn to_{snake}(model: entity::Model) -> {pascal} {{
                 "        {name}: Iri::from_id(model.{col}),",
                 name = field.name
             );
+        } else if field.is_option_iri() {
+            let col = field.orm_column_name();
+            let _ = writeln!(
+                s,
+                "        {name}: model.{col}.map(Iri::from_id),",
+                name = field.name
+            );
         } else {
             let _ = writeln!(s, "        {name}: model.{name},", name = field.name);
         }
@@ -1082,7 +1424,7 @@ pub const fn {snake}_column(prop: {pascal}Filterable) -> entity::Column {{
     match prop {{"
     );
     for field in fields {
-        if field.is_embedded() {
+        if field.is_embedded() || field.is_json_value() {
             continue;
         }
         let variant = to_pascal_case(&field.name);
@@ -1207,6 +1549,13 @@ fn append_orm_processors(
             let _ = writeln!(
                 set_fields,
                 "            {col}: Set({snake}.{name}.extract()?),",
+                name = field.name
+            );
+        } else if field.is_option_iri() {
+            let col = field.orm_column_name();
+            let _ = writeln!(
+                set_fields,
+                "            {col}: Set({snake}.{name}.map(|v| v.extract()).transpose()?),",
                 name = field.name
             );
         } else {
@@ -1481,5 +1830,93 @@ mod tests {
         assert_eq!(opts.operations, OperationKind::ALL.to_vec());
         assert!(!opts.orm);
         assert!(security.is_none());
+    }
+
+    #[test]
+    fn resource_wizard_creates_and_updates_existing_resources() {
+        let dir = std::env::temp_dir().join(format!(
+            "veyrheim_cli_res_wizard_{}_{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let index = ProjectIndex {
+            has_orm: true,
+            security_attributes: vec!["ROLE_ADMIN".to_owned()],
+            ..ProjectIndex::default()
+        };
+
+        // 1. Create mode:
+        // name: Book, id: 1 (uuid), ops: get,post, field: title -> string -> n, blank to stop,
+        // orm: default (enter -> true because index.has_orm), security: blank
+        let create_in = Cursor::new("Book\n1\nget,post\ntitle\nstring\nn\n\n\n\n");
+        let mut out = Vec::new();
+        let mut prompter = IoPrompter::new(create_in, &mut out, true);
+        let res = resolve_resource_wizard(
+            &mut prompter,
+            &index,
+            Theme::plain(),
+            None,
+            None,
+            dir.clone(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+
+        let ResourceResolution::Create { opts, security } = res else {
+            panic!("expected Create resolution");
+        };
+        assert_eq!(opts.name, "Book");
+        assert!(opts.orm);
+        assert!(security.is_none());
+        assert_eq!(opts.fields.len(), 1);
+        assert_eq!(opts.fields[0].name, "title");
+
+        let plan = plan_new_resource(&opts, security.as_deref(), true).unwrap();
+        assert!(!plan.is_empty());
+        create_resource(&opts).unwrap();
+
+        // 2. Update mode (since src/book/mod.rs now exists and force = false):
+        // name: Book, field: isbn -> string -> y, blank to stop
+        let update_in = Cursor::new("Book\nisbn\nstring\ny\n\n");
+        let mut out2 = Vec::new();
+        let mut prompter2 = IoPrompter::new(update_in, &mut out2, true);
+        let res2 = resolve_resource_wizard(
+            &mut prompter2,
+            &index,
+            Theme::plain(),
+            None,
+            None,
+            dir.clone(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+
+        let ResourceResolution::Update {
+            name, new_fields, ..
+        } = res2
+        else {
+            panic!("expected Update resolution");
+        };
+        assert_eq!(name, "Book");
+        assert_eq!(
+            new_fields,
+            vec![FieldSpec {
+                name: "isbn".to_owned(),
+                rust_type: "Option<String>".to_owned(),
+            }]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

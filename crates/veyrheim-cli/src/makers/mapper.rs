@@ -5,9 +5,13 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
+use crate::makers::field_wizard::{FieldWizardMode, prompt_fields_wizard};
 use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
+use crate::project_index::ProjectIndex;
+use crate::prompt::{Prompter, TextPrompt};
 use crate::scaffold_resource::{FieldSpec, GeneratedFile, write_generated_files};
+use crate::theme::Theme;
 
 /// Options for `veyrheim make:mapper`.
 #[derive(Debug, Clone)]
@@ -20,6 +24,112 @@ pub struct MakeMapperOptions {
     pub fields: Vec<FieldSpec>,
     /// Overwrite existing files if present.
     pub force: bool,
+}
+
+/// Resolves [`MakeMapperOptions`] interactively using project index autocomplete and
+/// auto-imported non-identifier fields from the matching resource or entity.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing or invalid.
+pub fn resolve_mapper_interactive(
+    prompter: &mut dyn Prompter,
+    index: &ProjectIndex,
+    theme: Theme,
+    name: Option<String>,
+    dir: PathBuf,
+    fields: Option<String>,
+    force: bool,
+) -> Result<MakeMapperOptions> {
+    let suggestions = index.resource_names();
+    let resolved_name = if let Some(n) = name {
+        n
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid resource identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("Resource name for mapper (PascalCase, e.g. Book)")
+                .placeholder("Book")
+                .suggestions(&suggestions)
+                .validator(&validator),
+        )?
+    };
+
+    let resolved_fields = if let Some(csv) = fields {
+        FieldSpec::parse_csv(&csv)?
+    } else {
+        let mut imported: Vec<FieldSpec> = index
+            .find_resource(&resolved_name)
+            .map(|res| {
+                res.fields
+                    .iter()
+                    .filter(|f| !f.is_identifier && f.name != "id")
+                    .map(|f| FieldSpec {
+                        name: f.name.clone(),
+                        rust_type: f.rust_type.clone(),
+                    })
+                    .collect()
+            })
+            .or_else(|| {
+                index.find_entity(&resolved_name).map(|ent| {
+                    ent.columns
+                        .iter()
+                        .filter(|c| !c.is_identifier && c.name != "id")
+                        .map(|c| FieldSpec {
+                            name: c.name.clone(),
+                            rust_type: c.rust_type.clone(),
+                        })
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+
+        if prompter.is_interactive() {
+            if imported.is_empty() {
+                imported = prompt_fields_wizard(
+                    prompter,
+                    index,
+                    &["id".to_owned()],
+                    FieldWizardMode::Resource,
+                    theme,
+                )?;
+            } else {
+                prompter.print_note(&format!(
+                    "Imported {} field(s) from `{resolved_name}`.",
+                    imported.len()
+                ));
+                if prompter.confirm("Add any additional mapped fields?", false)? {
+                    let existing_names: Vec<String> = imported
+                        .iter()
+                        .map(|f| f.name.clone())
+                        .chain(std::iter::once("id".to_owned()))
+                        .collect();
+                    let extra = prompt_fields_wizard(
+                        prompter,
+                        index,
+                        &existing_names,
+                        FieldWizardMode::Resource,
+                        theme,
+                    )?;
+                    imported.extend(extra);
+                }
+            }
+        }
+        imported
+    };
+
+    Ok(MakeMapperOptions {
+        name: resolved_name,
+        dir,
+        fields: resolved_fields,
+        force,
+    })
 }
 
 /// Renders the explicit mapper file (`src/<snake>/mapper/mod.rs`) without touching disk.

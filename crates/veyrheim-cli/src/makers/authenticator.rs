@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 
 use crate::makers::{MakerOutput, format_maker_summary, maybe_wire};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
-use crate::prompt::Prompter;
+use crate::prompt::{Prompter, SelectItem, TextPrompt};
 use crate::scaffold_resource::{GeneratedFile, write_generated_files};
 use crate::wiring::WireItem;
 
@@ -78,6 +78,69 @@ pub fn resolve_authenticator_interactive(
         Some(raw) => AuthenticatorKind::parse(&raw)?,
         None if prompter.is_interactive() => {
             let idx = prompter.select("Authentication scheme", &["jwt", "api-key", "bearer"], 0)?;
+            match idx {
+                1 => AuthenticatorKind::ApiKey,
+                2 => AuthenticatorKind::Bearer,
+                _ => AuthenticatorKind::Jwt,
+            }
+        }
+        None => AuthenticatorKind::Jwt,
+    };
+
+    Ok(MakeAuthenticatorOptions {
+        name: resolved_name,
+        kind: resolved_kind,
+        dir,
+        no_wire,
+        force,
+    })
+}
+
+/// Rich interactive wizard for `veyrheim make:authenticator` using descriptive [`SelectItem`]
+/// choices for authentication schemes.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing or invalid.
+pub fn resolve_authenticator_wizard(
+    prompter: &mut dyn Prompter,
+    name: Option<String>,
+    kind: Option<String>,
+    dir: PathBuf,
+    no_wire: bool,
+    force: bool,
+) -> Result<MakeAuthenticatorOptions> {
+    let resolved_name = if let Some(n) = name {
+        n
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid authenticator identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("Authenticator name (PascalCase)")
+                .default("AppAuthenticator")
+                .placeholder("JwtAuthenticator")
+                .validator(&validator),
+        )?
+    };
+
+    let resolved_kind = match kind {
+        Some(raw) => AuthenticatorKind::parse(&raw)?,
+        None if prompter.is_interactive() => {
+            let items = [
+                SelectItem::new("jwt", "Verify `Authorization: Bearer <jwt>` signed tokens"),
+                SelectItem::new("api-key", "Verify static or stored `X-API-Key` headers"),
+                SelectItem::new(
+                    "bearer",
+                    "Look up opaque `Authorization: Bearer <token>` sessions",
+                ),
+            ];
+            let idx = prompter.select_items("Authentication scheme", &items, 0)?;
             match idx {
                 1 => AuthenticatorKind::ApiKey,
                 2 => AuthenticatorKind::Bearer,

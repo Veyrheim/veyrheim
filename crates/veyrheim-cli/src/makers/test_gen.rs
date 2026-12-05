@@ -6,6 +6,8 @@ use anyhow::{Result, bail};
 
 use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
+use crate::project_index::ProjectIndex;
+use crate::prompt::{Prompter, TextPrompt};
 use crate::scaffold_resource::{GeneratedFile, write_generated_files};
 
 /// Options for `veyrheim make:test`.
@@ -23,6 +25,63 @@ pub struct MakeTestOptions {
     pub orm: bool,
     /// Overwrite existing files if present.
     pub force: bool,
+}
+
+/// Resolves [`MakeTestOptions`] interactively with resource autocomplete and automatic
+/// `base_path` / `orm` inference from `index`.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing or invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_test_interactive(
+    prompter: &mut dyn Prompter,
+    index: &ProjectIndex,
+    resource: Option<String>,
+    crate_name: Option<String>,
+    path: Option<String>,
+    dir: PathBuf,
+    orm: Option<bool>,
+    force: bool,
+) -> Result<MakeTestOptions> {
+    let suggestions = index.resource_names();
+    let resolved_resource = if let Some(r) = resource {
+        r
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid resource identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("Target resource for integration test (PascalCase, e.g. Book)")
+                .placeholder("Book")
+                .suggestions(&suggestions)
+                .validator(&validator),
+        )?
+    };
+
+    let indexed_resource = index.find_resource(&resolved_resource);
+    let resolved_path = path.or_else(|| indexed_resource.map(|r| r.base_path.clone()));
+    let resolved_orm = match orm {
+        Some(v) => v,
+        None => indexed_resource.map_or(index.has_orm, |r| r.has_entity || index.has_orm),
+    };
+    let resolved_crate_name = crate_name
+        .or_else(|| index.package_name.clone())
+        .unwrap_or_else(|| "my_api".to_owned());
+
+    Ok(MakeTestOptions {
+        resource: resolved_resource,
+        crate_name: resolved_crate_name,
+        path: resolved_path,
+        dir,
+        orm: resolved_orm,
+        force,
+    })
 }
 
 /// Renders an end-to-end `veyrheim_test::TestClient` integration test without touching disk.

@@ -1,14 +1,20 @@
 //! Generator for `veyrheim make:entity`.
 
 use std::fmt::Write as _;
+use std::fs;
 use std::path::PathBuf;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
-use crate::makers::{MakerOutput, format_maker_summary};
+use crate::makers::field_wizard::{FieldWizardMode, prompt_fields_wizard};
+use crate::makers::plan::FileEditPlan;
+use crate::makers::updater::parse_existing_struct_fields;
+use crate::makers::{MakerOutput, format_maker_summary, plan_from_generated};
 use crate::naming::{is_valid_rust_ident, pluralize, to_pascal_case, to_snake_case};
-use crate::prompt::Prompter;
+use crate::project_index::ProjectIndex;
+use crate::prompt::{Prompter, SelectItem, TextPrompt};
 use crate::scaffold_resource::{FieldSpec, GeneratedFile, IdType, write_generated_files};
+use crate::theme::Theme;
 
 /// Options for `veyrheim make:entity`.
 #[derive(Debug, Clone)]
@@ -87,6 +93,204 @@ pub fn resolve_entity_interactive(
         belongs_to,
         force,
     })
+}
+
+/// Outcome of [`resolve_entity_wizard`]: either scaffold a new `SeaORM` entity or add columns
+/// and relations to an existing entity in place.
+#[derive(Debug, Clone)]
+pub enum EntityResolution {
+    /// Scaffold a brand-new `SeaORM` entity file.
+    Create(MakeEntityOptions),
+    /// Append new columns and/or `belongs_to` relations to an existing entity.
+    Update {
+        /// Existing entity name in `PascalCase`.
+        name: String,
+        /// Parent source directory containing `<snake>/entity/mod.rs`.
+        dir: PathBuf,
+        /// Newly requested columns.
+        new_fields: Vec<FieldSpec>,
+        /// Newly requested `belongs_to` target entity names.
+        new_belongs_to: Vec<String>,
+    },
+}
+
+/// Project-aware interactive wizard for `veyrheim make:entity`.
+///
+/// Detects existing `<dir>/<snake>/entity/mod.rs` when `!force` and enters Update mode.
+/// Otherwise guides through primary key type, field-by-field column wizard, and `belongs_to`
+/// relation selection from discovered entities in `index`.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing, validation fails, or an existing entity
+/// file cannot be read.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn resolve_entity_wizard(
+    prompter: &mut dyn Prompter,
+    index: &ProjectIndex,
+    theme: Theme,
+    name: Option<String>,
+    table_name: Option<String>,
+    dir: PathBuf,
+    id_type: Option<String>,
+    fields: Option<String>,
+    belongs_to: Vec<String>,
+    force: bool,
+) -> Result<EntityResolution> {
+    let mut name_suggestions = index.entity_names();
+    for res in index.resource_names() {
+        if !name_suggestions.contains(&res) {
+            name_suggestions.push(res);
+        }
+    }
+
+    let resolved_name = if let Some(n) = name {
+        n
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid entity identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("Entity name (PascalCase, e.g. Article)")
+                .placeholder("Article")
+                .suggestions(&name_suggestions)
+                .validator(&validator),
+        )?
+    };
+
+    let pascal = to_pascal_case(&resolved_name);
+    if !is_valid_rust_ident(&pascal) {
+        bail!("invalid entity name `{resolved_name}`");
+    }
+    let snake = to_snake_case(&pascal);
+    let existing_entity = dir.join(&snake).join("entity/mod.rs");
+
+    if !force && existing_entity.exists() {
+        prompter.print_note(&format!(
+            "Entity `{pascal}` already exists! Let's add new columns."
+        ));
+        let source = fs::read_to_string(&existing_entity)
+            .with_context(|| format!("failed to read `{}`", existing_entity.display()))?;
+        let existing_cols = parse_existing_struct_fields(&source, "DeriveEntityModel")
+            .unwrap_or_else(|_| vec!["id".to_owned()]);
+        let new_fields = match fields {
+            Some(csv) => FieldSpec::parse_csv(&csv)?,
+            None => prompt_fields_wizard(
+                prompter,
+                index,
+                &existing_cols,
+                FieldWizardMode::Entity,
+                theme,
+            )?,
+        };
+        let new_belongs_to = if belongs_to.is_empty() && prompter.is_interactive() {
+            prompt_belongs_to(prompter, index, &pascal)?
+        } else {
+            belongs_to
+        };
+        return Ok(EntityResolution::Update {
+            name: pascal,
+            dir,
+            new_fields,
+            new_belongs_to,
+        });
+    }
+
+    let resolved_id_type = match id_type {
+        Some(raw) => IdType::parse(&raw)?,
+        None if prompter.is_interactive() => {
+            let items = [
+                SelectItem::new("uuid", "Time-ordered UUID v7 (recommended)"),
+                SelectItem::new("i32", "Auto-increment 32-bit signed integer"),
+                SelectItem::new("string", "Custom string primary key"),
+            ];
+            let idx = prompter.select_items("Primary key type", &items, 0)?;
+            match idx {
+                1 => IdType::I32,
+                2 => IdType::String,
+                _ => IdType::Uuid,
+            }
+        }
+        None => IdType::Uuid,
+    };
+
+    let resolved_fields = match fields {
+        Some(csv) => FieldSpec::parse_csv(&csv)?,
+        None => prompt_fields_wizard(
+            prompter,
+            index,
+            &["id".to_owned()],
+            FieldWizardMode::Entity,
+            theme,
+        )?,
+    };
+
+    let resolved_belongs_to = if belongs_to.is_empty() && prompter.is_interactive() {
+        prompt_belongs_to(prompter, index, &pascal)?
+    } else {
+        belongs_to
+    };
+
+    Ok(EntityResolution::Create(MakeEntityOptions {
+        name: pascal,
+        table_name,
+        dir,
+        id_type: resolved_id_type,
+        fields: resolved_fields,
+        belongs_to: resolved_belongs_to,
+        force,
+    }))
+}
+
+fn prompt_belongs_to(
+    prompter: &mut dyn Prompter,
+    index: &ProjectIndex,
+    self_pascal: &str,
+) -> Result<Vec<String>> {
+    let candidates: Vec<String> = index
+        .entity_names()
+        .into_iter()
+        .filter(|name| !name.eq_ignore_ascii_case(self_pascal))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let refs: Vec<&str> = candidates.iter().map(String::as_str).collect();
+    let picked = prompter.multi_select(
+        "Optional belongs_to relations (leave blank for none)",
+        &refs,
+        &[],
+    )?;
+    Ok(picked
+        .into_iter()
+        .filter_map(|idx| candidates.get(idx).cloned())
+        .collect())
+}
+
+/// Builds a [`FileEditPlan`] for scaffolding a new `SeaORM` entity.
+///
+/// # Errors
+///
+/// Returns an error if the entity name is invalid.
+pub fn plan_new_entity(opts: &MakeEntityOptions) -> Result<FileEditPlan> {
+    let pascal = to_pascal_case(&opts.name);
+    let snake = to_snake_case(&pascal);
+    let files = generate_entity_files(opts)?;
+    plan_from_generated(
+        format!("Create entity `{pascal}`"),
+        &opts.dir,
+        &files,
+        None,
+        &[
+            format!("Declare `pub mod entity;` inside `src/{snake}/mod.rs`."),
+            "Run `veyrheim migrations:diff` to generate a SQL migration.".to_owned(),
+        ],
+    )
 }
 
 /// Renders the `SeaORM` `DeriveEntityModel` file without touching disk.
@@ -220,5 +424,95 @@ mod tests {
                 .contents
                 .contains("belongs_to = \"crate::author::entity::Entity\"")
         );
+    }
+
+    #[test]
+    fn entity_wizard_supports_create_and_update_modes() {
+        let dir = std::env::temp_dir().join(format!(
+            "veyrheim_cli_entity_wizard_{}_{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let index = ProjectIndex {
+            entities: vec![crate::project_index::IndexedEntity {
+                name: "Author".to_owned(),
+                table_name: "authors".to_owned(),
+                file_path: dir.join("author/entity/mod.rs"),
+                columns: Vec::new(),
+                relations: Vec::new(),
+            }],
+            ..ProjectIndex::default()
+        };
+
+        // 1. Create mode: name Book, pk 1 (uuid), field title -> string -> n, blank to stop, belongs_to: 1 (Author)
+        let mut out = Vec::new();
+        let mut prompter = crate::prompt::IoPrompter::new(
+            std::io::Cursor::new("Book\n1\ntitle\nstring\nn\n\n1\n"),
+            &mut out,
+            true,
+        );
+        let res = resolve_entity_wizard(
+            &mut prompter,
+            &index,
+            Theme::plain(),
+            None,
+            None,
+            dir.clone(),
+            None,
+            None,
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+
+        let EntityResolution::Create(opts) = res else {
+            panic!("expected Create resolution");
+        };
+        assert_eq!(opts.name, "Book");
+        assert_eq!(opts.belongs_to, vec!["Author"]);
+        assert_eq!(opts.fields.len(), 1);
+        let plan = plan_new_entity(&opts).unwrap();
+        assert_eq!(plan.edits.len(), 1);
+        create_entity(&opts).unwrap();
+
+        // 2. Update mode (src/book/entity/mod.rs exists and force = false):
+        // name Book, field isbn -> string -> n, blank to stop, belongs_to: none
+        let mut out2 = Vec::new();
+        let mut prompter2 = crate::prompt::IoPrompter::new(
+            std::io::Cursor::new("Book\nisbn\nstring\nn\n\nnone\n"),
+            &mut out2,
+            true,
+        );
+        let res2 = resolve_entity_wizard(
+            &mut prompter2,
+            &index,
+            Theme::plain(),
+            None,
+            None,
+            dir.clone(),
+            None,
+            None,
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+
+        let EntityResolution::Update {
+            name,
+            new_fields,
+            new_belongs_to,
+            ..
+        } = res2
+        else {
+            panic!("expected Update resolution");
+        };
+        assert_eq!(name, "Book");
+        assert_eq!(new_fields.len(), 1);
+        assert_eq!(new_fields[0].name, "isbn");
+        assert_eq!(new_belongs_to, Vec::<String>::new());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

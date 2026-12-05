@@ -7,7 +7,8 @@ use anyhow::{Result, bail};
 
 use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
-use crate::prompt::Prompter;
+use crate::project_index::ProjectIndex;
+use crate::prompt::{Prompter, SelectItem, TextPrompt};
 use crate::scaffold_resource::{GeneratedFile, write_generated_files};
 
 /// Kind of state processor to generate.
@@ -119,6 +120,139 @@ pub fn resolve_processor_interactive(
         dir,
         state_field: state_field.unwrap_or_else(|| "db".to_owned()),
         state_type: state_type.unwrap_or_else(|| "DatabaseConnection".to_owned()),
+        force,
+    })
+}
+
+/// Project-aware interactive wizard for `veyrheim make:processor`.
+///
+/// Autocompletes existing resources from `index`, displays descriptive processor kind choices,
+/// prompts optional custom input/output DTO names for `custom` processors, and infers state
+/// defaults from `index`.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing or invalid.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn resolve_processor_wizard(
+    prompter: &mut dyn Prompter,
+    index: &ProjectIndex,
+    resource: Option<String>,
+    kind: Option<String>,
+    name: Option<String>,
+    input_dto: Option<String>,
+    output_dto: Option<String>,
+    dir: PathBuf,
+    state_field: Option<String>,
+    state_type: Option<String>,
+    force: bool,
+) -> Result<MakeProcessorOptions> {
+    let suggestions = index.resource_names();
+    let resolved_resource = if let Some(r) = resource {
+        r
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid resource identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("Target resource name (PascalCase, e.g. Book)")
+                .placeholder("Book")
+                .suggestions(&suggestions)
+                .validator(&validator),
+        )?
+    };
+
+    let resolved_kind = match kind {
+        Some(raw) => ProcessorKind::parse(&raw)?,
+        None if prompter.is_interactive() => {
+            let items = [
+                SelectItem::new("create", "Insert a new resource (`POST`)"),
+                SelectItem::new("update", "Update an existing resource (`PUT` / `PATCH`)"),
+                SelectItem::new("delete", "Delete an existing resource (`DELETE`)"),
+                SelectItem::new(
+                    "custom",
+                    "Custom action processor with optional input/output DTOs",
+                ),
+                SelectItem::new(
+                    "messenger",
+                    "Async message dispatch processor (`202 Accepted`)",
+                ),
+            ];
+            let idx = prompter.select_items("Processor kind", &items, 0)?;
+            match idx {
+                1 => ProcessorKind::Update,
+                2 => ProcessorKind::Delete,
+                3 => ProcessorKind::Custom,
+                4 => ProcessorKind::Messenger,
+                _ => ProcessorKind::Create,
+            }
+        }
+        None => ProcessorKind::Create,
+    };
+
+    let resolved_input_dto = match input_dto {
+        Some(v) => Some(v),
+        None if resolved_kind == ProcessorKind::Custom && prompter.is_interactive() => {
+            let raw = prompter.text_with_options(
+                TextPrompt::new("Custom input DTO type (blank to use resource)")
+                    .default("")
+                    .placeholder("e.g. DiscountInput"),
+            )?;
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(to_pascal_case(trimmed))
+            }
+        }
+        None => None,
+    };
+
+    let resolved_output_dto = match output_dto {
+        Some(v) => Some(v),
+        None if resolved_kind == ProcessorKind::Custom && prompter.is_interactive() => {
+            let raw = prompter.text_with_options(
+                TextPrompt::new("Custom output DTO type (blank to use resource)")
+                    .default("")
+                    .placeholder("e.g. DiscountOutput"),
+            )?;
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(to_pascal_case(trimmed))
+            }
+        }
+        None => None,
+    };
+
+    let default_state_type = if index.has_orm {
+        "DatabaseConnection".to_owned()
+    } else if let Some(first_state) = index.state_types.first() {
+        first_state.clone()
+    } else {
+        "DatabaseConnection".to_owned()
+    };
+    let default_state_field = if default_state_type == "DatabaseConnection" {
+        "db".to_owned()
+    } else {
+        "store".to_owned()
+    };
+
+    Ok(MakeProcessorOptions {
+        resource: resolved_resource,
+        kind: resolved_kind,
+        name,
+        input_dto: resolved_input_dto,
+        output_dto: resolved_output_dto,
+        dir,
+        state_field: state_field.unwrap_or(default_state_field),
+        state_type: state_type.unwrap_or(default_state_type),
         force,
     })
 }

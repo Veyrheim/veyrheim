@@ -4,8 +4,10 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
+use crate::makers::field_wizard::FIELD_TYPE_CATALOG;
 use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
+use crate::prompt::{Prompter, TextPrompt};
 use crate::scaffold_resource::{GeneratedFile, write_generated_files};
 
 /// Options for `veyrheim make:filter`.
@@ -21,6 +23,75 @@ pub struct MakeFilterOptions {
     pub dir: PathBuf,
     /// Overwrite existing files if present.
     pub force: bool,
+}
+
+/// Resolves [`MakeFilterOptions`] interactively with smart `snake_case` query parameter defaults
+/// and Rust value type autocomplete.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing or invalid.
+pub fn resolve_filter_interactive(
+    prompter: &mut dyn Prompter,
+    name: Option<String>,
+    param: Option<String>,
+    value_type: Option<String>,
+    dir: PathBuf,
+    force: bool,
+) -> Result<MakeFilterOptions> {
+    let resolved_name = if let Some(n) = name {
+        n
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid filter identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("Custom filter name (PascalCase, e.g. RecentBooksFilter)")
+                .placeholder("RecentBooksFilter")
+                .validator(&validator),
+        )?
+    };
+
+    let default_param = to_snake_case(&resolved_name)
+        .strip_suffix("_filter")
+        .map_or_else(|| to_snake_case(&resolved_name), ToOwned::to_owned);
+
+    let resolved_param = match param {
+        Some(p) => p,
+        None if prompter.is_interactive() => prompter.text_with_options(
+            TextPrompt::new("Query parameter name (snake_case)").default(&default_param),
+        )?,
+        None => default_param,
+    };
+
+    let type_suggestions: Vec<String> = FIELD_TYPE_CATALOG
+        .iter()
+        .filter(|info| !info.needs_target)
+        .map(|info| info.rust_type.to_owned())
+        .collect();
+
+    let resolved_value_type = match value_type {
+        Some(ty) => ty,
+        None if prompter.is_interactive() => prompter.text_with_options(
+            TextPrompt::new("Parsed Rust value type")
+                .default("String")
+                .suggestions(&type_suggestions),
+        )?,
+        None => "String".to_owned(),
+    };
+
+    Ok(MakeFilterOptions {
+        name: resolved_name,
+        param: resolved_param,
+        value_type: resolved_value_type,
+        dir,
+        force,
+    })
 }
 
 /// Renders the `veyrheim::CustomFilter` source file without touching disk.

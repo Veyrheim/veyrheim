@@ -6,7 +6,8 @@ use anyhow::{Result, bail};
 
 use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
-use crate::prompt::Prompter;
+use crate::project_index::ProjectIndex;
+use crate::prompt::{Prompter, SelectItem, TextPrompt};
 use crate::scaffold_resource::{GeneratedFile, write_generated_files};
 
 /// Kind of state provider to generate.
@@ -102,6 +103,112 @@ pub fn resolve_provider_interactive(
         dir,
         state_field: state_field.unwrap_or_else(|| "db".to_owned()),
         state_type: state_type.unwrap_or_else(|| "DatabaseConnection".to_owned()),
+        force,
+    })
+}
+
+/// Project-aware interactive wizard for `veyrheim make:provider`.
+///
+/// Autocompletes existing resources from `index`, displays descriptive provider kind choices,
+/// prompts `uri_var` for subresource providers, and infers smart state defaults from `index`.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing or invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_provider_wizard(
+    prompter: &mut dyn Prompter,
+    index: &ProjectIndex,
+    resource: Option<String>,
+    kind: Option<String>,
+    name: Option<String>,
+    uri_var: Option<String>,
+    dir: PathBuf,
+    state_field: Option<String>,
+    state_type: Option<String>,
+    force: bool,
+) -> Result<MakeProviderOptions> {
+    let suggestions = index.resource_names();
+    let resolved_resource = if let Some(r) = resource {
+        r
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid resource identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("Target resource name (PascalCase, e.g. Book)")
+                .placeholder("Book")
+                .suggestions(&suggestions)
+                .validator(&validator),
+        )?
+    };
+
+    let resolved_kind = match kind {
+        Some(raw) => ProviderKind::parse(&raw)?,
+        None if prompter.is_interactive() => {
+            let items = [
+                SelectItem::new(
+                    "item",
+                    "Single-item `ItemProvider<T>` (GET/PUT/PATCH/DELETE)",
+                ),
+                SelectItem::new(
+                    "collection",
+                    "Paginated `CollectionProvider<T>` (GET collection)",
+                ),
+                SelectItem::new(
+                    "subresource",
+                    "Subresource `CollectionProvider<T, UriVars>` with parent URI variable",
+                ),
+            ];
+            let idx = prompter.select_items("Provider kind", &items, 0)?;
+            match idx {
+                1 => ProviderKind::Collection,
+                2 => ProviderKind::Subresource,
+                _ => ProviderKind::Item,
+            }
+        }
+        None => ProviderKind::Item,
+    };
+
+    let resolved_uri_var = match uri_var {
+        Some(v) => Some(v),
+        None if resolved_kind == ProviderKind::Subresource && prompter.is_interactive() => {
+            let var = prompter.text_with_options(
+                TextPrompt::new("Parent URI variable name (snake_case)")
+                    .default("parent_id")
+                    .placeholder("author_id"),
+            )?;
+            Some(var)
+        }
+        None => None,
+    };
+
+    let default_state_type = if index.has_orm {
+        "DatabaseConnection".to_owned()
+    } else if let Some(first_state) = index.state_types.first() {
+        first_state.clone()
+    } else {
+        "DatabaseConnection".to_owned()
+    };
+    let default_state_field = if default_state_type == "DatabaseConnection" {
+        "db".to_owned()
+    } else {
+        "store".to_owned()
+    };
+
+    Ok(MakeProviderOptions {
+        resource: resolved_resource,
+        kind: resolved_kind,
+        name,
+        uri_var: resolved_uri_var,
+        dir,
+        state_field: state_field.unwrap_or(default_state_field),
+        state_type: state_type.unwrap_or(default_state_type),
         force,
     })
 }

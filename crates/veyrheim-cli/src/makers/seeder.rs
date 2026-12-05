@@ -7,6 +7,8 @@ use anyhow::{Result, bail};
 
 use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, pluralize, to_pascal_case, to_snake_case};
+use crate::project_index::ProjectIndex;
+use crate::prompt::{Prompter, SelectItem, TextPrompt};
 use crate::scaffold_resource::{GeneratedFile, write_generated_files};
 
 /// Format of seeder to generate.
@@ -52,6 +54,84 @@ pub struct MakeSeederOptions {
     pub timestamp: Option<String>,
     /// Overwrite existing files if present.
     pub force: bool,
+}
+
+/// Resolves [`MakeSeederOptions`] interactively with entity/resource autocomplete, format
+/// selection, and automatic table-name inference from `index`.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing or invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_seeder_interactive(
+    prompter: &mut dyn Prompter,
+    index: &ProjectIndex,
+    name: Option<String>,
+    sql: bool,
+    rust: bool,
+    table: Option<String>,
+    project_dir: PathBuf,
+    force: bool,
+) -> Result<MakeSeederOptions> {
+    let mut suggestions = index.entity_names();
+    for res in index.resource_names() {
+        if !suggestions.contains(&res) {
+            suggestions.push(res);
+        }
+    }
+
+    let resolved_name = if let Some(n) = name {
+        n
+    } else {
+        let validator = |raw: &str| {
+            let pascal = to_pascal_case(raw.trim());
+            if is_valid_rust_ident(&pascal) {
+                Ok(())
+            } else {
+                Err(format!("`{raw}` is not a valid seeder identifier"))
+            }
+        };
+        prompter.text_with_options(
+            TextPrompt::new("Seeder name (PascalCase, e.g. Books)")
+                .placeholder("Books")
+                .suggestions(&suggestions)
+                .validator(&validator),
+        )?
+    };
+
+    let resolved_format = match (sql, rust) {
+        (true, true) => SeederFormat::Both,
+        (false, true) => SeederFormat::Rust,
+        (false, false) if prompter.is_interactive() => {
+            let items = [
+                SelectItem::new("sql", "SQL seed script under `seeds/<ts>_<name>.sql`"),
+                SelectItem::new("rust", "Rust `SeaORM` seeder under `src/seeders/<name>.rs`"),
+                SelectItem::new("both", "Generate both SQL and Rust seeder files"),
+            ];
+            let idx = prompter.select_items("Seeder format", &items, 0)?;
+            match idx {
+                1 => SeederFormat::Rust,
+                2 => SeederFormat::Both,
+                _ => SeederFormat::Sql,
+            }
+        }
+        (true | false, false) => SeederFormat::Sql,
+    };
+
+    let resolved_table = table.or_else(|| {
+        index
+            .find_entity(&resolved_name)
+            .map(|e| e.table_name.clone())
+    });
+
+    Ok(MakeSeederOptions {
+        name: resolved_name,
+        table: resolved_table,
+        format: resolved_format,
+        project_dir,
+        timestamp: None,
+        force,
+    })
 }
 
 /// Renders SQL and/or Rust seeder files without touching disk.
