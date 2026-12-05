@@ -186,7 +186,8 @@ fn render_lib_rs(
 pub mod {resource_snake};
 
 use sea_orm::{{ConnectionTrait, Database, DatabaseConnection, DbErr, Schema}};
-use veyrheim::{{App, BuiltApp, OpenApiInfo, StartupError}};
+use veyrheim::openapi::OpenApiInfo;
+use veyrheim::{{App, BuildError, BuiltApp}};
 
 use crate::{resource_snake}::{resource_pascal};
 
@@ -202,13 +203,12 @@ pub async fn init_db(database_url: &str) -> Result<DatabaseConnection, DbErr> {{
 }}
 
 /// Builds the complete Veyrheim [`BuiltApp`] router.
-pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, StartupError> {{
+pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, BuildError> {{
     App::new()
-        .title("{pkg_name}")
         .openapi_info(OpenApiInfo::new("{pkg_name}", "0.1.0"))
-        .docs_path("/docs")
-        .redoc_path("/redoc")
-        .scalar_path("/scalar")
+        .docs("/docs")
+        .redoc("/redoc")
+        .scalar("/scalar")
         .state(db)
         .resource::<{resource_pascal}>()
         .build()
@@ -221,19 +221,19 @@ pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, StartupError> {{
 
 pub mod {resource_snake};
 
-use veyrheim::{{App, BuiltApp, OpenApiInfo, StartupError}};
+use veyrheim::openapi::OpenApiInfo;
+use veyrheim::{{App, BuildError, BuiltApp}};
 
 use crate::{resource_snake}::store::{resource_pascal}Store;
 use crate::{resource_snake}::{resource_pascal};
 
 /// Builds the complete Veyrheim [`BuiltApp`] router.
-pub fn build_app() -> Result<BuiltApp, StartupError> {{
+pub fn build_app() -> Result<BuiltApp, BuildError> {{
     App::new()
-        .title("{pkg_name}")
         .openapi_info(OpenApiInfo::new("{pkg_name}", "0.1.0"))
-        .docs_path("/docs")
-        .redoc_path("/redoc")
-        .scalar_path("/scalar")
+        .docs("/docs")
+        .redoc("/redoc")
+        .scalar("/scalar")
         .state({resource_pascal}Store::default())
         .resource::<{resource_pascal}>()
         .build()
