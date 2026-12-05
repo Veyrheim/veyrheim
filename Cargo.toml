@@ -60,6 +60,9 @@ syn = { version = "3.0.10", features = ["full", "extra-traits"] }
 quote = "1.0.47"
 proc-macro2 = "1.0.107"
 
+# OpenAPI
+utoipa = "6.0.0"
+
 # Testing
 insta = { version = "1.49.0", features = ["json"] }
 trybuild = "1.0.126"

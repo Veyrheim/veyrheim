@@ -10,13 +10,22 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[dependencies]
+serde_json.workspace = true
+utoipa.workspace = true
+veyrheim-core.workspace = true
+veyrheim-jsonld.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+
 [features]
 default = []
-# Serves Swagger UI assets (Phase 1).
+# Marker feature forwarded for Swagger UI integration (Phase 1).
 swagger-ui = []
-# Serves ReDoc UI assets (Phase 3).
+# Marker feature forwarded for ReDoc integration (Phase 3).
 redoc = []
-# Serves Scalar UI assets (Phase 3).
+# Marker feature forwarded for Scalar integration (Phase 3).
 scalar = []
 
 [lints]
