@@ -10,6 +10,13 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
 [features]
 default = []
 # Enables optional resource auto-discovery via the `inventory` crate (Phase 4).
