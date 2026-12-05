@@ -4,6 +4,12 @@
 use std::fmt::Write as _;
 
 use anyhow::{Result, bail};
+use comfy_table::{
+    Attribute, Cell, Color, ContentArrangement, LineStyle, Table as ComfyTable, TableStyle,
+    presets::UTF8_FULL,
+};
+
+use crate::theme::{BRONZE, Theme};
 
 /// Supported output formats for CLI inspection and debug commands.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +35,10 @@ impl OutputFormat {
         }
     }
 }
+
+const UTF8_FULL_ROUNDED: TableStyle = UTF8_FULL
+    .top_border(LineStyle::new('╭', '─', '┬', '╮'))
+    .bottom_border(LineStyle::new('╰', '─', '┴', '╯'));
 
 /// Simple aligned plain-text table builder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +113,55 @@ impl Table {
 
         out
     }
+
+    /// Renders the table with UTF-8 box-drawing borders and Veyrheim bronze bold headers when
+    /// `theme.is_enabled()`, or delegates to [`Self::render`] when color is disabled.
+    pub fn render_styled(&self, theme: Theme) -> String {
+        if !theme.is_enabled() {
+            return self.render();
+        }
+        let col_count = self
+            .headers
+            .len()
+            .max(self.rows.iter().map(Vec::len).max().unwrap_or(0));
+        if col_count == 0 {
+            return String::new();
+        }
+
+        let mut table = ComfyTable::new();
+        table
+            .load_style(UTF8_FULL_ROUNDED)
+            .set_content_arrangement(ContentArrangement::Dynamic)
+            .enforce_styling();
+
+        if !self.headers.is_empty() {
+            let header_cells: Vec<Cell> = self
+                .headers
+                .iter()
+                .map(|h| {
+                    Cell::new(h)
+                        .fg(Color::Rgb {
+                            r: BRONZE.0,
+                            g: BRONZE.1,
+                            b: BRONZE.2,
+                        })
+                        .add_attribute(Attribute::Bold)
+                })
+                .collect();
+            table.set_header(header_cells);
+        }
+
+        for row in &self.rows {
+            let cells: Vec<Cell> = row.iter().map(Cell::new).collect();
+            table.add_row(cells);
+        }
+
+        let mut rendered = table.to_string();
+        if !rendered.ends_with('\n') {
+            rendered.push('\n');
+        }
+        rendered
+    }
 }
 
 fn write_padded_row(out: &mut String, cells: &[String], widths: &[usize]) {
@@ -166,6 +225,36 @@ impl KeyValueSection {
         }
         out
     }
+
+    /// Renders multiple sections with styled headings and muted key labels when
+    /// `theme.is_enabled()`, or delegates to [`Self::render_sections`] when color is disabled.
+    pub fn render_sections_styled(sections: &[Self], theme: Theme) -> String {
+        if !theme.is_enabled() {
+            return Self::render_sections(sections);
+        }
+
+        let max_key_width = sections
+            .iter()
+            .flat_map(|s| s.rows.iter())
+            .map(|(k, _)| k.chars().count())
+            .max()
+            .unwrap_or(0);
+
+        let mut out = String::new();
+        for (idx, section) in sections.iter().enumerate() {
+            if idx > 0 {
+                out.push('\n');
+            }
+            let _ = writeln!(out, "{}", theme.heading(&section.title));
+            let rule = "─".repeat(section.title.chars().count().max(3));
+            let _ = writeln!(out, "{}", theme.muted(&rule));
+            for (key, value) in &section.rows {
+                let pad = max_key_width.saturating_sub(key.chars().count());
+                let _ = writeln!(out, "  {}{}  {value}", theme.muted(key), " ".repeat(pad));
+            }
+        }
+        out
+    }
 }
 
 /// Renders a Symfony Console-style grouped command list.
@@ -195,6 +284,51 @@ pub fn render_grouped_list(
         for (name, desc) in *commands {
             let pad = max_cmd_width.saturating_sub(name.chars().count());
             let _ = writeln!(out, "  {name}{}  {desc}", " ".repeat(pad));
+        }
+    }
+
+    out
+}
+
+/// Renders a Symfony Console-style grouped command list with Veyrheim brand styling when
+/// `theme.is_enabled()`, or delegates to [`render_grouped_list`] when color is disabled.
+pub fn render_grouped_list_styled(
+    title: &str,
+    version: &str,
+    groups: &[(&str, &[(&str, &str)])],
+    theme: Theme,
+) -> String {
+    if !theme.is_enabled() {
+        return render_grouped_list(title, version, groups);
+    }
+
+    let max_cmd_width = groups
+        .iter()
+        .flat_map(|(_, cmds)| cmds.iter())
+        .map(|(name, _)| name.chars().count())
+        .max()
+        .unwrap_or(0);
+
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{} {} {}",
+        theme.accent("◆"),
+        theme.heading(title),
+        theme.muted(version)
+    );
+    out.push('\n');
+    let _ = writeln!(out, "{}", theme.heading("Available commands:"));
+
+    for (group_name, commands) in groups {
+        if commands.is_empty() {
+            continue;
+        }
+        out.push('\n');
+        let _ = writeln!(out, " {}", theme.accent(group_name));
+        for (name, desc) in *commands {
+            let pad = max_cmd_width.saturating_sub(name.chars().count());
+            let _ = writeln!(out, "  {}{}  {desc}", theme.command(name), " ".repeat(pad));
         }
     }
 
@@ -298,5 +432,46 @@ mod tests {
         assert_eq!(format_bytes(1536), "1.5 KB");
         assert_eq!(format_bytes(4_404_019), "4.2 MB");
         assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "2.0 GB");
+    }
+
+    #[test]
+    fn renders_styled_and_plain_tables_and_panels() {
+        let mut table = Table::new(["Method", "Path"]);
+        table.add_row(["GET", "/api/books"]);
+
+        let plain = table.render_styled(Theme::plain());
+        assert_eq!(plain, table.render());
+        assert!(!plain.contains('\x1b'));
+
+        let styled = table.render_styled(Theme::colored());
+        assert!(styled.contains('\x1b'));
+        assert!(styled.contains('╭'));
+        assert!(styled.contains("GET"));
+        assert!(styled.contains("/api/books"));
+
+        let mut sec = KeyValueSection::new("Application");
+        sec.add("Name", "bookstore");
+        let kv_plain = KeyValueSection::render_sections_styled(&[sec.clone()], Theme::plain());
+        assert_eq!(kv_plain, KeyValueSection::render_sections(&[sec.clone()]));
+        let kv_styled = KeyValueSection::render_sections_styled(&[sec], Theme::colored());
+        assert!(kv_styled.contains('\x1b'));
+        assert!(kv_styled.contains("bookstore"));
+
+        let list_plain = render_grouped_list_styled(
+            "Veyrheim CLI",
+            "0.1.0",
+            &[("make", &[("make:resource", "Generate a resource")])],
+            Theme::plain(),
+        );
+        assert!(!list_plain.contains('\x1b'));
+
+        let list_styled = render_grouped_list_styled(
+            "Veyrheim CLI",
+            "0.1.0",
+            &[("make", &[("make:resource", "Generate a resource")])],
+            Theme::colored(),
+        );
+        assert!(list_styled.contains('\x1b'));
+        assert!(list_styled.contains("make:resource"));
     }
 }

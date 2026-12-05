@@ -21,13 +21,18 @@ doc = false
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
-clap_complete.workspace = true
+clap_complete = { workspace = true, features = ["unstable-dynamic"] }
+comfy-table.workspace = true
 dotenvy.workspace = true
+indicatif.workspace = true
+inquire.workspace = true
 notify.workspace = true
+owo-colors.workspace = true
 reqwest.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-all", "runtime-tokio-rustls", "with-json", "with-chrono", "with-rust_decimal", "with-uuid"] }
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 syn.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "process", "signal", "time", "sync"] }
 toml.workspace = true

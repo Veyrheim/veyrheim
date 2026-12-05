@@ -16,6 +16,7 @@
 
 pub mod cli;
 pub mod completions;
+pub mod console;
 pub mod db;
 pub mod inspect;
 pub mod inspect_cmds;
@@ -24,9 +25,11 @@ pub mod makers;
 pub mod naming;
 pub mod output;
 pub mod project;
+pub mod project_index;
 pub mod prompt;
 pub mod scaffold_project;
 pub mod scaffold_resource;
+pub mod theme;
 pub mod ts_codegen;
 pub mod wiring;
 
@@ -35,9 +38,12 @@ pub use cli::{
     InspectCommand, LifecycleCommand, MakeCommand, MigrationsCommand, execute,
 };
 pub use completions::{CompletionShell, generate_completions};
+pub use console::{Console, Spinner};
 pub use inspect::{InspectOptions, InspectResult, inspect_project, inspect_static};
 pub use output::OutputFormat;
 pub use project::{ProjectContext, ToolchainInfo};
+pub use project_index::{IndexedEntity, IndexedField, IndexedResource, ProjectIndex};
+pub use prompt::{InquirePrompter, PromptCancelled, SelectItem, TextPrompt};
 pub use scaffold_project::{
     DbKind, NewProjectOptions, ProjectScaffoldSpec, create_project, create_project_for_spec,
     generate_project_files, generate_project_files_for_spec,
@@ -46,6 +52,7 @@ pub use scaffold_resource::{
     FieldSpec, GeneratedFile, IdType, MakeResourceOptions, OperationKind, create_resource,
     generate_resource_files,
 };
+pub use theme::{ColorMode, Theme};
 pub use ts_codegen::{TsCodegenOptions, generate_typescript_from_openapi};
 
 /// CLI package version string.
