@@ -1,0 +1,103 @@
+# Veyrheim
+
+A compile-time **JSON-LD / Hydra** REST API framework for Rust inspired by PHP **API Platform** (v4.2+).
+
+Declare API resources with `#[derive(ApiResource)]` and pair each operation with an explicit state **provider** or **processor**. Veyrheim generates static metadata, typed DTOs per serialization group, typed filter/order inputs, Axum request pipelines, Hydra hypermedia responses, and OpenAPI 3.1 documentation — with zero runtime reflection and zero ORM coupling on your resources.
+
+## Fixed Design Pillars
+
+1. **JSON-LD + Hydra is the sole wire format.** No plain JSON, JSON:API, HAL, CSV, XML, YAML, GraphQL, or gRPC.
+2. **Resources are pure API contracts.** A resource struct never carries persistence entities, table names, or object-mapper attributes.
+3. **Explicit per-operation data access.** Every operation declares its `ItemProvider`, `CollectionProvider`, and/or `Processor`. Providers and processors own all data access and mapping.
+4. **Compile-time safety everywhere it counts.** Missing operation providers/processors, mismatched trait implementations, invalid macro attributes, and unmapped filterable columns are caught by `rustc`.
+
+## Target Developer Experience
+
+```rust,ignore
+#[derive(ApiResource, Default, Clone, Debug)]
+#[api(
+    short_name = "Book",
+    path = "/books",
+    types = ["https://schema.org/Book"],
+    pagination(items_per_page = 30, client_items_per_page = true),
+    order(title = "asc"),
+    operations(
+        get(provider = BookItemProvider),
+        get_collection(provider = BookCollectionProvider),
+        post(processor = CreateBookProcessor),
+        patch(provider = BookItemProvider, processor = UpdateBookProcessor),
+        delete(provider = BookItemProvider, processor = DeleteBookProcessor),
+    ),
+)]
+pub struct Book {
+    #[api(read, identifier)]
+    pub id: i32,
+    #[api(read, write, filter(search = "partial"), sortable, iri = "https://schema.org/name")]
+    pub title: String,
+    #[api(read, write, filter(range))]
+    pub price: Decimal,
+    #[api(read, write, filter(exact))]
+    pub author: Iri<Author>,
+    #[api(read, filter(date), sortable)]
+    pub published_at: DateTime<Utc>,
+}
+```
+
+## Workspace Layout
+
+```text
+veyrheim/
+├── crates/
+│   ├── veyrheim/           # Facade crate, re-exports, feature flags
+│   ├── veyrheim-core/      # Metadata, provider/processor traits, contexts, Page<R>, Iri<T>/Embedded<T>, errors (no HTTP, no DB)
+│   ├── veyrheim-macros/    # Proc macros (#[derive(ApiResource)], filters, properties, operations)
+│   ├── veyrheim-axum/      # Axum HTTP layer, request flows, content negotiation, provider/processor registry
+│   ├── veyrheim-seaorm/    # Reusable SeaORM helpers (filters, order, paginate, IRI helpers, error conversion)
+│   ├── veyrheim-jsonld/    # JSON-LD/Hydra serializer, @context, collections, views, search, Hydra docs, entrypoint
+│   ├── veyrheim-openapi/   # OpenAPI 3.1 + JSON-LD-flavored JSON Schema from metadata
+│   ├── veyrheim-mercure/   # Mercure real-time JSON-LD publishing (Processor decorator)
+│   ├── veyrheim-cache/     # HTTP cache (ETag, Cache-Control, Vary) and IRI invalidation
+│   ├── veyrheim-test/      # Test client, JSON-LD/Hydra assertions, in-memory fakes
+│   └── veyrheim-cli/       # Project scaffolding, make:resource, TypeScript client generation
+├── examples/
+│   └── bookstore/          # End-to-end example (SeaORM + non-SQL providers)
+├── docs/
+│   ├── adr/                # Architecture Decision Records
+│   └── guide/              # mdBook user guide
+└── PARITY.md               # API Platform feature parity matrix
+```
+
+## Documentation & Planning
+
+- [Architecture Decision Records](docs/adr/README.md)
+  - [ADR 0001 — Core Architecture](docs/adr/0001-architecture.md)
+  - [ADR 0002 — Content Negotiation & JSON-LD `@context`](docs/adr/0002-content-negotiation-and-jsonld.md)
+  - [ADR 0003 — Validation Engine (`garde` vs `validator`)](docs/adr/0003-validation-crate.md)
+- [Feature Parity Matrix (`PARITY.md`)](PARITY.md)
+- [User Guide (`docs/guide/`)](docs/guide/src/SUMMARY.md)
+
+## Delivery Roadmap
+
+- **Phase 0 (current):** Architecture ADRs, `PARITY.md`, workspace skeleton, CI, guide skeleton, README.
+- **Phase 1:** MVP (`#[derive(ApiResource)]`, traits & contexts, registry, GET/GetCollection/POST/PATCH/DELETE, JSON-LD + `hydra:Collection`, Hydra errors, strict content negotiation, basic OpenAPI + Swagger UI, initial `veyrheim-seaorm`, `bookstore` Book example, `trybuild` tests).
+- **Phase 2:** Filters & `{Resource}Filterable`, `apply_filters`/`apply_order`, all pagination modes, `hydra:search`/`hydra:view`, validation & groups, `Iri<T>`/`Embedded<T>`, subresources, name converters, `PUT`.
+- **Phase 3:** Entrypoint `/`, `/contexts/{ShortName}`, `/docs.jsonld`, `Link` header, custom JSON-LD types/IRIs, JSON-LD-flavored OpenAPI schemas, ReDoc/Scalar.
+- **Phase 4:** Decoration, resource-level shorthand, custom operations, input/output DTOs, non-SQL provider, lifecycle hooks, security expressions, `security_post_denormalize`, property security, JWT example.
+- **Phase 5:** Mercure publishing decorator, HTTP caching & IRI invalidation.
+- **Phase 6:** `veyrheim-test`, `veyrheim-cli`, TypeScript client generation, full mdBook guide, Axum baseline benchmarks.
+
+## Development
+
+Requires **Rust 1.94+** (Edition 2024).
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+cargo test --workspace --no-default-features
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
+```
+
+## License
+
+Dual-licensed under MIT or Apache-2.0.
