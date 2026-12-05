@@ -1,11 +1,16 @@
-//! OpenAPI 3.1 and JSON Schema generation for **Veyrheim**.
+//! OpenAPI 3.1 and JSON Schema Draft 2020-12 generation for **Veyrheim**.
 //!
-//! Generates OpenAPI 3.1 specifications and JSON-LD-flavored schemas directly from the
-//! compile-time [`veyrheim_core::ResourceMetadata`] registered on an application.
+//! Generates OpenAPI 3.1 specifications and standalone JSON-LD-flavored JSON Schemas directly from
+//! the compile-time [`veyrheim_core::ResourceMetadata`] registered on an application.
 
 pub mod builder;
+pub mod schema;
 
 pub use builder::{OpenApiInfo, build_openapi};
+pub use schema::{
+    JSON_SCHEMA_DRAFT_2020_12, SchemaTarget, build_constraint_violation_json_schema,
+    build_hydra_error_json_schema, build_resource_json_schema,
+};
 pub use utoipa;
 
 /// Target OpenAPI specification version emitted by this crate.

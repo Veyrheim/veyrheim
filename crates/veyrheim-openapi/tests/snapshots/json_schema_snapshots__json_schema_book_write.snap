@@ -1,0 +1,33 @@
+---
+source: crates/veyrheim-openapi/tests/json_schema_snapshots.rs
+expression: "build_resource_json_schema(&BOOK_METADATA, SchemaTarget::Write)"
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "/schemas/BookWrite.json",
+  "title": "BookWrite",
+  "type": "object",
+  "required": [
+    "title",
+    "author"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "x-jsonld-iri": "https://schema.org/name"
+    },
+    "author": {
+      "type": "string",
+      "format": "iri-reference",
+      "description": "IRI reference to `Author` resource.",
+      "x-jsonld-iri": "https://schema.org/author"
+    },
+    "summary": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

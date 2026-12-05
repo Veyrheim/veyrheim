@@ -1,0 +1,65 @@
+---
+source: crates/veyrheim-openapi/tests/json_schema_snapshots.rs
+expression: build_constraint_violation_json_schema()
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "/schemas/ConstraintViolation.json",
+  "title": "ConstraintViolation",
+  "description": "JSON-LD Hydra validation error listing per-property constraint violations.",
+  "type": "object",
+  "required": [
+    "@type",
+    "title",
+    "detail",
+    "status",
+    "type",
+    "violations"
+  ],
+  "properties": {
+    "@context": {
+      "type": "string",
+      "examples": [
+        "/contexts/ConstraintViolation"
+      ]
+    },
+    "@id": {
+      "type": "string"
+    },
+    "@type": {
+      "const": "ConstraintViolation"
+    },
+    "title": {
+      "type": "string"
+    },
+    "detail": {
+      "type": "string"
+    },
+    "status": {
+      "type": "integer",
+      "const": 422
+    },
+    "type": {
+      "type": "string"
+    },
+    "violations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "propertyPath",
+          "message"
+        ],
+        "properties": {
+          "propertyPath": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

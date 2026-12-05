@@ -10,6 +10,45 @@ expression: json
     "version": "1.0.0"
   },
   "paths": {
+    "/": {
+      "get": {
+        "tags": [
+          "Entrypoint"
+        ],
+        "summary": "Retrieve the Hydra API Entrypoint",
+        "operationId": "get_entrypoint",
+        "responses": {
+          "200": {
+            "description": "Hydra API Entrypoint",
+            "headers": {
+              "Link": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "RFC 8288 Hydra ApiDocumentation link (rel=\"http://www.w3.org/ns/hydra/core#apiDocumentation\")"
+              }
+            },
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraEntrypoint"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "Not acceptable",
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydraError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/authors/{author_id}/books": {
       "get": {
         "tags": [
@@ -72,11 +111,31 @@ expression: json
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "properties[]",
+            "in": "query",
+            "description": "Sparse fieldset: limit returned JSON-LD properties to the listed field names",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Hydra collection retrieved",
+            "headers": {
+              "Link": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "RFC 8288 Hydra ApiDocumentation link (rel=\"http://www.w3.org/ns/hydra/core#apiDocumentation\")"
+              }
+            },
             "content": {
               "application/ld+json": {
                 "schema": {
@@ -160,11 +219,31 @@ expression: json
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "properties[]",
+            "in": "query",
+            "description": "Sparse fieldset: limit returned JSON-LD properties to the listed field names",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Hydra collection retrieved",
+            "headers": {
+              "Link": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "RFC 8288 Hydra ApiDocumentation link (rel=\"http://www.w3.org/ns/hydra/core#apiDocumentation\")"
+              }
+            },
             "content": {
               "application/ld+json": {
                 "schema": {
@@ -214,6 +293,14 @@ expression: json
         "responses": {
           "201": {
             "description": "Resource created",
+            "headers": {
+              "Link": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "RFC 8288 Hydra ApiDocumentation link (rel=\"http://www.w3.org/ns/hydra/core#apiDocumentation\")"
+              }
+            },
             "content": {
               "application/ld+json": {
                 "schema": {
@@ -257,7 +344,7 @@ expression: json
             "content": {
               "application/ld+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HydraError"
+                  "$ref": "#/components/schemas/HydraConstraintViolation"
                 }
               }
             }
@@ -282,11 +369,31 @@ expression: json
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "properties[]",
+            "in": "query",
+            "description": "Sparse fieldset: limit returned JSON-LD properties to the listed field names",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Resource retrieved",
+            "headers": {
+              "Link": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "RFC 8288 Hydra ApiDocumentation link (rel=\"http://www.w3.org/ns/hydra/core#apiDocumentation\")"
+              }
+            },
             "content": {
               "application/ld+json": {
                 "schema": {
@@ -322,6 +429,7 @@ expression: json
           "Book"
         ],
         "summary": "Replace a Book resource",
+        "description": "Deprecated: Prefer PATCH /books/{id} for partial updates.\n\nSunset: Sat, 31 Dec 2026 23:59:59 GMT",
         "operationId": "put_book",
         "parameters": [
           {
@@ -348,6 +456,26 @@ expression: json
         "responses": {
           "200": {
             "description": "Resource updated",
+            "headers": {
+              "Deprecation": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Indicates that this operation is deprecated (`true`)."
+              },
+              "Link": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "RFC 8288 Hydra ApiDocumentation link (rel=\"http://www.w3.org/ns/hydra/core#apiDocumentation\")"
+              },
+              "Sunset": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "RFC 8594 planned removal date for this operation (Sat, 31 Dec 2026 23:59:59 GMT)."
+              }
+            },
             "content": {
               "application/ld+json": {
                 "schema": {
@@ -401,12 +529,13 @@ expression: json
             "content": {
               "application/ld+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HydraError"
+                  "$ref": "#/components/schemas/HydraConstraintViolation"
                 }
               }
             }
           }
-        }
+        },
+        "deprecated": true
       },
       "delete": {
         "tags": [
@@ -428,7 +557,15 @@ expression: json
         ],
         "responses": {
           "204": {
-            "description": "Resource deleted"
+            "description": "Resource deleted",
+            "headers": {
+              "Link": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "RFC 8288 Hydra ApiDocumentation link (rel=\"http://www.w3.org/ns/hydra/core#apiDocumentation\")"
+              }
+            }
           },
           "404": {
             "description": "Resource not found",
@@ -483,6 +620,14 @@ expression: json
         "responses": {
           "200": {
             "description": "Resource updated",
+            "headers": {
+              "Link": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "RFC 8288 Hydra ApiDocumentation link (rel=\"http://www.w3.org/ns/hydra/core#apiDocumentation\")"
+              }
+            },
             "content": {
               "application/ld+json": {
                 "schema": {
@@ -536,7 +681,7 @@ expression: json
             "content": {
               "application/ld+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HydraError"
+                  "$ref": "#/components/schemas/HydraConstraintViolation"
                 }
               }
             }
@@ -559,17 +704,28 @@ expression: json
         ],
         "properties": {
           "@context": {
-            "type": "string"
+            "type": "string",
+            "examples": [
+              "/contexts/Book"
+            ]
           },
           "@id": {
-            "type": "string"
+            "type": "string",
+            "format": "iri-reference",
+            "examples": [
+              "/books/019501a0-0000-7000-8000-000000000001"
+            ]
           },
           "@type": {
-            "type": "string"
+            "type": "string",
+            "examples": [
+              "https://schema.org/Book"
+            ]
           },
           "author": {
             "type": "string",
-            "format": "iri-reference"
+            "format": "iri-reference",
+            "description": "IRI reference to `Author` resource."
           },
           "id": {
             "type": "string",
@@ -591,7 +747,8 @@ expression: json
         "properties": {
           "author": {
             "type": "string",
-            "format": "iri-reference"
+            "format": "iri-reference",
+            "description": "IRI reference to `Author` resource."
           },
           "summary": {
             "type": [
@@ -613,7 +770,8 @@ expression: json
         "properties": {
           "author": {
             "type": "string",
-            "format": "iri-reference"
+            "format": "iri-reference",
+            "description": "IRI reference to `Author` resource."
           },
           "summary": {
             "type": [
@@ -628,6 +786,7 @@ expression: json
       },
       "HydraCollection.Book": {
         "type": "object",
+        "description": "Hydra collection of Book resources.",
         "required": [
           "@id",
           "@type",
@@ -635,13 +794,23 @@ expression: json
         ],
         "properties": {
           "@context": {
-            "type": "string"
+            "type": "string",
+            "examples": [
+              "/contexts/Book"
+            ]
           },
           "@id": {
-            "type": "string"
+            "type": "string",
+            "format": "iri-reference",
+            "examples": [
+              "/books"
+            ]
           },
           "@type": {
-            "type": "string"
+            "type": "string",
+            "examples": [
+              "hydra:Collection"
+            ]
           },
           "hydra:member": {
             "type": "array",
@@ -649,14 +818,123 @@ expression: json
               "$ref": "#/components/schemas/Book.jsonld"
             }
           },
+          "hydra:search": {
+            "$ref": "#/components/schemas/HydraIriTemplate"
+          },
           "hydra:totalItems": {
             "type": "integer",
             "format": "int64"
+          },
+          "hydra:view": {
+            "$ref": "#/components/schemas/HydraPartialCollectionView"
+          }
+        }
+      },
+      "HydraConstraintViolation": {
+        "type": "object",
+        "description": "JSON-LD Hydra validation error listing property-level constraint violations.",
+        "required": [
+          "@type",
+          "title",
+          "detail",
+          "status",
+          "type",
+          "violations"
+        ],
+        "properties": {
+          "@context": {
+            "type": "string",
+            "examples": [
+              "/contexts/ConstraintViolation"
+            ]
+          },
+          "@id": {
+            "type": "string"
+          },
+          "@type": {
+            "type": "string",
+            "examples": [
+              "ConstraintViolation"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "examples": [
+              422
+            ]
+          },
+          "title": {
+            "type": "string",
+            "examples": [
+              "Validation Failed"
+            ]
+          },
+          "type": {
+            "type": "string"
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "propertyPath",
+                "message"
+              ],
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "propertyPath": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "HydraEntrypoint": {
+        "type": "object",
+        "description": "Hydra API Entrypoint linking to top-level resource collections.",
+        "required": [
+          "@context",
+          "@id",
+          "@type"
+        ],
+        "properties": {
+          "@context": {
+            "type": "string",
+            "examples": [
+              "/contexts/Entrypoint"
+            ]
+          },
+          "@id": {
+            "type": "string",
+            "examples": [
+              "/"
+            ]
+          },
+          "@type": {
+            "type": "string",
+            "examples": [
+              "Entrypoint"
+            ]
+          },
+          "book": {
+            "type": "string",
+            "format": "iri-reference",
+            "examples": [
+              "/books"
+            ]
           }
         }
       },
       "HydraError": {
         "type": "object",
+        "description": "JSON-LD Hydra error response carrying RFC 9457 Problem Details fields.",
         "required": [
           "@type",
           "title",
@@ -666,13 +944,19 @@ expression: json
         ],
         "properties": {
           "@context": {
-            "type": "string"
+            "type": "string",
+            "examples": [
+              "/contexts/Error"
+            ]
           },
           "@id": {
             "type": "string"
           },
           "@type": {
-            "type": "string"
+            "type": "string",
+            "examples": [
+              "hydra:Error"
+            ]
           },
           "detail": {
             "type": "string"
@@ -688,6 +972,107 @@ expression: json
             "type": "string"
           }
         }
+      },
+      "HydraIriTemplate": {
+        "type": "object",
+        "description": "Hydra IRI template advertising query filters and sorting parameters.",
+        "required": [
+          "@type",
+          "hydra:template",
+          "hydra:mapping"
+        ],
+        "properties": {
+          "@type": {
+            "type": "string",
+            "examples": [
+              "hydra:IriTemplate"
+            ]
+          },
+          "hydra:mapping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HydraIriTemplateMapping"
+            }
+          },
+          "hydra:template": {
+            "type": "string"
+          },
+          "hydra:variableRepresentation": {
+            "type": "string",
+            "examples": [
+              "BasicRepresentation"
+            ]
+          }
+        }
+      },
+      "HydraIriTemplateMapping": {
+        "type": "object",
+        "required": [
+          "@type",
+          "variable",
+          "property",
+          "required"
+        ],
+        "properties": {
+          "@type": {
+            "type": "string",
+            "examples": [
+              "IriTemplateMapping"
+            ]
+          },
+          "property": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "variable": {
+            "type": "string"
+          }
+        }
+      },
+      "HydraPartialCollectionView": {
+        "type": "object",
+        "description": "Hydra partial collection view describing pagination navigation links.",
+        "required": [
+          "@id",
+          "@type"
+        ],
+        "properties": {
+          "@id": {
+            "type": "string",
+            "format": "iri-reference"
+          },
+          "@type": {
+            "type": "string",
+            "examples": [
+              "hydra:PartialCollectionView"
+            ]
+          },
+          "hydra:first": {
+            "type": "string",
+            "format": "iri-reference"
+          },
+          "hydra:last": {
+            "type": "string",
+            "format": "iri-reference"
+          },
+          "hydra:next": {
+            "type": "string",
+            "format": "iri-reference"
+          },
+          "hydra:previous": {
+            "type": "string",
+            "format": "iri-reference"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
       }
     }
   }
