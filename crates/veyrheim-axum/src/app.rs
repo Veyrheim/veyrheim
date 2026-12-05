@@ -647,7 +647,7 @@ impl App {
         if let Some(redoc_path) = &self.redoc_path {
             use utoipa_redoc::{Redoc, Servable};
             let path = join_prefix(&self.api_prefix, redoc_path);
-            router = router.merge(Redoc::with_url(path, spec.clone()));
+            router = router.merge(Redoc::with_url(path, spec.clone()).custom_html(REDOC_ESM_HTML));
         }
 
         #[cfg(feature = "scalar")]
@@ -892,6 +892,31 @@ fn mount_static_schema_json(
         }),
     )
 }
+
+#[cfg(feature = "redoc")]
+const REDOC_ESM_HTML: &str = r#"<!DOCTYPE html>
+<html>
+  <head>
+    <title>ReDoc</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      body {
+        margin: 0;
+        padding: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="redoc-container"></div>
+    <script type="module">
+      import * as RedocModule from "https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js";
+      const init = RedocModule.init ?? RedocModule.default?.init ?? window.Redoc?.init;
+      init($spec, $config, document.getElementById("redoc-container"));
+    </script>
+  </body>
+</html>
+"#;
 
 #[cfg(feature = "openapi")]
 fn mount_openapi_routes(

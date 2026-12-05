@@ -398,7 +398,9 @@ async fn openapi_json_schema_redoc_and_scalar_routes() {
     {
         let resp = get_path(&router, "/redoc", None).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        assert!(read_text(resp).await.to_lowercase().contains("redoc"));
+        let html = read_text(resp).await;
+        assert!(html.to_lowercase().contains("redoc"));
+        assert!(html.contains(r#"<script type="module">"#));
     }
 
     #[cfg(feature = "scalar")]
