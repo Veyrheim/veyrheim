@@ -34,8 +34,8 @@ pub use docs::{HydraDocInfo, build_api_documentation};
 pub use entrypoint::{build_entrypoint, entrypoint_property_name};
 pub use error::serialize_error;
 pub use item::{
-    SerializeOptions, serialize_item, serialize_item_with_options, serialize_member_item,
-    serialize_member_item_with_options,
+    SerializeOptions, serialize_custom_dto, serialize_item, serialize_item_with_options,
+    serialize_member_item, serialize_member_item_with_options,
 };
 pub use search::build_hydra_search;
 

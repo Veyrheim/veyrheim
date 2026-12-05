@@ -14,8 +14,37 @@ pub struct SerializeOptions<'a> {
     pub operation_name: Option<&'a str>,
     /// Optional sparse fieldset whitelist (`?properties[]=...`).
     pub sparse_fields: Option<&'a [String]>,
+    /// Optional serialized property names omitted due to property-level security rules.
+    pub hidden_properties: Option<&'a [&'static str]>,
     /// Optional override for maximum [`veyrheim_core::Embedded`] nesting depth.
     pub max_depth: Option<usize>,
+}
+
+/// Wraps a custom per-operation output DTO JSON value as a JSON-LD object (`@context`, `@type`,
+/// followed by all DTO fields in declaration order) when `value` is an object without `@context`.
+pub fn serialize_custom_dto(
+    metadata: &veyrheim_core::ResourceMetadata,
+    value: Value,
+    context_mode: ContextMode,
+) -> Value {
+    let Value::Object(fields) = value else {
+        return value;
+    };
+    if fields.contains_key("@context") {
+        return Value::Object(fields);
+    }
+    let mut obj = Map::with_capacity(fields.len() + 2);
+    obj.insert(
+        "@context".to_owned(),
+        build_resource_context(metadata, context_mode),
+    );
+    if !fields.contains_key("@type") {
+        obj.insert("@type".to_owned(), build_resource_type(metadata));
+    }
+    for (k, v) in fields {
+        obj.insert(k, v);
+    }
+    Value::Object(obj)
 }
 
 /// Serializes a top-level [`ApiResource`] item as a JSON-LD document with `@context`, `@id`,
@@ -107,6 +136,11 @@ fn insert_item_body<R: ApiResource>(
     let effective_max_depth = options.max_depth.or(R::METADATA.max_depth);
 
     for (key, mut value) in fields {
+        if let Some(hidden) = options.hidden_properties
+            && hidden.iter().any(|name| *name == key)
+        {
+            continue;
+        }
         if let Some(allowed) = options.sparse_fields
             && !allowed.iter().any(|name| name == &key)
         {

@@ -183,6 +183,7 @@ async fn handle_get<R: ApiResource>(
         context_mode: runtime.context_mode,
         operation_name: Some(metadata.name),
         sparse_fields: sparse_fields.as_deref(),
+        hidden_properties: None,
         max_depth: None,
     };
     let body = serialize_item_with_options(&item, &options)?;
@@ -239,6 +240,7 @@ async fn handle_get_collection<R: ApiResource>(
         context_mode: runtime.context_mode,
         operation_name: Some(metadata.name),
         sparse_fields: sparse_fields.as_deref(),
+        hidden_properties: None,
         max_depth: None,
     };
     let body = serialize_collection_with_options(&page, R::METADATA.base_path, &query, &options)?;
@@ -310,6 +312,7 @@ async fn handle_subresource_collection<R: ApiResource>(
         context_mode: runtime.context_mode,
         operation_name: Some(metadata.name),
         sparse_fields: sparse_fields.as_deref(),
+        hidden_properties: None,
         max_depth: None,
     };
     let body = serialize_collection_with_options(&page, &resolved_iri, &query, &options)?;
@@ -366,6 +369,7 @@ async fn handle_post<R: ApiResource>(
             context_mode: runtime.context_mode,
             operation_name: Some(metadata.name),
             sparse_fields: None,
+            hidden_properties: None,
             max_depth: None,
         };
         let payload = serialize_item_with_options(&created, &options)?;
@@ -443,6 +447,7 @@ async fn handle_put<R: ApiResource>(
             context_mode: runtime.context_mode,
             operation_name: Some(metadata.name),
             sparse_fields: None,
+            hidden_properties: None,
             max_depth: None,
         };
         let payload = serialize_item_with_options(&updated, &options)?;
@@ -520,6 +525,7 @@ async fn handle_patch<R: ApiResource>(
             context_mode: runtime.context_mode,
             operation_name: Some(metadata.name),
             sparse_fields: None,
+            hidden_properties: None,
             max_depth: None,
         };
         let payload = serialize_item_with_options(&updated, &options)?;

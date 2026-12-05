@@ -417,3 +417,32 @@ fn snapshot_hydra_constraint_violation_422() {
     ]);
     insta::assert_json_snapshot!("hydra_constraint_violation_422", serialize_error(&err));
 }
+
+#[test]
+fn redacts_hidden_security_properties_and_wraps_custom_dto() {
+    let book = SampleBook {
+        id: 1,
+        title: "Dune".to_owned(),
+        price_cents: 1999,
+    };
+    let hidden = ["price_cents"];
+    let doc = serialize_item_with_options(
+        &book,
+        &SerializeOptions {
+            hidden_properties: Some(&hidden),
+            ..SerializeOptions::default()
+        },
+    )
+    .expect("serialize");
+    assert_eq!(doc["title"], "Dune");
+    assert!(doc.get("price_cents").is_none());
+
+    let custom = veyrheim_jsonld::serialize_custom_dto(
+        SampleBook::METADATA,
+        serde_json::json!({ "discountedPrice": "15.00" }),
+        ContextMode::External,
+    );
+    assert_eq!(custom["@context"], "/contexts/Book");
+    assert_eq!(custom["@type"], "https://schema.org/Book");
+    assert_eq!(custom["discountedPrice"], "15.00");
+}

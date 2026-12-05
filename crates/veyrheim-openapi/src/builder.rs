@@ -746,6 +746,28 @@ fn build_operation(
                 )
                 .build(),
         )),
+        OperationKind::Custom => {
+            if matches!(
+                op.method,
+                HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch
+            ) {
+                builder.request_body(Some(
+                    RequestBodyBuilder::new()
+                        .required(Some(Required::False))
+                        .content(
+                            JSONLD_MEDIA_TYPE,
+                            Content::new(Some(
+                                ObjectBuilder::new()
+                                    .schema_type(SchemaType::Type(Type::Object))
+                                    .build(),
+                            )),
+                        )
+                        .build(),
+                ))
+            } else {
+                builder
+            }
+        }
         _ => builder,
     };
 
@@ -972,10 +994,30 @@ fn build_responses(
         OperationKind::Custom => ResponsesBuilder::new().response(
             status_key,
             success_response_with_headers(
-                ResponseBuilder::new().description("Operation succeeded"),
+                ResponseBuilder::new()
+                    .description("Custom operation succeeded")
+                    .content(
+                        JSONLD_MEDIA_TYPE,
+                        Content::new(Some(
+                            ObjectBuilder::new()
+                                .schema_type(SchemaType::Type(Type::Object))
+                                .build(),
+                        )),
+                    ),
                 op,
             ),
         ),
+    };
+
+    let responses = if op.security.is_some() || op.security_post_denormalize.is_some() {
+        responses
+            .response(
+                "401",
+                jsonld_response("Authentication required", "HydraError"),
+            )
+            .response("403", jsonld_response("Access denied", "HydraError"))
+    } else {
+        responses
     };
 
     responses
