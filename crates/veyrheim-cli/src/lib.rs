@@ -30,7 +30,10 @@ pub mod scaffold_resource;
 pub mod ts_codegen;
 pub mod wiring;
 
-pub use cli::{Cli, Command, DbArgs, InspectArgs, execute};
+pub use cli::{
+    Cli, CodegenCommand, Command, DatabaseCommand, DbArgs, GeneralCommand, InspectArgs,
+    InspectCommand, LifecycleCommand, MakeCommand, MigrationsCommand, execute,
+};
 pub use completions::{CompletionShell, generate_completions};
 pub use inspect::{InspectOptions, InspectResult, inspect_project, inspect_static};
 pub use output::OutputFormat;

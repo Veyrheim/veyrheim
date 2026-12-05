@@ -271,6 +271,35 @@ async fn run_cli(args: &[&str]) -> anyhow::Result<String> {
 }
 
 #[test]
+fn cli_command_and_execute_stay_stack_safe() {
+    let handle = std::thread::Builder::new()
+        .name("cli-512kb-stack".to_owned())
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let cmd = Cli::command();
+            assert!(cmd.get_subcommands().count() >= 35);
+            let parsed = Cli::try_parse_from(["veyrheim", "make:resource", "Post"])
+                .expect("parse make:resource on 512 KB stack");
+            let command_size = std::mem::size_of::<veyrheim_cli::Command>();
+            assert!(
+                command_size <= 512,
+                "Command enum is too large ({command_size} bytes > 512 bytes)"
+            );
+            let fut = execute(parsed);
+            let fut_size = std::mem::size_of_val(&fut);
+            assert!(
+                fut_size <= 4096,
+                "execute(cli) future is too large ({fut_size} bytes > 4096 bytes)"
+            );
+        })
+        .expect("spawn 512 KB stack thread");
+
+    handle
+        .join()
+        .expect("Cli::command() and Cli::try_parse_from must not overflow a 512 KB stack");
+}
+
+#[test]
 fn every_listed_command_parses_in_clap() {
     let listed = veyrheim_cli::inspect_cmds::run_list();
     let cmd = Cli::command();
