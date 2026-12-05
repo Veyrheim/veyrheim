@@ -31,7 +31,7 @@ pub use veyrheim_core::{
     ResourceMetadata, SearchFilter, SearchStrategy, SingleId, SortDirection, StateRegistry,
     StatusCode, Utc, Uuid, ValidateResource, ValidationContext, garde, when_group,
 };
-pub use veyrheim_macros::ApiResource;
+pub use veyrheim_macros::{ApiResource, processor, provider};
 
 /// Axum HTTP transport and `App` builder.
 #[cfg(feature = "axum")]

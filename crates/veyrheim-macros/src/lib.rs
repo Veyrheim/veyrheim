@@ -1,18 +1,18 @@
 //! Procedural macros for **Veyrheim**.
 //!
-//! Provides `#[derive(ApiResource)]` to parse compile-time `#[api(...)]` attributes, verify
-//! operation provider/processor requirements with precise spanned diagnostics, and generate:
-//!
-//! - Static `ResourceMetadata` descriptors (properties, operations, filters, relations, groups).
-//! - Typed `{Resource}Read`, `{Resource}Write`, and `{Resource}Patch` DTOs (plus per-operation
-//!   group DTOs and name-converter renames).
-//! - Typed `{Resource}Filterable` enum and `{Resource}Filters` struct.
-//! - Subresource `UriVariables` structs.
-//! - `ValidateResource` (`garde` integration), `ApiResource`, and `ResolveOperations` impls.
+//! Provides:
+//! - `#[derive(ApiResource)]` to parse compile-time `#[api(...)]` attributes, verify operation
+//!   provider/processor requirements with precise spanned diagnostics, and generate static
+//!   `ResourceMetadata`, typed DTOs, `{Resource}Filterable` / `{Resource}Filters`, subresource
+//!   `UriVariables`, `ValidateResource`, `ApiResource`, and `ResolveOperations`.
+//! - `#[provider(...)]` and `#[processor(...)]` attribute macros for trait `impl` blocks that
+//!   generate the backing struct, `const fn new(...)`, and startup `from_registry` dependency
+//!   injection from `App::state(...)`.
 
 mod codegen;
 mod codegen_dtos;
 mod codegen_filters;
+mod handler;
 mod parse;
 mod validate;
 
@@ -25,6 +25,50 @@ use syn::{DeriveInput, parse_macro_input};
 pub fn derive_api_resource(input: TokenStream) -> TokenStream {
     let derive_input = parse_macro_input!(input as DeriveInput);
     match expand_api_resource(&derive_input) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Generates a provider struct, `const fn new(...)`, and `from_registry` startup dependency
+/// injection directly from an `ItemProvider` or `CollectionProvider` `impl` block.
+///
+/// # Examples
+///
+/// ```rust,ignore
+/// #[veyrheim::provider(db: DatabaseConnection)]
+/// impl ItemProvider<Book> for BookItemProvider {
+///     async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
+///         // `&self.db` is injected automatically from `App::state(db)` at startup.
+///         ...
+///     }
+/// }
+/// ```
+#[proc_macro_attribute]
+pub fn provider(args: TokenStream, input: TokenStream) -> TokenStream {
+    match handler::expand_handler(handler::HandlerKind::Provider, args.into(), input.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Generates a processor struct, `const fn new(...)`, and `from_registry` startup dependency
+/// injection directly from a `Processor` `impl` block.
+///
+/// # Examples
+///
+/// ```rust,ignore
+/// #[veyrheim::processor(db: DatabaseConnection)]
+/// impl Processor<Book> for CreateBookProcessor {
+///     async fn process(&self, book: Book, ctx: &ProcessContext<Book>) -> Result<Option<Book>, ApiError> {
+///         // `&self.db` is injected automatically from `App::state(db)` at startup.
+///         ...
+///     }
+/// }
+/// ```
+#[proc_macro_attribute]
+pub fn processor(args: TokenStream, input: TokenStream) -> TokenStream {
+    match handler::expand_handler(handler::HandlerKind::Processor, args.into(), input.into()) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }

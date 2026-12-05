@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::{
     ApiError, ApiResource, OperationMetadata, OrderSpec, Page, PaginationInput, SingleId,
-    UriVariables,
+    StateRegistry, UriVariables,
 };
 
 /// Heap-allocated, `Send` boxed future used across object-safe erased provider/processor seams.
@@ -256,6 +256,22 @@ pub trait ItemProvider<R: ApiResource, V: UriVariables = <R as ApiResource>::Uri
         &self,
         ctx: &ItemContext<R, V>,
     ) -> impl Future<Output = Result<Option<R>, ApiError>> + Send;
+
+    /// Optional startup factory invoked by `App::build()` when this provider was not explicitly
+    /// registered via `App::provider(...)`.
+    ///
+    /// Generated automatically by `#[veyrheim::provider(...)]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Rust type name of a missing shared state dependency if one was not registered
+    /// via `App::state(...)`.
+    fn from_registry(_registry: &StateRegistry) -> Result<Option<Self>, &'static str>
+    where
+        Self: Sized,
+    {
+        Ok(None)
+    }
 }
 
 /// State provider responsible for loading a paginated collection of resources.
@@ -267,6 +283,22 @@ pub trait CollectionProvider<R: ApiResource, V: UriVariables = ()>: Send + Sync 
         &self,
         ctx: &CollectionContext<R, V>,
     ) -> impl Future<Output = Result<Page<R>, ApiError>> + Send;
+
+    /// Optional startup factory invoked by `App::build()` when this provider was not explicitly
+    /// registered via `App::provider(...)`.
+    ///
+    /// Generated automatically by `#[veyrheim::provider(...)]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Rust type name of a missing shared state dependency if one was not registered
+    /// via `App::state(...)`.
+    fn from_registry(_registry: &StateRegistry) -> Result<Option<Self>, &'static str>
+    where
+        Self: Sized,
+    {
+        Ok(None)
+    }
 }
 
 /// State processor responsible for persisting or deleting a resource.
@@ -289,6 +321,22 @@ pub trait Processor<
         data: Input,
         ctx: &ProcessContext<R, V>,
     ) -> impl Future<Output = Result<Option<Output>, ApiError>> + Send;
+
+    /// Optional startup factory invoked by `App::build()` when this processor was not explicitly
+    /// registered via `App::processor(...)`.
+    ///
+    /// Generated automatically by `#[veyrheim::processor(...)]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Rust type name of a missing shared state dependency if one was not registered
+    /// via `App::state(...)`.
+    fn from_registry(_registry: &StateRegistry) -> Result<Option<Self>, &'static str>
+    where
+        Self: Sized,
+    {
+        Ok(None)
+    }
 }
 
 /// Object-safe erased bridge over [`ItemProvider`] used internally by the registry and HTTP layer.

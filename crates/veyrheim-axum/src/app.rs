@@ -128,15 +128,26 @@ impl App {
         }
     }
 
+    /// Registers a shared application dependency (such as a database connection pool or HTTP
+    /// client) injected once at [`App::build`] into providers and processors declared with
+    /// `#[veyrheim::provider(...)]` / `#[veyrheim::processor(...)]`.
+    #[must_use]
+    pub fn state<S: Send + Sync + 'static>(mut self, state: S) -> Self {
+        self.registry.insert_state(state);
+        self
+    }
+
     /// Registers a concrete state provider instance (implementing `ItemProvider` and/or
-    /// `CollectionProvider`).
+    /// `CollectionProvider`). Takes precedence over `#[provider(...)]` startup injection when both
+    /// are present.
     #[must_use]
     pub fn provider<P: Send + Sync + 'static>(mut self, provider: P) -> Self {
         self.registry.insert(provider);
         self
     }
 
-    /// Registers a concrete state processor instance (implementing `Processor`).
+    /// Registers a concrete state processor instance (implementing `Processor`). Takes precedence
+    /// over `#[processor(...)]` startup injection when both are present.
     #[must_use]
     pub fn processor<Pr: Send + Sync + 'static>(mut self, processor: Pr) -> Self {
         self.registry.insert(processor);

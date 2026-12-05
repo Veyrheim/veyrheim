@@ -1,0 +1,13 @@
+error: `#[provider]` cannot be applied to a `Processor` impl; use `#[processor(...)]` instead
+  --> tests/ui/fail_provider_on_processor_trait.rs:15:6
+   |
+15 | impl Processor<Widget> for CreateWidgetProcessor {
+   |      ^^^^^^^^^
+
+warning: unused imports: `ApiError`, `ProcessContext`, and `Processor`
+ --> tests/ui/fail_provider_on_processor_trait.rs:1:16
+  |
+1 | use veyrheim::{ApiError, ApiResource, ProcessContext, Processor, provider};
+  |                ^^^^^^^^               ^^^^^^^^^^^^^^  ^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
