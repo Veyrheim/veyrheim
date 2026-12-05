@@ -161,12 +161,12 @@ jobs:
 
           ### macOS & Linux
           \`\`\`sh
-          curl -fsSL https://github.com/Veyrheim/veyrheim/releases/download/${TAG}/install.sh | sh
+          curl -fsSL https://veyrheim.vercel.app/install.sh | sh
           \`\`\`
 
           ### Specific version
           \`\`\`sh
-          curl -fsSL https://github.com/Veyrheim/veyrheim/releases/download/${TAG}/install.sh | VEYRHEIM_VERSION=${TAG} sh
+          curl -fsSL https://veyrheim.vercel.app/install.sh | VEYRHEIM_VERSION=${TAG} sh
           \`\`\`
           EOF
 

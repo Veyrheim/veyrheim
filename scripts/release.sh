@@ -184,6 +184,12 @@ PY
   echo "==> Checking shell script syntax..."
   bash -n scripts/release.sh
   sh -n scripts/install.sh
+  if [[ -f "../docs/public/install.sh" ]]; then
+    if ! cmp -s scripts/install.sh ../docs/public/install.sh; then
+      die "scripts/install.sh and ../docs/public/install.sh differ; sync them before releasing"
+    fi
+    echo "  OK scripts/install.sh matches ../docs/public/install.sh"
+  fi
   echo "  OK scripts/release.sh and scripts/install.sh"
 
   if command -v ruby >/dev/null 2>&1; then

@@ -64,7 +64,7 @@ resolve_tag() {
   fi
 
   api_url="https://api.github.com/repos/${VEYRHEIM_REPO}/releases"
-  tag="$(curl -fsSL "$api_url" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"cli-v[^"]*"' | head -n 1 | sed 's/.*"cli-v/cli-v/; s/"$//')"
+  tag="$(curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: veyrheim-installer" "$api_url" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"cli-v[^"]*"' | head -n 1 | sed 's/.*"cli-v/cli-v/; s/"$//')"
   if [ -z "$tag" ]; then
     die "could not determine latest cli-v* release from ${api_url}"
   fi
@@ -95,6 +95,10 @@ verify_sha256() {
 }
 
 main() {
+  if [ "$#" -gt 0 ] && [ -n "$1" ]; then
+    VEYRHEIM_VERSION="$1"
+  fi
+
   need_cmd curl
   need_cmd tar
   need_cmd mktemp

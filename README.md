@@ -74,7 +74,8 @@ impl CollectionProvider<Book> for BookCollectionProvider {
 Install the prebuilt `veyrheim` binary on macOS or Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Veyrheim/veyrheim/main/scripts/install.sh | sh
+# https://veyrheim.dev/install.sh will also work once the custom domain is active
+curl -fsSL https://veyrheim.vercel.app/install.sh | sh
 ```
 
 Inside this repository, run the workspace binary with `make cli ARGS="..."`.
