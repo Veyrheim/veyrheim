@@ -329,11 +329,12 @@ pub fn grouped_commands() -> Vec<(&'static str, Vec<(&'static str, &'static str)
     CommandGroup::ALL
         .iter()
         .map(|&group| {
-            let entries = COMMAND_SPECS
+            let mut entries: Vec<(&'static str, &'static str)> = COMMAND_SPECS
                 .iter()
                 .filter(|spec| spec.group == group)
                 .map(|spec| (spec.name, spec.description))
                 .collect();
+            entries.sort_by_key(|(name, _)| *name);
             (group.title(), entries)
         })
         .collect()
@@ -355,7 +356,7 @@ pub enum ResolveOutcome {
     Ambiguous {
         /// Original token typed by the user.
         input: String,
-        /// Matching candidate commands in canonical order.
+        /// Matching candidate commands sorted alphabetically.
         candidates: Vec<&'static CommandSpec>,
     },
     /// No exact or prefix match, but up to three similar commands were found.
@@ -578,7 +579,7 @@ fn match_segment_prefixes(
     input_segments: &[&str],
     namespace_only: bool,
 ) -> Vec<&'static CommandSpec> {
-    COMMAND_SPECS
+    let mut matches: Vec<&'static CommandSpec> = COMMAND_SPECS
         .iter()
         .filter(|spec| {
             let candidate_segments: Vec<&str> = spec.name.split(':').collect();
@@ -593,7 +594,9 @@ fn match_segment_prefixes(
                     .zip(candidate_segments.iter())
                     .all(|(in_seg, cand_seg)| cand_seg.starts_with(in_seg))
         })
-        .collect()
+        .collect();
+    matches.sort_by_key(|spec| spec.name);
+    matches
 }
 
 fn find_command_token_index(args: &[String]) -> Option<usize> {
@@ -673,6 +676,12 @@ mod tests {
         assert_eq!(grouped.len(), 7);
         let total: usize = grouped.iter().map(|(_, cmds)| cmds.len()).sum();
         assert_eq!(total, 41);
+        for (title, cmds) in &grouped {
+            assert!(
+                cmds.windows(2).all(|w| w[0].0 < w[1].0),
+                "commands in group `{title}` are not sorted alphabetically"
+            );
+        }
     }
 
     #[test]
@@ -826,19 +835,19 @@ mod tests {
         };
 
         let expected_make = [
-            "make:resource",
-            "make:entity",
-            "make:mapper",
-            "make:provider",
-            "make:processor",
-            "make:dto",
-            "make:voter",
             "make:authenticator",
-            "make:hook",
+            "make:dto",
+            "make:entity",
             "make:filter",
-            "make:test",
-            "make:seeder",
+            "make:hook",
+            "make:mapper",
             "make:migration",
+            "make:processor",
+            "make:provider",
+            "make:resource",
+            "make:seeder",
+            "make:test",
+            "make:voter",
         ];
         assert_ambiguous("make", &expected_make);
         assert_ambiguous("make:", &expected_make);
@@ -849,18 +858,18 @@ mod tests {
                 "db:create",
                 "db:drop",
                 "db:query",
-                "db:seed",
                 "db:schema:validate",
+                "db:seed",
             ],
         );
 
         let expected_migrations = [
-            "migrations:generate",
             "migrations:diff",
+            "migrations:fresh",
+            "migrations:generate",
             "migrations:migrate",
             "migrations:rollback",
             "migrations:status",
-            "migrations:fresh",
         ];
         assert_ambiguous("migrations", &expected_migrations);
         assert_ambiguous("migration", &expected_migrations);
@@ -892,14 +901,14 @@ mod tests {
         assert_ambiguous(
             "d:",
             &[
-                "debug:resource",
-                "debug:security",
-                "debug:state",
                 "db:create",
                 "db:drop",
                 "db:query",
-                "db:seed",
                 "db:schema:validate",
+                "db:seed",
+                "debug:resource",
+                "debug:security",
+                "debug:state",
             ],
         );
 
@@ -922,29 +931,29 @@ mod tests {
     #[test]
     fn rewrites_namespace_prefixes_in_interactive_and_non_interactive_modes() {
         let expected_make = [
-            "make:resource",
-            "make:entity",
-            "make:mapper",
-            "make:provider",
-            "make:processor",
-            "make:dto",
-            "make:voter",
             "make:authenticator",
-            "make:hook",
+            "make:dto",
+            "make:entity",
             "make:filter",
-            "make:test",
-            "make:seeder",
+            "make:hook",
+            "make:mapper",
             "make:migration",
+            "make:processor",
+            "make:provider",
+            "make:resource",
+            "make:seeder",
+            "make:test",
+            "make:voter",
         ];
         let expected_db = [
             "db:create",
             "db:drop",
             "db:query",
-            "db:seed",
             "db:schema:validate",
+            "db:seed",
         ];
 
-        // Non-interactive `rewrite_argv` lists every matching subcommand for `make` and `db`.
+        // Non-interactive `rewrite_argv` lists every matching subcommand in alphabetical order.
         let mut non_int = NonInteractivePrompter;
         let make_err = rewrite_argv(
             vec!["veyrheim".to_owned(), "make".to_owned()],
@@ -954,12 +963,10 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(make_err.contains("ambiguous"));
-        for cmd in &expected_make {
-            assert!(
-                make_err.contains(cmd),
-                "expected `{cmd}` in error message: {make_err}"
-            );
-        }
+        assert!(
+            make_err.contains(&expected_make.join(", ")),
+            "expected alphabetical make candidates in error message: {make_err}"
+        );
 
         let db_err = rewrite_argv(
             vec!["veyrheim".to_owned(), "db".to_owned()],
@@ -969,14 +976,12 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(db_err.contains("ambiguous"));
-        for cmd in &expected_db {
-            assert!(
-                db_err.contains(cmd),
-                "expected `{cmd}` in error message: {db_err}"
-            );
-        }
+        assert!(
+            db_err.contains(&expected_db.join(", ")),
+            "expected alphabetical db candidates in error message: {db_err}"
+        );
 
-        // Interactive `rewrite_argv` for `make` picking item 13 (`make:migration`).
+        // Interactive `rewrite_argv` for `make` picking item 13 (`make:voter`).
         let mut out = Vec::new();
         let mut prompter = IoPrompter::new(Cursor::new("13\n"), &mut out, true);
         let rewritten = rewrite_argv(
@@ -985,7 +990,7 @@ mod tests {
             Theme::plain(),
         )
         .unwrap();
-        assert_eq!(rewritten, vec!["veyrheim", "make:migration", "init"]);
+        assert_eq!(rewritten, vec!["veyrheim", "make:voter", "init"]);
     }
 
     #[test]
