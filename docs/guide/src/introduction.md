@@ -20,7 +20,8 @@ providers and processors for your data sources, and Veyrheim handles:
 3. **Data access is explicit, per operation.** State providers and processors own all persistence
    and mapping between storage models and API resources.
 
-> **Project status:** Phase 1 MVP complete (core traits, `#[derive(ApiResource)]`, JSON-LD +
-> `hydra:Collection`, strict content negotiation, OpenAPI 3.1 + Swagger UI, `veyrheim-seaorm`
-> pagination & error helpers, and the runnable Bookstore example).
+> **Project status:** Phase 2 (Data Layer) complete — filters & `{Resource}Filterable`, SeaORM
+> `apply_filters`/`apply_order`/partial/cursor pagination, `Iri<T>`/`Embedded<T>`, subresources,
+> `garde` validation & groups, name converters, named serialization groups, `hydra:search`,
+> query-preserving `hydra:view`, and `PUT`.
 > See [`PARITY.md`](../../PARITY.md) for current milestone progress.
