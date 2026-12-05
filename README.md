@@ -1,30 +1,34 @@
 # Veyrheim
 
-A compile-time **JSON-LD / Hydra** REST API framework for Rust inspired by PHP **API Platform** (v4.2+).
+A compile-time **JSON-LD / Hydra** REST API framework for Rust (Edition 2024) inspired by PHP **API Platform** (v4.2+).
 
-Declare API resources with `#[derive(ApiResource)]` and pair each operation with an explicit state **provider** or **processor**. Veyrheim generates static metadata, typed DTOs per serialization group, typed filter/order inputs, Axum request pipelines, Hydra hypermedia responses, and OpenAPI 3.1 documentation — with zero runtime reflection and zero ORM coupling on your resources.
+Declare API resources with `#[derive(ApiResource)]` and pair each operation with an explicit state **provider** or **processor**. Veyrheim generates static metadata, typed DTOs per serialization group, exhaustive `{Resource}Filterable` enums, Axum request pipelines, Hydra hypermedia responses, OpenAPI 3.1 + JSON Schema Draft 2020-12 documentation, real-time Mercure updates, and HTTP caching — with zero runtime reflection and zero ORM coupling on your resources.
 
 ## Fixed Design Pillars
 
 1. **JSON-LD + Hydra is the sole wire format.** No plain JSON, JSON:API, HAL, CSV, XML, YAML, GraphQL, or gRPC.
 2. **Resources are pure API contracts.** A resource struct never carries persistence entities, table names, or object-mapper attributes.
 3. **Explicit per-operation data access.** Every operation declares its `ItemProvider`, `CollectionProvider`, and/or `Processor`. Providers and processors own all data access and mapping.
-4. **Compile-time safety everywhere it counts.** Missing operation providers/processors, mismatched trait implementations, invalid macro attributes, and unmapped filterable columns are caught by `rustc`.
+4. **Compile-time safety everywhere it counts.** Missing operation providers/processors, mismatched trait implementations, invalid macro attributes, invalid security expressions, and unmapped filterable columns are caught by `rustc`.
 
-## Target Developer Experience
+## Developer Experience
 
 ```rust,ignore
-#[derive(ApiResource, Default, Clone, Debug)]
+#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
 #[api(
     short_name = "Book",
     path = "/books",
     types = ["https://schema.org/Book"],
     pagination(items_per_page = 30, client_items_per_page = true),
     order(title = "asc"),
+    cache(etag, max_age = 60, shared_max_age = 300),
+    mercure(public),
+    validate,
     operations(
         get(provider = BookItemProvider),
         get_collection(provider = BookCollectionProvider),
-        post(processor = CreateBookProcessor),
+        post(processor = CreateBookProcessor, security = "is_granted('ROLE_EDITOR')"),
+        put(provider = BookItemProvider, processor = UpdateBookProcessor),
         patch(provider = BookItemProvider, processor = UpdateBookProcessor),
         delete(provider = BookItemProvider, processor = DeleteBookProcessor),
     ),
@@ -33,6 +37,7 @@ pub struct Book {
     #[api(read, identifier)]
     pub id: Uuid,
     #[api(read, write, filter(search = "partial"), sortable, iri = "https://schema.org/name")]
+    #[garde(length(min = 1, max = 200))]
     pub title: String,
     #[api(read, write, filter(range))]
     pub price: Decimal,
@@ -43,31 +48,85 @@ pub struct Book {
 }
 ```
 
+Write providers and processors with zero struct boilerplate using `#[veyrheim::provider(...)]` and `#[veyrheim::processor(...)]` + `App::state(...)`:
+
+```rust,ignore
+#[veyrheim::provider(db: DatabaseConnection)]
+impl CollectionProvider<Book> for BookCollectionProvider {
+    async fn provide(&self, ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {
+        let query = entity::Entity::find()
+            .apply_filters(ctx.filters(), book_column)
+            .apply_order(ctx.order(), book_column);
+        paginate(query, ctx.pagination(), &self.db, to_book).await
+    }
+}
+```
+
+## Quickstart with `veyrheim-cli` & `veyrheim-test`
+
+```bash
+# Scaffold a new project (add --seaorm for SQLite/SeaORM entities & mappers)
+cargo run -p veyrheim-cli -- new acme-api --resource Product --seaorm
+
+# Generate a vertical resource slice (pure contract + providers + processors)
+cargo run -p veyrheim-cli -- make:resource Article \
+  --seaorm \
+  --fields "title:String,views:i32,summary:Option<String>"
+
+# Generate TypeScript interfaces and a typed JSON-LD / Hydra fetch client
+cargo run -p veyrheim-cli -- generate:ts \
+  --input http://127.0.0.1:3000/docs.json \
+  --output frontend/src/api.ts
+```
+
+Test full JSON-LD / Hydra request pipelines in-process with `veyrheim-test`:
+
+```rust,ignore
+let client = TestClient::from_app(app).with_bearer_token(jwt);
+client
+    .post("/products", &json!({ "name": "Compass" }))
+    .await
+    .assert_created()
+    .assert_jsonld_content_type()
+    .assert_matches_resource_schema::<Product>()
+    .assert_json_contains(&json!({ "name": "Compass" }));
+```
+
+## Performance vs Raw Axum
+
+Measured with `make bench-quick` (`crates/veyrheim-axum/benches/vs_raw_axum.rs`, in-memory store, release profile):
+
+| Workload | Raw Axum | Veyrheim | Delta |
+| --- | --- | --- | --- |
+| `GET /items/{id}` (JSON-LD item + negotiation + Hydra `Link`) | `1.26 µs` | `1.90 µs` | `+0.64 µs` |
+| `GET /items?page=1&itemsPerPage=30` (`hydra:Collection` + `view` + `search`) | `22.05 µs` | `21.72 µs` | `-0.33 µs` |
+| `POST /items` (`garde` validation + `201 Created` JSON-LD) | `2.42 µs` | `3.08 µs` | `+0.66 µs` |
+
 ## Workspace Layout
 
 ```text
 veyrheim/
 ├── crates/
 │   ├── veyrheim/           # Facade crate, re-exports, feature flags
-│   ├── veyrheim-core/      # Metadata, provider/processor traits, contexts, Page<R>, Iri<T>/Embedded<T>, errors (no HTTP, no DB)
-│   ├── veyrheim-macros/    # Proc macros (#[derive(ApiResource)], filters, properties, operations)
-│   ├── veyrheim-axum/      # Axum HTTP layer, request flows, content negotiation, provider/processor registry
-│   ├── veyrheim-seaorm/    # Reusable SeaORM helpers (filters, order, paginate, IRI helpers, error conversion)
+│   ├── veyrheim-core/      # Metadata, provider/processor traits, contexts, Page<R>, Iri<T>/Embedded<T>, security, hooks, filters (no HTTP, no DB)
+│   ├── veyrheim-macros/    # Proc macros (#[derive(ApiResource)], #[provider], #[processor])
+│   ├── veyrheim-axum/      # Axum HTTP layer, request flows, content negotiation, startup DI registry, decorators, Criterion benchmarks
+│   ├── veyrheim-seaorm/    # Reusable SeaORM helpers (filters, order, paginate, paginate_cursor, ensure_iri_exists, error conversion)
 │   ├── veyrheim-jsonld/    # JSON-LD/Hydra serializer, @context, collections, views, search, Hydra docs, entrypoint
-│   ├── veyrheim-openapi/   # OpenAPI 3.1 + JSON-LD-flavored JSON Schema from metadata
-│   ├── veyrheim-mercure/   # Mercure real-time JSON-LD publishing (Processor decorator)
-│   ├── veyrheim-cache/     # HTTP cache (ETag, Cache-Control, Vary) and IRI invalidation
-│   ├── veyrheim-test/      # Test client, JSON-LD/Hydra assertions, in-memory fakes
-│   └── veyrheim-cli/       # Project scaffolding, make:resource, TypeScript client generation
+│   ├── veyrheim-openapi/   # OpenAPI 3.1 + JSON Schema Draft 2020-12 from compile-time metadata
+│   ├── veyrheim-mercure/   # Mercure real-time JSON-LD publishing (Processor decorator + HS256 JWT)
+│   ├── veyrheim-cache/     # HTTP caching (SHA-256 ETag, 304, Cache-Control, Vary, Cache-Tags) and Varnish/in-memory IRI purging
+│   ├── veyrheim-test/      # In-process TestClient, JSON-LD/Hydra/Schema assertions, InMemoryStore & StaticFixtureProvider fakes
+│   └── veyrheim-cli/       # Project scaffolding (new), make:resource, OpenAPI 3.1 TypeScript SDK generator (generate:ts)
 ├── examples/
-│   └── bookstore/          # End-to-end example (SeaORM + non-SQL providers)
+│   └── bookstore/          # End-to-end reference API (SeaORM + non-SQL FeaturedQuote + JWT + Mercure + caching)
 ├── docs/
-│   ├── adr/                # Architecture Decision Records
-│   └── guide/              # mdBook user guide
-└── PARITY.md               # API Platform feature parity matrix
+│   ├── adr/                # Architecture Decision Records (ADRs 0001–0006)
+│   └── guide/              # Complete 9-chapter mdBook user guide
+└── PARITY.md               # API Platform v4.2+ feature parity matrix
 ```
 
-## Documentation & Planning
+## Documentation & ADRs
 
 - [Architecture Decision Records](docs/adr/README.md)
   - [ADR 0001 — Core Architecture](docs/adr/0001-architecture.md)
@@ -87,18 +146,17 @@ veyrheim/
 - **Phase 3 (done):** Hydra Entrypoint (`/`), standalone `/contexts/{ShortName}` + `/contexts/{Entrypoint,Error,ConstraintViolation}`, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, operation overrides (`status`, `deprecated`, `sunset`), enriched OpenAPI 3.1 (Hydra view/search/violation schemas, examples, security schemes), JSON Schema Draft 2020-12 export (`/schemas/{ShortName}.json`), built-in ReDoc & Scalar UIs, plus `#[provider]` / `#[processor]` impl macros with `App::state(...)` startup DI.
 - **Phase 4 (done):** Compile-time security expressions & typed guards (`security`, `security_post_denormalize`, property-level security), `SecurityVoter`, pluggable `Authenticator` + HS256 JWT example, `LifecycleHook` stages (`PreRead`..`PostProcess`), `App::decorate_*` provider/processor decoration, resource-level `provider`/`processor` shorthand, custom operations & per-operation `input`/`output` DTOs, zero-config enum resources, non-SQL provider example, async `messenger` dispatch (`202 Accepted`), and opt-in `inventory` auto-discovery.
 - **Phase 5 (done):** Mercure real-time JSON-LD publishing (`veyrheim-mercure`, `#[api(mercure)]`, `HttpMercurePublisher`, `InMemoryMercurePublisher`, `Link: <hub>; rel="mercure"`), HTTP caching (`veyrheim-cache`, `#[api(cache(...))]`, strong SHA-256 `ETag`, `If-None-Match` -> `304 Not Modified`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`), and IRI/tag cache invalidation (`CachePurger`, `VarnishBanPurger`, `InMemoryCachePurger`).
-- **Phase 6 (next):** `veyrheim-test`, `veyrheim-cli`, TypeScript client generation, full mdBook guide, Axum baseline benchmarks.
+- **Phase 6 (done):** `veyrheim-test` (`TestClient`, JSON-LD/Hydra/JSON Schema Draft 2020-12 assertions, `InMemoryStore` & `StaticFixtureProvider`), `veyrheim-cli` (`veyrheim new`, `veyrheim make:resource`, `veyrheim generate:ts`), complete 9-chapter mdBook user guide, and Criterion Axum baseline benchmarks (`make bench`).
 
 ## Development
 
-Requires **Rust 1.94+** (Edition 2024).
+Requires **Rust 1.94+** (Edition 2024). Run `make help` for all development, production, testing, benchmarking, and documentation targets:
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-cargo test --workspace --no-default-features
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
+make dev                  # Start seeded bookstore dev server and open Swagger UI
+make run-bookstore-prod   # Build & run optimized release bookstore binary
+make bench-quick          # Run Criterion benchmarks vs raw Axum
+make ci                   # fmt-check, clippy (-D warnings), test (--all-features & --no-default-features), strict rustdoc
 ```
 
 ## License

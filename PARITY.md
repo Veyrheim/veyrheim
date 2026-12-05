@@ -27,7 +27,7 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 
 | Feature | API Platform equivalent | Status | Crate | Tests | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Per-operation `provider` / `processor` declaration + compile-time checks | `new Get(provider: ...)`, `new Post(processor: ...)` | done | `veyrheim-macros` | [macro_ui.rs](crates/veyrheim/tests/macro_ui.rs), [state_di.rs](crates/veyrheim-axum/tests/state_di.rs) | Phase 1–4; 24 `trybuild` UI tests + `#[provider(...)]` / `#[processor(...)]` impl macros |
+| Per-operation `provider` / `processor` declaration + compile-time checks | `new Get(provider: ...)`, `new Post(processor: ...)` | done | `veyrheim-macros` | [macro_ui.rs](crates/veyrheim/tests/macro_ui.rs), [state_di.rs](crates/veyrheim-axum/tests/state_di.rs) | Phase 1–5; 25 `trybuild` UI tests + `#[provider(...)]` / `#[processor(...)]` impl macros |
 | Resource-level `provider` / `processor` shorthand (overridden per operation) | `#[ApiResource(provider: ..., processor: ...)]` | done | `veyrheim-macros` | [phase4_extensibility_security.rs](crates/veyrheim-axum/tests/phase4_extensibility_security.rs), [pass_phase4_extensibility.rs](crates/veyrheim/tests/ui/pass_phase4_extensibility.rs) | Phase 4; bare ops inherit resource defaults and per-op declarations override |
 | `ItemProvider`, `CollectionProvider`, `Processor` traits + typed contexts | `ProviderInterface`, `ProcessorInterface` | done | `veyrheim-core` | [pipeline.rs](crates/veyrheim-axum/tests/pipeline.rs), [phase2_pipeline.rs](crates/veyrheim-axum/tests/phase2_pipeline.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Typed `previous_data`, URI vars, filters, order, pagination, principal, op metadata |
 | Provider/processor instance registry with fail-fast `App::build()` | Symfony DI container wiring | done | `veyrheim-core`, `veyrheim-axum` | [pipeline.rs](crates/veyrheim-axum/tests/pipeline.rs), [state_di.rs](crates/veyrheim-axum/tests/state_di.rs) | Aggregates all missing bindings and missing `App::state(...)` dependencies before failing |
@@ -35,7 +35,7 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 | `veyrheim-seaorm` helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`, `DbErr` conversion) | Doctrine ORM state providers/processors (idiomatic helper alternative) | done | `veyrheim-seaorm` | [paginate_sqlite.rs](crates/veyrheim-seaorm/tests/paginate_sqlite.rs), [filters_and_pagination.rs](crates/veyrheim-seaorm/tests/filters_and_pagination.rs), [books_http.rs](examples/bookstore/tests/books_http.rs) | Phase 1 & Phase 2 complete |
 | Non-SQL provider example (in-memory / HTTP data source) | Custom `ProviderInterface` | done | `examples/bookstore` | [phase4_http.rs](examples/bookstore/tests/phase4_http.rs) | Phase 4; `FeaturedQuote` (`/quotes`) backed by zero-SQL in-memory providers |
 | Explicit registration by default; optional `inventory` auto-discovery | Auto-discovered resource classes | done | `veyrheim-core`, `veyrheim-axum`, `veyrheim` | [pipeline.rs](crates/veyrheim-axum/tests/pipeline.rs), [auto_discovery.rs](crates/veyrheim/tests/auto_discovery.rs) | Phase 4; explicit `.resource::<R>()` default + opt-in `auto-discovery` feature (`App::discover_resources()`) |
-| In-memory provider/processor fakes | Test doubles / in-memory state | todo | `veyrheim-test` | — | Phase 6 |
+| In-memory provider/processor fakes | Test doubles / in-memory state | done | `veyrheim-test` | [fakes.rs](crates/veyrheim-test/src/fakes.rs), [test_utils_integration.rs](crates/veyrheim-test/tests/test_utils_integration.rs) | Phase 6; `InMemoryStore<R>` (UUID v7 / sequential `i32` / custom ID) & `StaticFixtureProvider<R>` |
 
 ## Serialization (JSON-LD)
 
@@ -137,11 +137,11 @@ Tracks every feature in scope for **Veyrheim**, its PHP API Platform equivalent,
 
 | Feature | API Platform equivalent | Status | Crate | Tests | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Test client + JSON-LD/Hydra assertions (`assert_json_contains`, `assert_matches_resource_schema`, collection assertions) | `ApiTestCase` | todo | `veyrheim-test` | — | Phase 6 |
-| CLI project scaffolding (`veyrheim new`) | API Platform distribution installer | todo | `veyrheim-cli` | — | Phase 6 |
-| CLI resource + provider/processor generator (`veyrheim make:resource`) | MakerBundle | todo | `veyrheim-cli` | — | Phase 6; optional SeaORM skeleton mode |
-| TypeScript type & client generation from OpenAPI | API Platform Client Generator | todo | `veyrheim-cli` | — | Phase 6 |
-| mdBook user guide & benchmark suite vs hand-written Axum | API Platform docs | partial | `docs/guide` | — | Quickstart, Data Layer, Hydra & Docs, Extensibility & Security, and Real-Time & Caching chapters written; benchmarks in Phase 6 |
+| Test client + JSON-LD/Hydra assertions (`assert_json_contains`, `assert_matches_resource_schema`, collection assertions) | `ApiTestCase` | done | `veyrheim-test` | [assertions.rs](crates/veyrheim-test/src/assertions.rs), [test_utils_integration.rs](crates/veyrheim-test/tests/test_utils_integration.rs) | Phase 6; `TestClient`, `TestResponse`, JSON Schema Draft 2020-12 validator, Hydra view/error/violation assertions |
+| CLI project scaffolding (`veyrheim new`) | API Platform distribution installer | done | `veyrheim-cli` | [cli_integration.rs](crates/veyrheim-cli/tests/cli_integration.rs) | Phase 6; Edition 2024 in-memory & `--seaorm` SQLite templates with `veyrheim-test` suite |
+| CLI resource + provider/processor generator (`veyrheim make:resource`) | MakerBundle | done | `veyrheim-cli` | [cli_integration.rs](crates/veyrheim-cli/tests/cli_integration.rs) | Phase 6; vertical per-resource slice with optional `--seaorm` entity/mapper/`Filterable` skeleton |
+| TypeScript type & client generation from OpenAPI | API Platform Client Generator | done | `veyrheim-cli` | [cli_integration.rs](crates/veyrheim-cli/tests/cli_integration.rs), [article_ts_client.snap](crates/veyrheim-cli/tests/snapshots/cli_integration__article_ts_client.snap) | Phase 6; `veyrheim generate:ts` from file or live `/docs.json` URL with typed JSON-LD/Merge Patch `fetch` client |
+| mdBook user guide & benchmark suite vs hand-written Axum | API Platform docs | done | `docs/guide`, `veyrheim-axum` | [vs_raw_axum.rs](crates/veyrheim-axum/benches/vs_raw_axum.rs), [SUMMARY.md](docs/guide/src/SUMMARY.md) | Phase 6; complete 9-chapter mdBook guide + Criterion benchmark suite (`make bench` / `make bench-quick`) |
 
 ---
 
