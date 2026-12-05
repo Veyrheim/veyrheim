@@ -62,3 +62,47 @@ pub use veyrheim_cache as cache;
 /// Testing client, JSON-LD/Hydra assertions, and in-memory fakes.
 #[cfg(feature = "test-utils")]
 pub use veyrheim_test as test;
+
+/// Internal macro invoked by `#[derive(ApiResource)]` to opt into `inventory`-based resource
+/// auto-discovery when the `auto-discovery` feature is enabled.
+#[doc(hidden)]
+#[cfg(all(feature = "auto-discovery", feature = "axum"))]
+#[macro_export]
+macro_rules! __register_discovered_resource {
+    ($ty:ty) => {
+        $crate::core::__private::inventory::submit! {
+            $crate::core::DiscoveredResourceMeta {
+                metadata: <$ty as $crate::core::ApiResource>::METADATA,
+            }
+        }
+        $crate::axum::__private::inventory::submit! {
+            $crate::axum::DiscoveredResource {
+                short_name: <$ty as $crate::core::ApiResource>::METADATA.short_name,
+                register: |app| app.resource::<$ty>(),
+            }
+        }
+    };
+}
+
+/// Internal macro invoked by `#[derive(ApiResource)]` when `auto-discovery` is enabled without
+/// `axum`.
+#[doc(hidden)]
+#[cfg(all(feature = "auto-discovery", not(feature = "axum")))]
+#[macro_export]
+macro_rules! __register_discovered_resource {
+    ($ty:ty) => {
+        $crate::core::__private::inventory::submit! {
+            $crate::core::DiscoveredResourceMeta {
+                metadata: <$ty as $crate::core::ApiResource>::METADATA,
+            }
+        }
+    };
+}
+
+/// Internal no-op macro invoked by `#[derive(ApiResource)]` when `auto-discovery` is disabled.
+#[doc(hidden)]
+#[cfg(not(feature = "auto-discovery"))]
+#[macro_export]
+macro_rules! __register_discovered_resource {
+    ($ty:ty) => {};
+}

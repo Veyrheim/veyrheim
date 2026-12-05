@@ -1,0 +1,5 @@
+error: `is_granted(...)` expects a non-empty string attribute such as `is_granted('ROLE_ADMIN')`
+ --> tests/ui/fail_invalid_security_expr.rs:7:16
+  |
+7 |     security = "is_granted()",
+  |                ^^^^^^^^^^^^^^

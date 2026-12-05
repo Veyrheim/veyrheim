@@ -156,14 +156,41 @@ impl App {
 
     /// Registers an [`veyrheim_core::ApiResource`] type and queues its operations for resolution
     /// at [`App::build`].
+    ///
+    /// Duplicate registrations of the same resource type are ignored cleanly so combining explicit
+    /// `.resource::<R>()` calls with [`App::discover_resources`] never produces duplicate routes.
     #[must_use]
     pub fn resource<R: ResolveOperations>(mut self) -> Self {
+        if self
+            .resources
+            .iter()
+            .any(|existing| existing.rust_type_name == R::METADATA.rust_type_name)
+        {
+            return self;
+        }
         self.resources.push(R::METADATA);
         self.binders.push(Box::new(|registry, runtime, routes| {
             let resolved = R::resolve_operations(registry)?;
             mount_resource_operations(resolved, runtime, routes);
             Ok(())
         }));
+        self
+    }
+
+    /// Registers every `#[derive(ApiResource)]` resource submitted via `inventory` when the
+    /// `auto-discovery` feature is enabled.
+    ///
+    /// Explicit `.resource::<R>()` calls remain the default; calling `discover_resources()` opts
+    /// into automatic registration of all linked resources (deduplicating any already registered).
+    #[cfg(feature = "auto-discovery")]
+    #[must_use]
+    pub fn discover_resources(mut self) -> Self {
+        let mut entries: Vec<&'static DiscoveredResource> =
+            inventory::iter::<DiscoveredResource>().collect();
+        entries.sort_by_key(|entry| entry.short_name);
+        for entry in entries {
+            self = (entry.register)(self);
+        }
         self
     }
 
@@ -575,6 +602,19 @@ fn mount_openapi_routes(
         )
     }
 }
+
+/// Registration handle submitted via `inventory` when the `auto-discovery` feature is enabled.
+#[cfg(feature = "auto-discovery")]
+#[derive(Debug, Clone, Copy)]
+pub struct DiscoveredResource {
+    /// Short resource name used for deterministic ordering.
+    pub short_name: &'static str,
+    /// Callback registering the concrete resource type onto [`App`].
+    pub register: fn(App) -> App,
+}
+
+#[cfg(feature = "auto-discovery")]
+inventory::collect!(DiscoveredResource);
 
 /// Validated, ready-to-serve Veyrheim application.
 pub struct BuiltApp {

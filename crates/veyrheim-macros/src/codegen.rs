@@ -33,6 +33,12 @@ pub fn generate_resource(validated: &ValidatedResource<'_>) -> TokenStream {
 
     let dto_tokens = &dtos.tokens;
     let filter_tokens = &filters.tokens;
+    let struct_ident = &parsed.struct_ident;
+    let auto_discover_tok = if parsed.uses_default_facade {
+        quote!(::veyrheim::__register_discovered_resource!(#struct_ident);)
+    } else {
+        quote!()
+    };
 
     quote! {
         #dto_tokens
@@ -40,6 +46,7 @@ pub fn generate_resource(validated: &ValidatedResource<'_>) -> TokenStream {
         #validate_impl
         #resource_impl
         #resolve_ops_impl
+        #auto_discover_tok
     }
 }
 
@@ -310,6 +317,8 @@ fn generate_metadata_const(
         })
         .collect();
 
+    let security_tok = option_security_tokens(parsed.security.as_ref(), core);
+
     quote! {
         #core::ResourceMetadata {
             short_name: #short_name,
@@ -331,7 +340,7 @@ fn generate_metadata_const(
             default_order: &[#(#default_order_entries),*],
             property_filter_enabled: #property_filter_enabled,
             max_depth: #max_depth,
-            security: ::core::option::Option::None,
+            security: #security_tok,
         }
     }
 }
@@ -367,6 +376,8 @@ fn generate_property_metadata(
         }
     };
 
+    let security_tok = option_security_tokens(field.security.as_ref(), core);
+
     quote! {
         #core::PropertyMetadata {
             name: #name,
@@ -383,7 +394,7 @@ fn generate_property_metadata(
             relation: #relation_tok,
             read_groups: &[#(#read_groups),*],
             write_groups: &[#(#write_groups),*],
-            security: ::core::option::Option::None,
+            security: #security_tok,
         }
     }
 }
@@ -446,6 +457,30 @@ fn operation_defaults<'a>(
             quote!(#core::StatusCode::OK),
             true,
         ),
+        OpKind::Custom => {
+            let method_tok = match op
+                .custom_method
+                .as_ref()
+                .map_or("GET", |(m, _)| m.as_str())
+                .to_ascii_uppercase()
+                .as_str()
+            {
+                "POST" => quote!(#core::HttpMethod::Post),
+                "PUT" => quote!(#core::HttpMethod::Put),
+                "PATCH" => quote!(#core::HttpMethod::Patch),
+                "DELETE" => quote!(#core::HttpMethod::Delete),
+                _ => quote!(#core::HttpMethod::Get),
+            };
+            (
+                quote!(#core::OperationKind::Custom),
+                method_tok,
+                op.subresource_path
+                    .as_ref()
+                    .map_or(base_path, |(p, _)| p.as_str()),
+                quote!(#core::StatusCode::OK),
+                false,
+            )
+        }
     }
 }
 
@@ -496,12 +531,18 @@ fn generate_operation_metadata(
 
     let status_tok = if let Some((code, _)) = op.status_code {
         quote!(#core::StatusCode::from_u16(#code))
+    } else if op.messenger {
+        quote!(#core::StatusCode::from_u16(202))
     } else {
         default_status_tok
     };
     let deprecated = op.deprecated;
     let deprecation_reason_tok = option_str_tokens(op.deprecation_reason.as_deref());
     let sunset_tok = option_str_tokens(op.sunset.as_deref());
+    let security_tok = option_security_tokens(op.security.as_ref(), core);
+    let post_denorm_tok = option_security_tokens(op.security_post_denormalize.as_ref(), core);
+    let security_msg_tok = option_str_tokens(op.security_message.as_deref());
+    let messenger = op.messenger;
 
     quote! {
         #core::OperationMetadata {
@@ -519,10 +560,40 @@ fn generate_operation_metadata(
             validation_groups: &[#(#val_groups),*],
             uri_variables: &[#(#uri_var_entries),*],
             is_subresource: #is_subresource,
-            security: ::core::option::Option::None,
-            security_post_denormalize: ::core::option::Option::None,
-            security_message: ::core::option::Option::None,
-            messenger: false,
+            security: #security_tok,
+            security_post_denormalize: #post_denorm_tok,
+            security_message: #security_msg_tok,
+            messenger: #messenger,
+        }
+    }
+}
+
+fn option_security_tokens(
+    expr: Option<&crate::security_expr::ParsedSecurityExpr>,
+    core: &Path,
+) -> TokenStream {
+    expr.map_or_else(
+        || quote!(::core::option::Option::None),
+        |e| {
+            let tok = e.to_tokens(core);
+            quote!(::core::option::Option::Some(&#tok))
+        },
+    )
+}
+
+fn guards_tokens(op: &ParsedOperation, core: &Path) -> TokenStream {
+    let sec_fn = op.security_fn.as_ref().map_or_else(
+        || quote!(::core::option::Option::None),
+        |path| quote!(::core::option::Option::Some(#path)),
+    );
+    let post_fn = op.security_post_denormalize_fn.as_ref().map_or_else(
+        || quote!(::core::option::Option::None),
+        |path| quote!(::core::option::Option::Some(#path)),
+    );
+    quote! {
+        #core::OperationGuards {
+            security_fn: #sec_fn,
+            security_post_denormalize_fn: #post_fn,
         }
     }
 }
@@ -563,6 +634,7 @@ fn generate_resolve_operations(parsed: &ParsedResource) -> TokenStream {
 
 fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperation) -> TokenStream {
     let core = &parsed.core_crate;
+    let guards = guards_tokens(op, core);
     match op.kind {
         OpKind::Get => {
             let p = &op.provider.as_ref().expect("validated").ty;
@@ -576,7 +648,7 @@ fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperati
                         ::core::result::Result::Ok(provider) => ops.push(#core::ResolvedOperation::Get {
                             metadata: op_meta,
                             provider,
-                            guards: #core::OperationGuards::NONE,
+                            guards: #guards,
                         }),
                         ::core::result::Result::Err(missing) => errors.push(missing),
                     }
@@ -595,7 +667,7 @@ fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperati
                         ::core::result::Result::Ok(provider) => ops.push(#core::ResolvedOperation::GetCollection {
                             metadata: op_meta,
                             provider,
-                            guards: #core::OperationGuards::NONE,
+                            guards: #guards,
                         }),
                         ::core::result::Result::Err(missing) => errors.push(missing),
                     }
@@ -615,12 +687,15 @@ fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperati
                         ::core::result::Result::Ok(provider) => ops.push(#core::ResolvedOperation::SubresourceGetCollection {
                             metadata: op_meta,
                             provider,
-                            guards: #core::OperationGuards::NONE,
+                            guards: #guards,
                         }),
                         ::core::result::Result::Err(missing) => errors.push(missing),
                     }
                 }
             }
+        }
+        OpKind::Post | OpKind::Put | OpKind::Patch if op.input.is_some() || op.output.is_some() => {
+            generate_resolve_typed_write_step(idx, op, core, &guards)
         }
         OpKind::Post => {
             let pr = &op.processor.as_ref().expect("validated").ty;
@@ -634,7 +709,7 @@ fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperati
                         ::core::result::Result::Ok(processor) => ops.push(#core::ResolvedOperation::Post {
                             metadata: op_meta,
                             processor,
-                            guards: #core::OperationGuards::NONE,
+                            guards: #guards,
                         }),
                         ::core::result::Result::Err(missing) => errors.push(missing),
                     }
@@ -642,12 +717,212 @@ fn generate_resolve_step(parsed: &ParsedResource, idx: usize, op: &ParsedOperati
             }
         }
         OpKind::Put | OpKind::Patch | OpKind::Delete => {
-            generate_resolve_item_write_step(idx, op, core)
+            generate_resolve_item_write_step(idx, op, core, &guards)
+        }
+        OpKind::Custom => generate_resolve_custom_step(idx, op, core, &guards),
+    }
+}
+
+fn resolve_typed_processor_expr(op: &ParsedOperation, core: &Path) -> TokenStream {
+    let pr = &op.processor.as_ref().expect("validated").ty;
+    match (&op.input, &op.output) {
+        (Some(in_ty), Some(out_ty)) => {
+            let i = &in_ty.ty;
+            let o = &out_ty.ty;
+            quote! {
+                registry.resolve_typed_io_processor::<Self, #i, #o, #pr>(
+                    <Self as #core::ApiResource>::METADATA.short_name,
+                    op_meta,
+                )
+            }
+        }
+        (Some(in_ty), None) => {
+            let i = &in_ty.ty;
+            quote! {
+                registry.resolve_typed_input_processor::<Self, #i, #pr>(
+                    <Self as #core::ApiResource>::METADATA.short_name,
+                    op_meta,
+                )
+            }
+        }
+        (None, Some(out_ty)) => {
+            let o = &out_ty.ty;
+            quote! {
+                registry.resolve_typed_output_processor::<Self, #o, #pr>(
+                    <Self as #core::ApiResource>::METADATA.short_name,
+                    op_meta,
+                )
+            }
+        }
+        (None, None) => {
+            quote! {
+                registry.resolve_typed_input_processor::<Self, Self, #pr>(
+                    <Self as #core::ApiResource>::METADATA.short_name,
+                    op_meta,
+                )
+            }
         }
     }
 }
 
-fn generate_resolve_item_write_step(idx: usize, op: &ParsedOperation, core: &Path) -> TokenStream {
+fn generate_resolve_typed_write_step(
+    idx: usize,
+    op: &ParsedOperation,
+    core: &Path,
+    guards: &TokenStream,
+) -> TokenStream {
+    let proc_expr = resolve_typed_processor_expr(op, core);
+    if let Some(prov) = &op.provider {
+        let p = &prov.ty;
+        quote! {
+            {
+                let op_meta = &<Self as #core::ApiResource>::METADATA.operations[#idx];
+                let provider_res = registry.resolve_item_provider::<Self, <Self as #core::ApiResource>::UriVariables, #p>(
+                    <Self as #core::ApiResource>::METADATA.short_name,
+                    op_meta,
+                );
+                let processor_res = #proc_expr;
+                match (provider_res, processor_res) {
+                    (::core::result::Result::Ok(provider), ::core::result::Result::Ok(processor)) => {
+                        ops.push(#core::ResolvedOperation::TypedWrite {
+                            metadata: op_meta,
+                            provider: ::core::option::Option::Some(provider),
+                            processor,
+                            guards: #guards,
+                        });
+                    }
+                    (p_res, pr_res) => {
+                        if let ::core::result::Result::Err(missing) = p_res {
+                            errors.push(missing);
+                        }
+                        if let ::core::result::Result::Err(missing) = pr_res {
+                            errors.push(missing);
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        quote! {
+            {
+                let op_meta = &<Self as #core::ApiResource>::METADATA.operations[#idx];
+                match #proc_expr {
+                    ::core::result::Result::Ok(processor) => {
+                        ops.push(#core::ResolvedOperation::TypedWrite {
+                            metadata: op_meta,
+                            provider: ::core::option::Option::None,
+                            processor,
+                            guards: #guards,
+                        });
+                    }
+                    ::core::result::Result::Err(missing) => errors.push(missing),
+                }
+            }
+        }
+    }
+}
+
+fn generate_resolve_custom_step(
+    idx: usize,
+    op: &ParsedOperation,
+    core: &Path,
+    guards: &TokenStream,
+) -> TokenStream {
+    let path_str = op.subresource_path.as_ref().map_or("", |(p, _)| p.as_str());
+    let has_id = path_str.contains("{id}");
+    let method_upper = op
+        .custom_method
+        .as_ref()
+        .map_or("GET", |(m, _)| m.as_str())
+        .to_ascii_uppercase();
+
+    let resolve_item = if let Some(prov) = &op.provider
+        && (has_id || op.processor.is_some())
+    {
+        let p = &prov.ty;
+        quote! {
+            match registry.resolve_item_provider::<Self, <Self as #core::ApiResource>::UriVariables, #p>(
+                <Self as #core::ApiResource>::METADATA.short_name,
+                op_meta,
+            ) {
+                ::core::result::Result::Ok(p) => item_provider = ::core::option::Option::Some(p),
+                ::core::result::Result::Err(e) => errors.push(e),
+            }
+        }
+    } else {
+        quote!()
+    };
+
+    let resolve_col = if let Some(prov) = &op.provider
+        && !has_id
+        && method_upper == "GET"
+        && op.processor.is_none()
+    {
+        let p = &prov.ty;
+        quote! {
+            match registry.resolve_collection_provider::<Self, (), #p>(
+                <Self as #core::ApiResource>::METADATA.short_name,
+                op_meta,
+            ) {
+                ::core::result::Result::Ok(p) => collection_provider = ::core::option::Option::Some(p),
+                ::core::result::Result::Err(e) => errors.push(e),
+            }
+        }
+    } else {
+        quote!()
+    };
+
+    let resolve_proc = if let Some(proc_spec) = &op.processor {
+        let proc_expr = if op.input.is_some() || op.output.is_some() {
+            resolve_typed_processor_expr(op, core)
+        } else {
+            let pr = &proc_spec.ty;
+            quote! {
+                registry.resolve_typed_input_processor::<Self, (), #pr>(
+                    <Self as #core::ApiResource>::METADATA.short_name,
+                    op_meta,
+                )
+            }
+        };
+        quote! {
+            match #proc_expr {
+                ::core::result::Result::Ok(pr) => processor = ::core::option::Option::Some(pr),
+                ::core::result::Result::Err(e) => errors.push(e),
+            }
+        }
+    } else {
+        quote!()
+    };
+
+    quote! {
+        {
+            let op_meta = &<Self as #core::ApiResource>::METADATA.operations[#idx];
+            let err_before = errors.len();
+            let mut item_provider = ::core::option::Option::None;
+            let mut collection_provider = ::core::option::Option::None;
+            let mut processor = ::core::option::Option::None;
+            #resolve_item
+            #resolve_col
+            #resolve_proc
+            if errors.len() == err_before {
+                ops.push(#core::ResolvedOperation::Custom {
+                    metadata: op_meta,
+                    item_provider,
+                    collection_provider,
+                    processor,
+                    guards: #guards,
+                });
+            }
+        }
+    }
+}
+
+fn generate_resolve_item_write_step(
+    idx: usize,
+    op: &ParsedOperation,
+    core: &Path,
+    guards: &TokenStream,
+) -> TokenStream {
     let p = &op.provider.as_ref().expect("validated").ty;
     let pr = &op.processor.as_ref().expect("validated").ty;
     let variant = match op.kind {
@@ -673,7 +948,7 @@ fn generate_resolve_item_write_step(idx: usize, op: &ParsedOperation, core: &Pat
                         metadata: op_meta,
                         provider,
                         processor,
-                        guards: #core::OperationGuards::NONE,
+                        guards: #guards,
                     });
                 }
                 (p_res, pr_res) => {

@@ -8,6 +8,8 @@ use syn::{
     PathArguments, Token, Type, bracketed, parenthesized,
 };
 
+use crate::security_expr::{ParsedSecurityExpr, parse_security_expr};
+
 /// Supported REST operations inside `#[api(operations(...))]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OpKind {
@@ -18,6 +20,7 @@ pub enum OpKind {
     Patch,
     Delete,
     Subresource,
+    Custom,
 }
 
 impl OpKind {
@@ -30,6 +33,7 @@ impl OpKind {
             Self::Patch => "patch",
             Self::Delete => "delete",
             Self::Subresource => "subresource",
+            Self::Custom => "custom",
         }
     }
 }
@@ -60,11 +64,14 @@ pub struct ParsedUriVar {
 }
 
 /// Parsed single operation declaration inside `#[api(operations(...))]`.
+#[allow(clippy::struct_excessive_bools)]
 pub struct ParsedOperation {
     pub kind: OpKind,
     pub span: Span,
     pub provider: Option<SpannedType>,
     pub processor: Option<SpannedType>,
+    pub input: Option<SpannedType>,
+    pub output: Option<SpannedType>,
     pub summary: Option<String>,
     pub status_code: Option<(u16, Span)>,
     pub deprecated: bool,
@@ -73,13 +80,26 @@ pub struct ParsedOperation {
     pub validation_groups: Vec<String>,
     pub normalization_groups: Vec<String>,
     pub denormalization_groups: Vec<String>,
-    /// Subresource fields.
+    /// Subresource or custom operation name.
     pub subresource_name: Option<String>,
+    /// Subresource or custom operation URI path.
     pub subresource_path: Option<(String, Span)>,
+    /// HTTP method for `custom(...)` operations (`"GET"`, `"POST"`, `"PUT"`, `"PATCH"`, `"DELETE"`).
+    pub custom_method: Option<(String, Span)>,
     pub uri_variables: Vec<ParsedUriVar>,
+    /// Security rule evaluated before execution (and post-read on `GET`).
+    pub security: Option<ParsedSecurityExpr>,
+    /// Security rule evaluated after denormalization (with `object` and `previous_data`).
+    pub security_post_denormalize: Option<ParsedSecurityExpr>,
+    pub security_message: Option<String>,
+    pub security_fn: Option<Path>,
+    pub security_post_denormalize_fn: Option<Path>,
+    /// Asynchronous message-queue dispatch flag (defaults status to `202 Accepted`).
+    pub messenger: bool,
 }
 
 /// A parsed Rust type paired with the span of its key attribute for accurate diagnostics.
+#[derive(Clone)]
 pub struct SpannedType {
     pub ty: Type,
     pub attr_span: Span,
@@ -193,6 +213,7 @@ pub struct ParsedField {
     pub read_groups: Vec<String>,
     pub write_groups: Vec<String>,
     pub max_depth: Option<usize>,
+    pub security: Option<ParsedSecurityExpr>,
 }
 
 impl ParsedField {
@@ -241,6 +262,7 @@ pub enum ValidationMode {
 pub struct ParsedResource {
     pub struct_ident: Ident,
     pub vis: syn::Visibility,
+    pub uses_default_facade: bool,
     pub core_crate: Path,
     pub short_name: String,
     pub base_path: Option<(String, Span)>,
@@ -251,6 +273,7 @@ pub struct ParsedResource {
     pub name_converter: NameConverter,
     pub property_filter_enabled: bool,
     pub max_depth: Option<usize>,
+    pub security: Option<ParsedSecurityExpr>,
     pub validation_mode: ValidationMode,
     pub related_filters: Vec<ParsedRelatedFilter>,
     pub custom_filters: Vec<ParsedCustomFilter>,
@@ -315,9 +338,13 @@ pub fn parse_resource(input: &DeriveInput) -> syn::Result<ParsedResource> {
         ValidationMode::None
     };
 
+    let uses_default_facade = state.core_crate.is_none();
+    apply_resource_defaults(&mut state);
+
     Ok(ParsedResource {
         struct_ident: input.ident.clone(),
         vis: input.vis.clone(),
+        uses_default_facade,
         core_crate: state
             .core_crate
             .unwrap_or_else(|| syn::parse_quote!(::veyrheim::core)),
@@ -330,12 +357,46 @@ pub fn parse_resource(input: &DeriveInput) -> syn::Result<ParsedResource> {
         name_converter: state.name_converter,
         property_filter_enabled: state.property_filter_enabled,
         max_depth: state.max_depth,
+        security: state.security,
         validation_mode,
         related_filters: state.related_filters,
         custom_filters: state.custom_filters,
         operations: state.operations,
         fields,
     })
+}
+
+fn apply_resource_defaults(state: &mut StructAttrState) {
+    for op in &mut state.operations {
+        if op.provider.is_none()
+            && matches!(
+                op.kind,
+                OpKind::Get | OpKind::GetCollection | OpKind::Put | OpKind::Patch | OpKind::Delete
+            )
+            && let Some(default_prov) = &state.default_provider
+        {
+            op.provider = Some(default_prov.clone());
+        }
+        if op.processor.is_none()
+            && matches!(
+                op.kind,
+                OpKind::Post | OpKind::Put | OpKind::Patch | OpKind::Delete
+            )
+            && let Some(default_proc) = &state.default_processor
+        {
+            op.processor = Some(default_proc.clone());
+        }
+        if op.security.is_none()
+            && let Some(default_sec) = &state.security
+        {
+            op.security = Some(default_sec.clone());
+        }
+        if op.security_message.is_none()
+            && let Some(default_msg) = &state.security_message
+        {
+            op.security_message = Some(default_msg.clone());
+        }
+    }
 }
 
 fn attr_contains_garde_context(attr: &syn::Attribute) -> bool {
@@ -366,6 +427,10 @@ struct StructAttrState {
     property_filter_enabled: bool,
     max_depth: Option<usize>,
     explicit_validate: bool,
+    default_provider: Option<SpannedType>,
+    default_processor: Option<SpannedType>,
+    security: Option<ParsedSecurityExpr>,
+    security_message: Option<String>,
     related_filters: Vec<ParsedRelatedFilter>,
     custom_filters: Vec<ParsedCustomFilter>,
     operations: Vec<ParsedOperation>,
@@ -377,60 +442,32 @@ fn parse_struct_api_attr(attr: &syn::Attribute, state: &mut StructAttrState) -> 
         let Some(ident) = meta.path.get_ident() else {
             return Err(meta.error("expected a simple `#[api(...)]` attribute key"));
         };
-        match ident.to_string().as_str() {
-            "short_name" => {
-                state.short_name = Some(meta.value()?.parse::<LitStr>()?.value());
+        let key = ident.to_string();
+        if parse_struct_core_meta(&key, &meta, state)? {
+            return Ok(());
+        }
+        match key.as_str() {
+            "provider" => {
+                state.default_provider = Some(SpannedType {
+                    ty: meta.value()?.parse()?,
+                    attr_span: meta.path.span(),
+                });
                 Ok(())
             }
-            "path" => {
+            "processor" => {
+                state.default_processor = Some(SpannedType {
+                    ty: meta.value()?.parse()?,
+                    attr_span: meta.path.span(),
+                });
+                Ok(())
+            }
+            "security" => {
                 let lit: LitStr = meta.value()?.parse()?;
-                state.base_path = Some((lit.value(), lit.span()));
+                state.security = Some(parse_security_expr(&lit.value(), lit.span())?);
                 Ok(())
             }
-            "description" => {
-                state.description = Some(meta.value()?.parse::<LitStr>()?.value());
-                Ok(())
-            }
-            "types" => {
-                state.jsonld_types.extend(parse_string_array(&meta)?);
-                Ok(())
-            }
-            "crate" => {
-                let value = meta.value()?;
-                let path = if value.peek(LitStr) {
-                    value.parse::<LitStr>()?.parse::<Path>()?
-                } else {
-                    value.parse::<Path>()?
-                };
-                state.core_crate = Some(path);
-                Ok(())
-            }
-            "name_converter" => {
-                let lit: LitStr = meta.value()?.parse()?;
-                state.name_converter = match lit.value().as_str() {
-                    "camel_case" | "camelCase" => NameConverter::CamelCase,
-                    "snake_case" | "snakeCase" => NameConverter::SnakeCase,
-                    other => {
-                        return Err(syn::Error::new(
-                            lit.span(),
-                            format!(
-                                "unknown `name_converter` `{other}`; expected `\"camel_case\"` or `\"snake_case\"`"
-                            ),
-                        ));
-                    }
-                };
-                Ok(())
-            }
-            "property_filter" => {
-                state.property_filter_enabled = parse_optional_bool(&meta)?;
-                Ok(())
-            }
-            "max_depth" => {
-                state.max_depth = Some(meta.value()?.parse::<LitInt>()?.base10_parse()?);
-                Ok(())
-            }
-            "validate" => {
-                state.explicit_validate = parse_optional_bool(&meta)?;
+            "security_message" => {
+                state.security_message = Some(meta.value()?.parse::<LitStr>()?.value());
                 Ok(())
             }
             "pagination" => parse_pagination_attr(&meta, &mut state.pagination),
@@ -449,12 +486,58 @@ fn parse_struct_api_attr(attr: &syn::Attribute, state: &mut StructAttrState) -> 
             }),
             other => Err(meta.error(format!(
                 "unknown `#[api(...)]` resource attribute `{other}`; expected one of: \
-                 `short_name`, `path`, `types`, `description`, `pagination`, `order`, \
-                 `name_converter`, `property_filter`, `max_depth`, `validate`, \
-                 `related_filter`, `custom_filter`, `operations`, `crate`"
+                 `short_name`, `path`, `types`, `description`, `provider`, `processor`, \
+                 `security`, `security_message`, `pagination`, `order`, `name_converter`, \
+                 `property_filter`, `max_depth`, `validate`, `related_filter`, `custom_filter`, \
+                 `operations`, `crate`"
             ))),
         }
     })
+}
+
+fn parse_struct_core_meta(
+    key: &str,
+    meta: &syn::meta::ParseNestedMeta<'_>,
+    state: &mut StructAttrState,
+) -> syn::Result<bool> {
+    match key {
+        "short_name" => state.short_name = Some(meta.value()?.parse::<LitStr>()?.value()),
+        "path" => {
+            let lit: LitStr = meta.value()?.parse()?;
+            state.base_path = Some((lit.value(), lit.span()));
+        }
+        "description" => state.description = Some(meta.value()?.parse::<LitStr>()?.value()),
+        "types" => state.jsonld_types.extend(parse_string_array(meta)?),
+        "crate" => {
+            let value = meta.value()?;
+            let path = if value.peek(LitStr) {
+                value.parse::<LitStr>()?.parse::<Path>()?
+            } else {
+                value.parse::<Path>()?
+            };
+            state.core_crate = Some(path);
+        }
+        "name_converter" => {
+            let lit: LitStr = meta.value()?.parse()?;
+            state.name_converter = match lit.value().as_str() {
+                "camel_case" | "camelCase" => NameConverter::CamelCase,
+                "snake_case" | "snakeCase" => NameConverter::SnakeCase,
+                other => {
+                    return Err(syn::Error::new(
+                        lit.span(),
+                        format!(
+                            "unknown `name_converter` `{other}`; expected `\"camel_case\"` or `\"snake_case\"`"
+                        ),
+                    ));
+                }
+            };
+        }
+        "property_filter" => state.property_filter_enabled = parse_optional_bool(meta)?,
+        "max_depth" => state.max_depth = Some(meta.value()?.parse::<LitInt>()?.base10_parse()?),
+        "validate" => state.explicit_validate = parse_optional_bool(meta)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 fn parse_pagination_attr(
@@ -664,10 +747,11 @@ fn parse_operation(op_meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<Pars
         "patch" => OpKind::Patch,
         "delete" => OpKind::Delete,
         "subresource" => OpKind::Subresource,
+        "custom" => OpKind::Custom,
         other => {
             return Err(op_meta.error(format!(
                 "unknown operation `{other}`; expected one of: \
-                 `get`, `get_collection`, `post`, `put`, `patch`, `delete`, `subresource`"
+                 `get`, `get_collection`, `post`, `put`, `patch`, `delete`, `subresource`, `custom`"
             )));
         }
     };
@@ -677,6 +761,8 @@ fn parse_operation(op_meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<Pars
         span: ident.span(),
         provider: None,
         processor: None,
+        input: None,
+        output: None,
         summary: None,
         status_code: None,
         deprecated: false,
@@ -687,7 +773,14 @@ fn parse_operation(op_meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<Pars
         denormalization_groups: Vec::new(),
         subresource_name: None,
         subresource_path: None,
+        custom_method: None,
         uri_variables: Vec::new(),
+        security: None,
+        security_post_denormalize: None,
+        security_message: None,
+        security_fn: None,
+        security_post_denormalize_fn: None,
+        messenger: false,
     };
 
     if op_meta.input.peek(syn::token::Paren) {
@@ -705,86 +798,125 @@ fn parse_operation_args(
     content: &syn::parse::ParseBuffer<'_>,
     op: &mut ParsedOperation,
 ) -> syn::Result<()> {
-    let kind_name = op.kind.as_str();
-    let parser = syn::meta::parser(|arg| {
-        let Some(key) = arg.path.get_ident() else {
-            return Err(arg.error("expected an operation option identifier"));
-        };
-        match key.to_string().as_str() {
-            "provider" => {
-                let ty: Type = arg.value()?.parse()?;
-                op.provider = Some(SpannedType {
-                    ty,
-                    attr_span: arg.path.span(),
-                });
-                Ok(())
-            }
-            "processor" => {
-                let ty: Type = arg.value()?.parse()?;
-                op.processor = Some(SpannedType {
-                    ty,
-                    attr_span: arg.path.span(),
-                });
-                Ok(())
-            }
-            "summary" => {
-                op.summary = Some(arg.value()?.parse::<LitStr>()?.value());
-                Ok(())
-            }
-            "status" => {
-                let lit: LitInt = arg.value()?.parse()?;
-                let code: u16 = lit.base10_parse()?;
-                op.status_code = Some((code, lit.span()));
-                Ok(())
-            }
-            "deprecated" => {
-                if arg.input.peek(Token![=]) {
-                    let val = arg.value()?;
-                    if val.peek(LitBool) {
-                        op.deprecated = val.parse::<LitBool>()?.value();
-                    } else {
-                        op.deprecated = true;
-                        op.deprecation_reason = Some(val.parse::<LitStr>()?.value());
-                    }
-                } else {
-                    op.deprecated = true;
-                }
-                Ok(())
-            }
-            "sunset" => {
-                op.sunset = Some(arg.value()?.parse::<LitStr>()?.value());
-                Ok(())
-            }
-            "validation_groups" => {
-                op.validation_groups = parse_string_array(&arg)?;
-                Ok(())
-            }
-            "normalization_groups" => {
-                op.normalization_groups = parse_string_array(&arg)?;
-                Ok(())
-            }
-            "denormalization_groups" => {
-                op.denormalization_groups = parse_string_array(&arg)?;
-                Ok(())
-            }
-            "name" if op.kind == OpKind::Subresource => {
-                op.subresource_name = Some(arg.value()?.parse::<LitStr>()?.value());
-                Ok(())
-            }
-            "path" if op.kind == OpKind::Subresource => {
-                let lit: LitStr = arg.value()?.parse()?;
-                op.subresource_path = Some((lit.value(), lit.span()));
-                Ok(())
-            }
-            "uri_variables" if op.kind == OpKind::Subresource => {
-                parse_uri_variables_list(&arg, &mut op.uri_variables)
-            }
-            other => Err(arg.error(format!(
-                "unknown option `{other}` on `{kind_name}` operation"
-            ))),
-        }
-    });
+    let parser = syn::meta::parser(|arg| parse_single_operation_arg(&arg, op));
     syn::parse::Parser::parse2(parser, content.parse()?)
+}
+
+fn parse_single_operation_arg(
+    arg: &syn::meta::ParseNestedMeta<'_>,
+    op: &mut ParsedOperation,
+) -> syn::Result<()> {
+    let Some(key) = arg.path.get_ident() else {
+        return Err(arg.error("expected an operation option identifier"));
+    };
+    let key_str = key.to_string();
+    if parse_operation_security_and_meta(&key_str, arg, op)? {
+        return Ok(());
+    }
+    let kind_name = op.kind.as_str();
+    match key_str.as_str() {
+        "provider" => {
+            op.provider = Some(SpannedType {
+                ty: arg.value()?.parse()?,
+                attr_span: arg.path.span(),
+            });
+            Ok(())
+        }
+        "processor" => {
+            op.processor = Some(SpannedType {
+                ty: arg.value()?.parse()?,
+                attr_span: arg.path.span(),
+            });
+            Ok(())
+        }
+        "input" => {
+            op.input = Some(SpannedType {
+                ty: arg.value()?.parse()?,
+                attr_span: arg.path.span(),
+            });
+            Ok(())
+        }
+        "output" => {
+            op.output = Some(SpannedType {
+                ty: arg.value()?.parse()?,
+                attr_span: arg.path.span(),
+            });
+            Ok(())
+        }
+        "name" if matches!(op.kind, OpKind::Subresource | OpKind::Custom) => {
+            op.subresource_name = Some(arg.value()?.parse::<LitStr>()?.value());
+            Ok(())
+        }
+        "path" if matches!(op.kind, OpKind::Subresource | OpKind::Custom) => {
+            let lit: LitStr = arg.value()?.parse()?;
+            op.subresource_path = Some((lit.value(), lit.span()));
+            Ok(())
+        }
+        "method" if op.kind == OpKind::Custom => {
+            let lit: LitStr = arg.value()?.parse()?;
+            op.custom_method = Some((lit.value(), lit.span()));
+            Ok(())
+        }
+        "uri_variables" if matches!(op.kind, OpKind::Subresource | OpKind::Custom) => {
+            parse_uri_variables_list(arg, &mut op.uri_variables)
+        }
+        other => Err(arg.error(format!(
+            "unknown option `{other}` on `{kind_name}` operation"
+        ))),
+    }
+}
+
+fn parse_operation_security_and_meta(
+    key: &str,
+    arg: &syn::meta::ParseNestedMeta<'_>,
+    op: &mut ParsedOperation,
+) -> syn::Result<bool> {
+    match key {
+        "summary" => op.summary = Some(arg.value()?.parse::<LitStr>()?.value()),
+        "status" => {
+            let lit: LitInt = arg.value()?.parse()?;
+            op.status_code = Some((lit.base10_parse()?, lit.span()));
+        }
+        "deprecated" => parse_deprecated_arg(arg, op)?,
+        "sunset" => op.sunset = Some(arg.value()?.parse::<LitStr>()?.value()),
+        "validation_groups" => op.validation_groups = parse_string_array(arg)?,
+        "normalization_groups" => op.normalization_groups = parse_string_array(arg)?,
+        "denormalization_groups" => op.denormalization_groups = parse_string_array(arg)?,
+        "security" => {
+            let lit: LitStr = arg.value()?.parse()?;
+            op.security = Some(parse_security_expr(&lit.value(), lit.span())?);
+        }
+        "security_post_denormalize" => {
+            let lit: LitStr = arg.value()?.parse()?;
+            op.security_post_denormalize = Some(parse_security_expr(&lit.value(), lit.span())?);
+        }
+        "security_message" => op.security_message = Some(arg.value()?.parse::<LitStr>()?.value()),
+        "security_fn" => op.security_fn = Some(arg.value()?.parse::<Path>()?),
+        "security_post_denormalize_fn" => {
+            op.security_post_denormalize_fn = Some(arg.value()?.parse::<Path>()?);
+        }
+        "messenger" => op.messenger = parse_optional_bool(arg)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn parse_deprecated_arg(
+    arg: &syn::meta::ParseNestedMeta<'_>,
+    op: &mut ParsedOperation,
+) -> syn::Result<()> {
+    if arg.input.peek(Token![=]) {
+        let val = arg.value()?;
+        if val.peek(LitBool) {
+            op.deprecated = val.parse::<LitBool>()?.value();
+        } else {
+            op.deprecated = true;
+            op.deprecation_reason = Some(val.parse::<LitStr>()?.value());
+        }
+    } else {
+        op.deprecated = true;
+    }
+    Ok(())
 }
 
 fn parse_uri_variables_list(
@@ -839,6 +971,7 @@ fn parse_field(field: &syn::Field) -> syn::Result<ParsedField> {
         read_groups: state.read_groups,
         write_groups: state.write_groups,
         max_depth: state.max_depth,
+        security: state.security,
     })
 }
 
@@ -857,6 +990,7 @@ struct FieldAttrState {
     read_groups: Vec<String>,
     write_groups: Vec<String>,
     max_depth: Option<usize>,
+    security: Option<ParsedSecurityExpr>,
 }
 
 fn parse_field_api_attr(attr: &syn::Attribute, state: &mut FieldAttrState) -> syn::Result<()> {
@@ -898,6 +1032,11 @@ fn parse_field_api_attr(attr: &syn::Attribute, state: &mut FieldAttrState) -> sy
                 state.max_depth = Some(meta.value()?.parse::<LitInt>()?.base10_parse()?);
                 Ok(())
             }
+            "security" => {
+                let lit: LitStr = meta.value()?.parse()?;
+                state.security = Some(parse_security_expr(&lit.value(), lit.span())?);
+                Ok(())
+            }
             "groups" => parse_field_groups(&meta, &mut state.read_groups, &mut state.write_groups),
             "filter" => {
                 let parsed = parse_field_filter(&meta)?;
@@ -907,7 +1046,7 @@ fn parse_field_api_attr(attr: &syn::Attribute, state: &mut FieldAttrState) -> sy
             other => Err(meta.error(format!(
                 "unknown field attribute `#[api({other})]`; expected one of: \
                  `read`, `write`, `identifier`, `iri`, `required`, `nullable`, \
-                 `sortable`, `filter`, `groups`, `max_depth`"
+                 `sortable`, `filter`, `groups`, `max_depth`, `security`"
             ))),
         }
     })

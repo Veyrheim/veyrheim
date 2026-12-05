@@ -12,8 +12,10 @@
 mod codegen;
 mod codegen_dtos;
 mod codegen_filters;
+mod enum_codegen;
 mod handler;
 mod parse;
+mod security_expr;
 mod validate;
 
 use proc_macro::TokenStream;
@@ -75,6 +77,9 @@ pub fn processor(args: TokenStream, input: TokenStream) -> TokenStream {
 }
 
 fn expand_api_resource(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
+    if let syn::Data::Enum(data_enum) = &input.data {
+        return enum_codegen::expand_enum_resource(input, data_enum);
+    }
     let parsed = parse::parse_resource(input)?;
     let validated = validate::validate_resource(&parsed)?;
     Ok(codegen::generate_resource(&validated))

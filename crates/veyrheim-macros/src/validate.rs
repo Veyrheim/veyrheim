@@ -145,22 +145,43 @@ fn validate_operations(parsed: &ParsedResource, errors: &mut Vec<syn::Error>) {
 
     let mut seen_ops = HashSet::new();
     let mut seen_subresource_paths = HashSet::new();
+    let mut seen_custom_routes = HashSet::new();
 
     for op in &parsed.operations {
-        if op.kind == OpKind::Subresource {
-            if let Some((path, span)) = &op.subresource_path
-                && !seen_subresource_paths.insert(path.as_str())
-            {
-                errors.push(syn::Error::new(
-                    *span,
-                    format!("duplicate subresource path `{path}`"),
-                ));
+        match op.kind {
+            OpKind::Subresource => {
+                if let Some((path, span)) = &op.subresource_path
+                    && !seen_subresource_paths.insert(path.as_str())
+                {
+                    errors.push(syn::Error::new(
+                        *span,
+                        format!("duplicate subresource path `{path}`"),
+                    ));
+                }
             }
-        } else if !seen_ops.insert(op.kind) {
-            errors.push(syn::Error::new(
-                op.span,
-                format!("duplicate `{}` operation declaration", op.kind.as_str()),
-            ));
+            OpKind::Custom => {
+                if let Some((path, span)) = &op.subresource_path {
+                    let method = op
+                        .custom_method
+                        .as_ref()
+                        .map_or("GET", |(m, _)| m.as_str())
+                        .to_ascii_uppercase();
+                    if !seen_custom_routes.insert((method.clone(), path.clone())) {
+                        errors.push(syn::Error::new(
+                            *span,
+                            format!("duplicate custom operation `{method} {path}`"),
+                        ));
+                    }
+                }
+            }
+            _ => {
+                if !seen_ops.insert(op.kind) {
+                    errors.push(syn::Error::new(
+                        op.span,
+                        format!("duplicate `{}` operation declaration", op.kind.as_str()),
+                    ));
+                }
+            }
         }
         validate_operation(op, errors);
     }
@@ -189,6 +210,9 @@ fn validate_operation(op: &ParsedOperation, errors: &mut Vec<syn::Error>) {
         OpKind::Put | OpKind::Patch | OpKind::Delete => {
             require_provider(op, errors, true);
             require_processor(op, errors);
+        }
+        OpKind::Custom => {
+            validate_custom_operation(op, errors);
         }
     }
 
@@ -256,6 +280,44 @@ fn forbid_processor(op: &ParsedOperation, errors: &mut Vec<syn::Error>) {
                 "operation `{}` does not accept a `processor`; remove `processor = ...`",
                 op.kind.as_str()
             ),
+        ));
+    }
+}
+
+fn validate_custom_operation(op: &ParsedOperation, errors: &mut Vec<syn::Error>) {
+    match &op.subresource_path {
+        Some((path, span)) if !path.starts_with('/') => {
+            errors.push(syn::Error::new(
+                *span,
+                "`custom(path = \"...\")` must start with `/`",
+            ));
+        }
+        None => {
+            errors.push(syn::Error::new(
+                op.span,
+                "`custom(...)` requires `path = \"/...\"`",
+            ));
+        }
+        Some(_) => {}
+    }
+
+    if let Some((method, span)) = &op.custom_method {
+        let upper = method.to_ascii_uppercase();
+        if !matches!(upper.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+            errors.push(syn::Error::new(
+                *span,
+                format!(
+                    "unsupported HTTP method `{method}` on `custom(...)`; expected one of: \
+                     `GET`, `POST`, `PUT`, `PATCH`, `DELETE`"
+                ),
+            ));
+        }
+    }
+
+    if op.provider.is_none() && op.processor.is_none() {
+        errors.push(syn::Error::new(
+            op.span,
+            "`custom(...)` requires at least `provider = <Type>` or `processor = <Type>`",
         ));
     }
 }

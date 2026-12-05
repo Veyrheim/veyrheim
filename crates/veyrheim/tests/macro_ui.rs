@@ -7,6 +7,7 @@ fn api_resource_macro_ui() {
     t.pass("tests/ui/pass_phase2_full.rs");
     t.pass("tests/ui/pass_phase3_overrides.rs");
     t.pass("tests/ui/pass_provider_processor_macros.rs");
+    t.pass("tests/ui/pass_phase4_extensibility.rs");
     t.compile_fail("tests/ui/fail_get_missing_provider.rs");
     t.compile_fail("tests/ui/fail_get_collection_missing_provider.rs");
     t.compile_fail("tests/ui/fail_post_with_provider.rs");
@@ -25,4 +26,5 @@ fn api_resource_macro_ui() {
     t.compile_fail("tests/ui/fail_subresource_missing_uri_var.rs");
     t.compile_fail("tests/ui/fail_invalid_status_code.rs");
     t.compile_fail("tests/ui/fail_provider_on_processor_trait.rs");
+    t.compile_fail("tests/ui/fail_invalid_security_expr.rs");
 }

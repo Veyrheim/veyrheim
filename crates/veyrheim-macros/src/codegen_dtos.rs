@@ -293,6 +293,13 @@ pub fn operation_name(parsed: &ParsedResource, op: &ParsedOperation, idx: usize)
                 .unwrap_or_else(|| format!("subresource_{idx}"));
             format!("get_{short_lower}_{suffix}")
         }
+        OpKind::Custom => {
+            let suffix = op
+                .subresource_name
+                .clone()
+                .unwrap_or_else(|| format!("custom_{idx}"));
+            format!("{short_lower}_{suffix}")
+        }
     }
 }
 

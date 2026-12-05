@@ -19,8 +19,17 @@ pub mod handlers;
 pub mod negotiation;
 pub mod response;
 
+#[cfg(feature = "auto-discovery")]
+pub use app::DiscoveredResource;
 pub use app::{App, BuildError, BuiltApp};
 pub use negotiation::{ExpectedContentType, NegotiationConfig};
+
+/// Internal re-exports used by macro-generated auto-discovery code.
+#[doc(hidden)]
+pub mod __private {
+    #[cfg(feature = "auto-discovery")]
+    pub use inventory;
+}
 
 /// The crate version string from `Cargo.toml`.
 ///
