@@ -15,6 +15,7 @@ struct EnumAttrState {
     description: Option<String>,
     security: Option<ParsedSecurityExpr>,
     security_message: Option<String>,
+    cache_headers: Option<crate::parse::ParsedCacheHeaders>,
     core_crate: Option<Path>,
 }
 
@@ -30,6 +31,7 @@ struct ParsedEnum<'a> {
     description: Option<String>,
     security: Option<ParsedSecurityExpr>,
     security_message: Option<String>,
+    cache_headers: Option<crate::parse::ParsedCacheHeaders>,
 }
 
 pub fn expand_enum_resource(input: &DeriveInput, data_enum: &DataEnum) -> syn::Result<TokenStream> {
@@ -231,6 +233,7 @@ fn parse_enum<'a>(input: &'a DeriveInput, data_enum: &'a DataEnum) -> syn::Resul
         description: state.description,
         security: state.security,
         security_message: state.security_message,
+        cache_headers: state.cache_headers,
     })
 }
 
@@ -260,6 +263,7 @@ fn generate_enum_metadata(parsed: &ParsedEnum<'_>) -> TokenStream {
         |s| quote!(::core::option::Option::Some(#s)),
     );
 
+    let cache_tok = crate::codegen::option_cache_tokens(parsed.cache_headers.as_ref(), core);
     let p_id = enum_prop_meta(core, "id", true);
     let p_value = enum_prop_meta(core, "value", false);
     let p_label = enum_prop_meta(core, "label", false);
@@ -271,6 +275,7 @@ fn generate_enum_metadata(parsed: &ParsedEnum<'_>) -> TokenStream {
         "EnumItemProvider",
         &security_tok,
         &security_msg_tok,
+        &cache_tok,
     );
     let op_col = enum_op_meta(
         core,
@@ -280,6 +285,7 @@ fn generate_enum_metadata(parsed: &ParsedEnum<'_>) -> TokenStream {
         "EnumCollectionProvider",
         &security_tok,
         &security_msg_tok,
+        &cache_tok,
     );
 
     quote! {
@@ -297,6 +303,8 @@ fn generate_enum_metadata(parsed: &ParsedEnum<'_>) -> TokenStream {
             property_filter_enabled: false,
             max_depth: ::core::option::Option::None,
             security: #security_tok,
+            mercure: ::core::option::Option::None,
+            cache_headers: #cache_tok,
         }
     }
 }
@@ -323,6 +331,7 @@ fn enum_prop_meta(core: &Path, name: &str, identifier: bool) -> TokenStream {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn enum_op_meta(
     core: &Path,
     name: &str,
@@ -331,6 +340,7 @@ fn enum_op_meta(
     provider_type: &str,
     security_tok: &TokenStream,
     security_msg_tok: &TokenStream,
+    cache_tok: &TokenStream,
 ) -> TokenStream {
     quote! {
         #core::OperationMetadata {
@@ -352,6 +362,7 @@ fn enum_op_meta(
             security_post_denormalize: ::core::option::Option::None,
             security_message: #security_msg_tok,
             messenger: false,
+            cache_headers: #cache_tok,
         }
     }
 }
@@ -449,6 +460,10 @@ fn parse_enum_api_attr(attr: &syn::Attribute, state: &mut EnumAttrState) -> syn:
             }
             "security_message" => {
                 state.security_message = Some(meta.value()?.parse::<LitStr>()?.value());
+                Ok(())
+            }
+            "cache" => {
+                state.cache_headers = crate::parse::parse_cache_attr(&meta)?;
                 Ok(())
             }
             "crate" => {

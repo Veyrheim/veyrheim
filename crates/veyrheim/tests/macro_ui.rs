@@ -8,6 +8,7 @@ fn api_resource_macro_ui() {
     t.pass("tests/ui/pass_phase3_overrides.rs");
     t.pass("tests/ui/pass_provider_processor_macros.rs");
     t.pass("tests/ui/pass_phase4_extensibility.rs");
+    t.pass("tests/ui/pass_phase5_mercure_cache.rs");
     t.compile_fail("tests/ui/fail_get_missing_provider.rs");
     t.compile_fail("tests/ui/fail_get_collection_missing_provider.rs");
     t.compile_fail("tests/ui/fail_post_with_provider.rs");

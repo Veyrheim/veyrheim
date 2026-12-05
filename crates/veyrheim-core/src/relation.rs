@@ -321,6 +321,8 @@ mod tests {
             property_filter_enabled: false,
             max_depth: None,
             security: None,
+            mercure: None,
+            cache_headers: None,
         };
 
         fn id(&self) -> &Self::Id {

@@ -24,15 +24,15 @@ pub use veyrheim_macros as macros;
 
 pub use veyrheim_core::{
     ApiError, ApiResource, AsyncDispatchProcessor, AsyncMessage, AuthRequest, Authenticator,
-    BooleanFilter, CollectionContext, CollectionProvider, ConstraintViolation, CustomFilter,
-    DateFilter, DateNullManagement, DateTime, Decimal, Embedded, EnumVariantResource, ExactFilter,
-    ExistsFilter, FilterCondition, FilterQueryParam, FilterScalar, HookEvent, HookStage, Iri,
-    ItemContext, ItemProvider, LifecycleHook, MessageDispatcher, NumericFilter, OrderSpec, Page,
-    PageMode, PaginationConfig, PaginationInput, PatchField, Principal, ProcessContext, Processor,
-    QueryParams, RangeFilter, ResourceFilters, ResourceMetadata, SearchFilter, SearchStrategy,
-    SecurityCheckContext, SecurityEvaluator, SecurityExpr, SecurityVoter, SingleId, SortDirection,
-    StateRegistry, StatusCode, TypedSecurityGuard, Utc, Uuid, ValidateResource, ValidationContext,
-    Vote, garde, when_group,
+    BooleanFilter, CacheHeadersConfig, CollectionContext, CollectionProvider, ConstraintViolation,
+    CustomFilter, DateFilter, DateNullManagement, DateTime, Decimal, Embedded, EnumVariantResource,
+    ExactFilter, ExistsFilter, FilterCondition, FilterQueryParam, FilterScalar, HookEvent,
+    HookStage, Iri, ItemContext, ItemProvider, LifecycleHook, MercureMetadata, MessageDispatcher,
+    NumericFilter, OrderSpec, Page, PageMode, PaginationConfig, PaginationInput, PatchField,
+    Principal, ProcessContext, Processor, QueryParams, RangeFilter, ResourceFilters,
+    ResourceMetadata, SearchFilter, SearchStrategy, SecurityCheckContext, SecurityEvaluator,
+    SecurityExpr, SecurityVoter, SingleId, SortDirection, StateRegistry, StatusCode,
+    TypedSecurityGuard, Utc, Uuid, ValidateResource, ValidationContext, Vote, garde, when_group,
 };
 pub use veyrheim_macros::{ApiResource, processor, provider};
 

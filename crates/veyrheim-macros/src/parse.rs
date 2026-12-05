@@ -96,6 +96,8 @@ pub struct ParsedOperation {
     pub security_post_denormalize_fn: Option<Path>,
     /// Asynchronous message-queue dispatch flag (defaults status to `202 Accepted`).
     pub messenger: bool,
+    /// Optional operation-level HTTP caching directives.
+    pub cache_headers: Option<ParsedCacheHeaders>,
 }
 
 /// A parsed Rust type paired with the span of its key attribute for accurate diagnostics.
@@ -103,6 +105,50 @@ pub struct ParsedOperation {
 pub struct SpannedType {
     pub ty: Type,
     pub attr_span: Span,
+}
+
+/// Parsed Mercure configuration from `#[api(mercure)]` or `#[api(mercure(...))]`.
+#[derive(Debug, Clone)]
+pub struct ParsedMercure {
+    pub private: bool,
+    pub include_collection: bool,
+    pub topics: Vec<String>,
+}
+
+impl Default for ParsedMercure {
+    fn default() -> Self {
+        Self {
+            private: false,
+            include_collection: true,
+            topics: Vec::new(),
+        }
+    }
+}
+
+/// Parsed HTTP cache header directives from `#[api(cache)]` or `#[api(cache(...))]`.
+#[derive(Debug, Clone)]
+pub struct ParsedCacheHeaders {
+    pub max_age: Option<u32>,
+    pub shared_max_age: Option<u32>,
+    pub stale_while_revalidate: Option<u32>,
+    pub stale_if_error: Option<u32>,
+    pub public: Option<bool>,
+    pub vary: Vec<String>,
+    pub etag: bool,
+}
+
+impl Default for ParsedCacheHeaders {
+    fn default() -> Self {
+        Self {
+            max_age: None,
+            shared_max_age: None,
+            stale_while_revalidate: None,
+            stale_if_error: None,
+            public: None,
+            vary: vec!["Accept".to_owned(), "Authorization".to_owned()],
+            etag: true,
+        }
+    }
 }
 
 /// Parsed pagination defaults from `#[api(pagination(...))]`.
@@ -274,6 +320,8 @@ pub struct ParsedResource {
     pub property_filter_enabled: bool,
     pub max_depth: Option<usize>,
     pub security: Option<ParsedSecurityExpr>,
+    pub mercure: Option<ParsedMercure>,
+    pub cache_headers: Option<ParsedCacheHeaders>,
     pub validation_mode: ValidationMode,
     pub related_filters: Vec<ParsedRelatedFilter>,
     pub custom_filters: Vec<ParsedCustomFilter>,
@@ -358,6 +406,8 @@ pub fn parse_resource(input: &DeriveInput) -> syn::Result<ParsedResource> {
         property_filter_enabled: state.property_filter_enabled,
         max_depth: state.max_depth,
         security: state.security,
+        mercure: state.mercure,
+        cache_headers: state.cache_headers,
         validation_mode,
         related_filters: state.related_filters,
         custom_filters: state.custom_filters,
@@ -396,6 +446,11 @@ fn apply_resource_defaults(state: &mut StructAttrState) {
         {
             op.security_message = Some(default_msg.clone());
         }
+        if op.cache_headers.is_none()
+            && let Some(default_cache) = &state.cache_headers
+        {
+            op.cache_headers = Some(default_cache.clone());
+        }
     }
 }
 
@@ -431,6 +486,8 @@ struct StructAttrState {
     default_processor: Option<SpannedType>,
     security: Option<ParsedSecurityExpr>,
     security_message: Option<String>,
+    mercure: Option<ParsedMercure>,
+    cache_headers: Option<ParsedCacheHeaders>,
     related_filters: Vec<ParsedRelatedFilter>,
     custom_filters: Vec<ParsedCustomFilter>,
     operations: Vec<ParsedOperation>,
@@ -470,6 +527,14 @@ fn parse_struct_api_attr(attr: &syn::Attribute, state: &mut StructAttrState) -> 
                 state.security_message = Some(meta.value()?.parse::<LitStr>()?.value());
                 Ok(())
             }
+            "mercure" => {
+                state.mercure = parse_mercure_attr(&meta)?;
+                Ok(())
+            }
+            "cache" => {
+                state.cache_headers = parse_cache_attr(&meta)?;
+                Ok(())
+            }
             "pagination" => parse_pagination_attr(&meta, &mut state.pagination),
             "order" => parse_order_attr(&meta, &mut state.default_order),
             "related_filter" => {
@@ -487,9 +552,9 @@ fn parse_struct_api_attr(attr: &syn::Attribute, state: &mut StructAttrState) -> 
             other => Err(meta.error(format!(
                 "unknown `#[api(...)]` resource attribute `{other}`; expected one of: \
                  `short_name`, `path`, `types`, `description`, `provider`, `processor`, \
-                 `security`, `security_message`, `pagination`, `order`, `name_converter`, \
-                 `property_filter`, `max_depth`, `validate`, `related_filter`, `custom_filter`, \
-                 `operations`, `crate`"
+                 `security`, `security_message`, `mercure`, `cache`, `pagination`, `order`, \
+                 `name_converter`, `property_filter`, `max_depth`, `validate`, `related_filter`, \
+                 `custom_filter`, `operations`, `crate`"
             ))),
         }
     })
@@ -538,6 +603,96 @@ fn parse_struct_core_meta(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+pub(crate) fn parse_mercure_attr(
+    meta: &syn::meta::ParseNestedMeta<'_>,
+) -> syn::Result<Option<ParsedMercure>> {
+    if meta.input.peek(Token![=]) {
+        let enabled = meta.value()?.parse::<LitBool>()?.value();
+        return Ok(enabled.then(ParsedMercure::default));
+    }
+    if !meta.input.peek(syn::token::Paren) {
+        return Ok(Some(ParsedMercure::default()));
+    }
+    let mut cfg = ParsedMercure::default();
+    meta.parse_nested_meta(|arg| {
+        let Some(key) = arg.path.get_ident() else {
+            return Err(arg.error("expected a `mercure(...)` option identifier"));
+        };
+        match key.to_string().as_str() {
+            "private" => {
+                cfg.private = parse_optional_bool(&arg)?;
+                Ok(())
+            }
+            "include_collection" => {
+                cfg.include_collection = parse_optional_bool(&arg)?;
+                Ok(())
+            }
+            "topics" => {
+                cfg.topics = parse_string_array(&arg)?;
+                Ok(())
+            }
+            other => Err(arg.error(format!(
+                "unknown `mercure(...)` option `{other}`; expected `private`, `include_collection`, or `topics`"
+            ))),
+        }
+    })?;
+    Ok(Some(cfg))
+}
+
+pub(crate) fn parse_cache_attr(
+    meta: &syn::meta::ParseNestedMeta<'_>,
+) -> syn::Result<Option<ParsedCacheHeaders>> {
+    if meta.input.peek(Token![=]) {
+        let enabled = meta.value()?.parse::<LitBool>()?.value();
+        return Ok(enabled.then(ParsedCacheHeaders::default));
+    }
+    if !meta.input.peek(syn::token::Paren) {
+        return Ok(Some(ParsedCacheHeaders::default()));
+    }
+    let mut cfg = ParsedCacheHeaders::default();
+    meta.parse_nested_meta(|arg| {
+        let Some(key) = arg.path.get_ident() else {
+            return Err(arg.error("expected a `cache(...)` option identifier"));
+        };
+        match key.to_string().as_str() {
+            "max_age" => {
+                cfg.max_age = Some(arg.value()?.parse::<LitInt>()?.base10_parse()?);
+                Ok(())
+            }
+            "shared_max_age" => {
+                cfg.shared_max_age = Some(arg.value()?.parse::<LitInt>()?.base10_parse()?);
+                Ok(())
+            }
+            "stale_while_revalidate" => {
+                cfg.stale_while_revalidate = Some(arg.value()?.parse::<LitInt>()?.base10_parse()?);
+                Ok(())
+            }
+            "stale_if_error" => {
+                cfg.stale_if_error = Some(arg.value()?.parse::<LitInt>()?.base10_parse()?);
+                Ok(())
+            }
+            "public" => {
+                cfg.public = Some(parse_optional_bool(&arg)?);
+                Ok(())
+            }
+            "vary" => {
+                cfg.vary = parse_string_array(&arg)?;
+                Ok(())
+            }
+            "etag" => {
+                cfg.etag = parse_optional_bool(&arg)?;
+                Ok(())
+            }
+            other => Err(arg.error(format!(
+                "unknown `cache(...)` option `{other}`; expected one of: \
+                 `max_age`, `shared_max_age`, `stale_while_revalidate`, `stale_if_error`, \
+                 `public`, `vary`, `etag`"
+            ))),
+        }
+    })?;
+    Ok(Some(cfg))
 }
 
 fn parse_pagination_attr(
@@ -781,6 +936,7 @@ fn parse_operation(op_meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<Pars
         security_fn: None,
         security_post_denormalize_fn: None,
         messenger: false,
+        cache_headers: None,
     };
 
     if op_meta.input.peek(syn::token::Paren) {
@@ -896,6 +1052,7 @@ fn parse_operation_security_and_meta(
             op.security_post_denormalize_fn = Some(arg.value()?.parse::<Path>()?);
         }
         "messenger" => op.messenger = parse_optional_bool(arg)?,
+        "cache" => op.cache_headers = parse_cache_attr(arg)?,
         _ => return Ok(false),
     }
     Ok(true)

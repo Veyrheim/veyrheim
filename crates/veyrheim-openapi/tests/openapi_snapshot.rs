@@ -103,6 +103,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             security_post_denormalize: None,
             security_message: None,
             messenger: false,
+            cache_headers: None,
         },
         OperationMetadata {
             name: "get_book_collection",
@@ -123,6 +124,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             security_post_denormalize: None,
             security_message: None,
             messenger: false,
+            cache_headers: None,
         },
         OperationMetadata {
             name: "get_book_author_books",
@@ -146,6 +148,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             security_post_denormalize: None,
             security_message: None,
             messenger: false,
+            cache_headers: None,
         },
         OperationMetadata {
             name: "post_book",
@@ -166,6 +169,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             security_post_denormalize: None,
             security_message: None,
             messenger: false,
+            cache_headers: None,
         },
         OperationMetadata {
             name: "put_book",
@@ -186,6 +190,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             security_post_denormalize: None,
             security_message: None,
             messenger: false,
+            cache_headers: None,
         },
         OperationMetadata {
             name: "patch_book",
@@ -206,6 +211,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             security_post_denormalize: None,
             security_message: None,
             messenger: false,
+            cache_headers: None,
         },
         OperationMetadata {
             name: "delete_book",
@@ -226,6 +232,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             security_post_denormalize: None,
             security_message: None,
             messenger: false,
+            cache_headers: None,
         },
     ],
     pagination: PaginationConfig {
@@ -257,6 +264,8 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
     property_filter_enabled: true,
     max_depth: None,
     security: None,
+    mercure: None,
+    cache_headers: None,
 };
 
 #[test]

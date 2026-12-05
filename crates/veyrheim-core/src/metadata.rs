@@ -86,6 +86,76 @@ impl OperationKind {
     }
 }
 
+/// Static Mercure real-time publishing configuration declared via `#[api(mercure)]` or
+/// `#[api(mercure(...))]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MercureMetadata {
+    /// Marks published updates as private (`private=on`) on the Mercure hub.
+    pub private: bool,
+    /// Also publishes updates to the resource's collection topic (`base_path`).
+    pub include_collection: bool,
+    /// Additional static topic IRIs to publish alongside the canonical resource IRI.
+    pub topics: &'static [&'static str],
+}
+
+impl MercureMetadata {
+    /// Default Mercure publishing configuration (`private: false`, `include_collection: true`).
+    pub const DEFAULT: Self = Self {
+        private: false,
+        include_collection: true,
+        topics: &[],
+    };
+}
+
+/// Static HTTP caching directives declared via `#[api(cache(...))]` or
+/// `App::default_cache_headers(...)`.
+///
+/// # Examples
+///
+/// ```
+/// use veyrheim_core::CacheHeadersConfig;
+///
+/// let cfg = CacheHeadersConfig::DEFAULT;
+/// assert!(cfg.etag);
+/// assert_eq!(cfg.vary, &["Accept", "Authorization"]);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CacheHeadersConfig {
+    /// `Cache-Control: max-age=<seconds>`.
+    pub max_age: Option<u32>,
+    /// `Cache-Control: s-maxage=<seconds>`.
+    pub shared_max_age: Option<u32>,
+    /// `Cache-Control: stale-while-revalidate=<seconds>`.
+    pub stale_while_revalidate: Option<u32>,
+    /// `Cache-Control: stale-if-error=<seconds>`.
+    pub stale_if_error: Option<u32>,
+    /// Emits `public` when `Some(true)` or `private` when `Some(false)`.
+    pub public: Option<bool>,
+    /// HTTP header names emitted in `Vary`.
+    pub vary: &'static [&'static str],
+    /// Enables strong `ETag` generation and conditional `304 Not Modified` responses.
+    pub etag: bool,
+}
+
+impl CacheHeadersConfig {
+    /// Default caching config (`ETag` enabled, `Vary: Accept, Authorization`).
+    pub const DEFAULT: Self = Self {
+        max_age: None,
+        shared_max_age: None,
+        stale_while_revalidate: None,
+        stale_if_error: None,
+        public: None,
+        vary: &["Accept", "Authorization"],
+        etag: true,
+    };
+}
+
+impl Default for CacheHeadersConfig {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// Static pagination defaults declared on a resource or operation.
 ///
 /// # Examples
@@ -307,6 +377,8 @@ pub struct OperationMetadata {
     pub security_message: Option<&'static str>,
     /// Marks the operation as asynchronous message-queue dispatch (`messenger`, defaults to `202 Accepted`).
     pub messenger: bool,
+    /// Optional operation-level HTTP caching directives (overrides resource-level defaults).
+    pub cache_headers: Option<CacheHeadersConfig>,
 }
 
 /// Complete compile-time metadata for an API resource.
@@ -338,6 +410,10 @@ pub struct ResourceMetadata {
     pub max_depth: Option<usize>,
     /// Optional default resource-level security expression inherited by operations.
     pub security: Option<&'static SecurityExpr>,
+    /// Optional Mercure real-time publishing configuration.
+    pub mercure: Option<MercureMetadata>,
+    /// Optional resource-level HTTP cache header configuration.
+    pub cache_headers: Option<CacheHeadersConfig>,
 }
 
 impl ResourceMetadata {
@@ -364,6 +440,8 @@ impl ResourceMetadata {
     ///     property_filter_enabled: false,
     ///     max_depth: None,
     ///     security: None,
+    ///     mercure: None,
+    ///     cache_headers: None,
     /// };
     ///
     /// assert_eq!(META.primary_type(), "https://schema.org/Book");

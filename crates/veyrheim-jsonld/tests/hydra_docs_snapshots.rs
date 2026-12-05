@@ -72,6 +72,7 @@ const AUTHOR_META: ResourceMetadata = ResourceMetadata {
         security_post_denormalize: None,
         security_message: None,
         messenger: false,
+        cache_headers: None,
     }],
     pagination: PaginationConfig::DEFAULT,
     filters: &[],
@@ -79,6 +80,8 @@ const AUTHOR_META: ResourceMetadata = ResourceMetadata {
     property_filter_enabled: false,
     max_depth: None,
     security: None,
+    mercure: None,
+    cache_headers: None,
 };
 
 const BOOK_META: ResourceMetadata = ResourceMetadata {
@@ -160,6 +163,7 @@ const BOOK_META: ResourceMetadata = ResourceMetadata {
             security_post_denormalize: None,
             security_message: None,
             messenger: false,
+            cache_headers: None,
         },
         OperationMetadata {
             name: "post_book",
@@ -180,6 +184,7 @@ const BOOK_META: ResourceMetadata = ResourceMetadata {
             security_post_denormalize: None,
             security_message: None,
             messenger: false,
+            cache_headers: None,
         },
     ],
     pagination: PaginationConfig::DEFAULT,
@@ -188,6 +193,8 @@ const BOOK_META: ResourceMetadata = ResourceMetadata {
     property_filter_enabled: false,
     max_depth: None,
     security: None,
+    mercure: None,
+    cache_headers: None,
 };
 
 #[test]

@@ -318,6 +318,8 @@ fn generate_metadata_const(
         .collect();
 
     let security_tok = option_security_tokens(parsed.security.as_ref(), core);
+    let mercure_tok = option_mercure_tokens(parsed.mercure.as_ref(), core);
+    let cache_tok = option_cache_tokens(parsed.cache_headers.as_ref(), core);
 
     quote! {
         #core::ResourceMetadata {
@@ -341,6 +343,8 @@ fn generate_metadata_const(
             property_filter_enabled: #property_filter_enabled,
             max_depth: #max_depth,
             security: #security_tok,
+            mercure: #mercure_tok,
+            cache_headers: #cache_tok,
         }
     }
 }
@@ -543,6 +547,7 @@ fn generate_operation_metadata(
     let post_denorm_tok = option_security_tokens(op.security_post_denormalize.as_ref(), core);
     let security_msg_tok = option_str_tokens(op.security_message.as_deref());
     let messenger = op.messenger;
+    let cache_tok = option_cache_tokens(op.cache_headers.as_ref(), core);
 
     quote! {
         #core::OperationMetadata {
@@ -564,8 +569,68 @@ fn generate_operation_metadata(
             security_post_denormalize: #post_denorm_tok,
             security_message: #security_msg_tok,
             messenger: #messenger,
+            cache_headers: #cache_tok,
         }
     }
+}
+
+pub(crate) fn option_mercure_tokens(
+    mercure: Option<&crate::parse::ParsedMercure>,
+    core: &Path,
+) -> TokenStream {
+    mercure.map_or_else(
+        || quote!(::core::option::Option::None),
+        |m| {
+            let private = m.private;
+            let include_collection = m.include_collection;
+            let topics = &m.topics;
+            quote! {
+                ::core::option::Option::Some(#core::MercureMetadata {
+                    private: #private,
+                    include_collection: #include_collection,
+                    topics: &[#(#topics),*],
+                })
+            }
+        },
+    )
+}
+
+pub(crate) fn option_cache_tokens(
+    cache: Option<&crate::parse::ParsedCacheHeaders>,
+    core: &Path,
+) -> TokenStream {
+    cache.map_or_else(
+        || quote!(::core::option::Option::None),
+        |c| {
+            let opt_u32 = |v: Option<u32>| {
+                v.map_or_else(
+                    || quote!(::core::option::Option::None),
+                    |n| quote!(::core::option::Option::Some(#n)),
+                )
+            };
+            let max_age = opt_u32(c.max_age);
+            let shared_max_age = opt_u32(c.shared_max_age);
+            let swr = opt_u32(c.stale_while_revalidate);
+            let sie = opt_u32(c.stale_if_error);
+            let public = c.public.map_or_else(
+                || quote!(::core::option::Option::None),
+                |b| quote!(::core::option::Option::Some(#b)),
+            );
+            let vary = &c.vary;
+            let etag = c.etag;
+            quote! {
+                ::core::option::Option::Some(#core::CacheHeadersConfig {
+                    max_age: #max_age,
+                    shared_max_age: #shared_max_age,
+                    stale_while_revalidate: #swr,
+                    stale_if_error: #sie,
+                    public: #public,
+                    vary: &[#(#vary),*],
+                    etag: #etag,
+                })
+            }
+        },
+    )
 }
 
 fn option_security_tokens(
