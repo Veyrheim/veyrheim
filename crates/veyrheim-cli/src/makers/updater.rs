@@ -788,7 +788,7 @@ mod tests {
     use crate::console::Console;
     use crate::makers::entity::{MakeEntityOptions, create_entity};
     use crate::prompt::NonInteractivePrompter;
-    use crate::scaffold_resource::{IdType, MakeResourceOptions, OperationKind, create_resource};
+    use crate::scaffold_resource::{MakeResourceOptions, OperationKind, create_resource};
 
     use super::*;
 
@@ -811,7 +811,6 @@ mod tests {
             name: "Book".to_owned(),
             path: None,
             dir: src_dir.clone(),
-            id_type: IdType::Uuid,
             operations: OperationKind::ALL.to_vec(),
             fields: FieldSpec::parse_csv("title:String").unwrap(),
             orm: true,
@@ -885,7 +884,6 @@ mod tests {
             name: "Review".to_owned(),
             table_name: Some("reviews".to_owned()),
             dir: src_dir.clone(),
-            id_type: IdType::Uuid,
             fields: FieldSpec::parse_csv("rating:i32").unwrap(),
             belongs_to: Vec::new(),
             force: false,

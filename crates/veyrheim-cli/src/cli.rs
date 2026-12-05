@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::completions::{
     CompletionShell, complete_auth_kinds, complete_db_kinds, complete_dto_kinds,
-    complete_entity_names, complete_http_methods, complete_id_types, complete_output_formats,
+    complete_entity_names, complete_http_methods, complete_output_formats,
     complete_processor_kinds, complete_provider_kinds, complete_resource_names,
     complete_route_paths, complete_shells, generate_completions, generate_dynamic_registration,
     install_completions,
@@ -570,9 +570,6 @@ pub struct MakeResourceArgs {
     /// Parent source directory where `<snake_name>/` will be created.
     #[arg(long, default_value = "src")]
     pub dir: PathBuf,
-    /// Primary identifier type: `uuid` (UUID v7), `i32`, or `string`.
-    #[arg(long, add = ArgValueCompleter::new(complete_id_types))]
-    pub id_type: Option<String>,
     /// Comma-separated operations (`get,get_collection,post,put,patch,delete`).
     #[arg(long)]
     pub operations: Option<String>,
@@ -605,9 +602,6 @@ pub struct MakeEntityArgs {
     /// Parent source directory.
     #[arg(long, default_value = "src")]
     pub dir: PathBuf,
-    /// Primary key type (`uuid`, `i32`, or `string`).
-    #[arg(long, add = ArgValueCompleter::new(complete_id_types))]
-    pub id_type: Option<String>,
     /// Comma-separated column definitions (`title:String,pages:i32`).
     #[arg(long)]
     pub fields: Option<String>,
@@ -1692,7 +1686,6 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 name,
                 path,
                 dir,
-                id_type,
                 operations,
                 fields,
                 security,
@@ -1715,7 +1708,6 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 name,
                 path,
                 dir,
-                id_type,
                 operations,
                 fields,
                 orm_opt,
@@ -1790,7 +1782,6 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 name,
                 table,
                 dir,
-                id_type,
                 fields,
                 belongs_to,
                 force,
@@ -1803,7 +1794,6 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 name,
                 table,
                 dir,
-                id_type,
                 fields,
                 belongs_to,
                 force,

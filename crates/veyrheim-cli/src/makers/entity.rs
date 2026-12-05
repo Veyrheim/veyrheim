@@ -12,8 +12,8 @@ use crate::makers::updater::parse_existing_struct_fields;
 use crate::makers::{MakerOutput, format_maker_summary, plan_from_generated};
 use crate::naming::{is_valid_rust_ident, pluralize, to_pascal_case, to_snake_case};
 use crate::project_index::ProjectIndex;
-use crate::prompt::{Prompter, SelectItem, TextPrompt};
-use crate::scaffold_resource::{FieldSpec, GeneratedFile, IdType, write_generated_files};
+use crate::prompt::{Prompter, TextPrompt};
+use crate::scaffold_resource::{FieldSpec, GeneratedFile, write_generated_files};
 use crate::theme::Theme;
 
 /// Options for `veyrheim make:entity`.
@@ -25,8 +25,6 @@ pub struct MakeEntityOptions {
     pub table_name: Option<String>,
     /// Parent source directory (defaults to `src`).
     pub dir: PathBuf,
-    /// Primary key type.
-    pub id_type: IdType,
     /// Columns to include in the `SeaORM` model.
     pub fields: Vec<FieldSpec>,
     /// Optional `belongs_to` target entity names (e.g. `["Author"]`).
@@ -40,13 +38,11 @@ pub struct MakeEntityOptions {
 /// # Errors
 ///
 /// Returns an error if required values are missing or invalid.
-#[allow(clippy::too_many_arguments)]
 pub fn resolve_entity_interactive(
     prompter: &mut dyn Prompter,
     name: Option<String>,
     table_name: Option<String>,
     dir: PathBuf,
-    id_type: Option<String>,
     fields: Option<String>,
     belongs_to: Vec<String>,
     force: bool,
@@ -54,18 +50,6 @@ pub fn resolve_entity_interactive(
     let resolved_name = match name {
         Some(n) => n,
         None => prompter.text("Entity name (PascalCase, e.g. Article)", None)?,
-    };
-    let resolved_id_type = match id_type {
-        Some(raw) => IdType::parse(&raw)?,
-        None if prompter.is_interactive() => {
-            let idx = prompter.select("Primary key type", &["uuid", "i32", "string"], 0)?;
-            match idx {
-                1 => IdType::I32,
-                2 => IdType::String,
-                _ => IdType::Uuid,
-            }
-        }
-        None => IdType::Uuid,
     };
     let resolved_fields = match fields {
         Some(csv) => FieldSpec::parse_csv(&csv)?,
@@ -88,7 +72,6 @@ pub fn resolve_entity_interactive(
         name: resolved_name,
         table_name,
         dir,
-        id_type: resolved_id_type,
         fields: resolved_fields,
         belongs_to,
         force,
@@ -117,14 +100,14 @@ pub enum EntityResolution {
 /// Project-aware interactive wizard for `veyrheim make:entity`.
 ///
 /// Detects existing `<dir>/<snake>/entity/mod.rs` when `!force` and enters Update mode.
-/// Otherwise guides through primary key type, field-by-field column wizard, and `belongs_to`
-/// relation selection from discovered entities in `index`.
+/// Otherwise guides through the field-by-field column wizard and `belongs_to` relation selection
+/// from discovered entities in `index`.
 ///
 /// # Errors
 ///
 /// Returns an error if required values are missing, validation fails, or an existing entity
 /// file cannot be read.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_entity_wizard(
     prompter: &mut dyn Prompter,
     index: &ProjectIndex,
@@ -132,7 +115,6 @@ pub fn resolve_entity_wizard(
     name: Option<String>,
     table_name: Option<String>,
     dir: PathBuf,
-    id_type: Option<String>,
     fields: Option<String>,
     belongs_to: Vec<String>,
     force: bool,
@@ -201,24 +183,6 @@ pub fn resolve_entity_wizard(
         });
     }
 
-    let resolved_id_type = match id_type {
-        Some(raw) => IdType::parse(&raw)?,
-        None if prompter.is_interactive() => {
-            let items = [
-                SelectItem::new("uuid", "Time-ordered UUID v7 (recommended)"),
-                SelectItem::new("i32", "Auto-increment 32-bit signed integer"),
-                SelectItem::new("string", "Custom string primary key"),
-            ];
-            let idx = prompter.select_items("Primary key type", &items, 0)?;
-            match idx {
-                1 => IdType::I32,
-                2 => IdType::String,
-                _ => IdType::Uuid,
-            }
-        }
-        None => IdType::Uuid,
-    };
-
     let resolved_fields = match fields {
         Some(csv) => FieldSpec::parse_csv(&csv)?,
         None => prompt_fields_wizard(
@@ -240,7 +204,6 @@ pub fn resolve_entity_wizard(
         name: pascal,
         table_name,
         dir,
-        id_type: resolved_id_type,
         fields: resolved_fields,
         belongs_to: resolved_belongs_to,
         force,
@@ -327,14 +290,9 @@ pub fn generate_entity_files(opts: &MakeEntityOptions) -> Result<Vec<GeneratedFi
     s.push_str("#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]\n");
     let _ = writeln!(s, "#[sea_orm(table_name = \"{table_name}\")]");
     s.push_str("pub struct Model {\n");
-    if opts.id_type == IdType::I32 {
-        s.push_str("    /// Auto-increment primary key.\n    #[sea_orm(primary_key)]\n");
-    } else {
-        s.push_str(
-            "    /// Application-assigned primary key.\n    #[sea_orm(primary_key, auto_increment = false)]\n",
-        );
-    }
-    let _ = writeln!(s, "    pub id: {},", opts.id_type.rust_type());
+    s.push_str(
+        "    /// Time-ordered UUID v7 primary key.\n    #[sea_orm(primary_key, auto_increment = false)]\n    pub id: Uuid,\n",
+    );
     for field in &fields {
         let col_name = field.orm_column_name();
         let col_type = field.orm_column_type();
@@ -404,7 +362,6 @@ mod tests {
             name: "Book".to_owned(),
             table_name: Some("books".to_owned()),
             dir: PathBuf::from("src"),
-            id_type: IdType::Uuid,
             fields: FieldSpec::parse_csv("title:String,author:Iri<Author>,price:Decimal").unwrap(),
             belongs_to: vec!["Author".to_owned()],
             force: false,
@@ -417,6 +374,12 @@ mod tests {
                 .contents
                 .contains("#[sea_orm(table_name = \"books\")]")
         );
+        assert!(
+            files[0]
+                .contents
+                .contains("#[sea_orm(primary_key, auto_increment = false)]")
+        );
+        assert!(files[0].contents.contains("pub id: Uuid,"));
         assert!(files[0].contents.contains("pub author_id: Uuid,"));
         assert!(files[0].contents.contains("pub price: Decimal,"));
         assert!(
@@ -446,13 +409,18 @@ mod tests {
             ..ProjectIndex::default()
         };
 
-        // 1. Create mode: name Book, pk 1 (uuid), field title -> string -> n, blank to stop, belongs_to: 1 (Author)
-        let mut out = Vec::new();
-        let mut prompter = crate::prompt::IoPrompter::new(
-            std::io::Cursor::new("Book\n1\ntitle\nstring\nn\n\n1\n"),
-            &mut out,
-            true,
+        let entity_name = "Book";
+        let field_name = "title";
+        let field_type = "string";
+        let nullable = "n";
+        let finish_fields = "";
+        let belongs_to_author = "1";
+        let create_input = format!(
+            "{entity_name}\n{field_name}\n{field_type}\n{nullable}\n{finish_fields}\n{belongs_to_author}\n"
         );
+        let mut out = Vec::new();
+        let mut prompter =
+            crate::prompt::IoPrompter::new(std::io::Cursor::new(create_input), &mut out, true);
         let res = resolve_entity_wizard(
             &mut prompter,
             &index,
@@ -461,11 +429,13 @@ mod tests {
             None,
             dir.clone(),
             None,
-            None,
             Vec::new(),
             false,
         )
         .unwrap();
+
+        let rendered_prompts = String::from_utf8(out).unwrap();
+        assert!(!rendered_prompts.contains("Primary key type"));
 
         let EntityResolution::Create(opts) = res else {
             panic!("expected Create resolution");
@@ -492,7 +462,6 @@ mod tests {
             None,
             None,
             dir.clone(),
-            None,
             None,
             Vec::new(),
             false,

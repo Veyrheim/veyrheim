@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use clap::{CommandFactory, Parser};
 use uuid::Uuid;
 use veyrheim_cli::{
-    Cli, FieldSpec, IdType, MakeResourceOptions, NewProjectOptions, OperationKind,
-    TsCodegenOptions, create_project, create_resource, execute, generate_resource_files,
+    Cli, FieldSpec, MakeResourceOptions, NewProjectOptions, OperationKind, TsCodegenOptions,
+    create_project, create_resource, execute, generate_resource_files,
     generate_typescript_from_openapi,
 };
 use veyrheim_core::{
@@ -89,7 +89,6 @@ fn make_resource_generates_clean_in_memory_slice() {
         name: "BlogPost".to_owned(),
         path: None,
         dir: PathBuf::from("src"),
-        id_type: IdType::Uuid,
         operations: OperationKind::ALL.to_vec(),
         fields: FieldSpec::parse_csv("title:String,body:String,summary:Option<String>")
             .expect("parse fields"),
@@ -134,7 +133,6 @@ fn make_resource_generates_orm_slice_with_entity_and_mapper() {
         name: "Category".to_owned(),
         path: None,
         dir: tmp.clone(),
-        id_type: IdType::Uuid,
         operations: OperationKind::parse_csv("get,get_collection,post,delete").expect("parse ops"),
         fields: FieldSpec::parse_csv("name:String,description:Option<String>").expect("fields"),
         orm: true,
@@ -159,7 +157,6 @@ fn make_resource_generates_orm_slice_with_entity_and_mapper() {
         name: "Category".to_owned(),
         path: None,
         dir: tmp.clone(),
-        id_type: IdType::Uuid,
         operations: vec![OperationKind::Get],
         fields: Vec::new(),
         orm: true,
@@ -1021,6 +1018,92 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
         .await
         .expect_err("in-memory db should report missing tables");
     assert!(val_err.to_string().contains("missing_table"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_rejects_id_type_flag_on_make_resource_and_make_entity() {
+    let res_err = Cli::try_parse_from(["veyrheim", "make:resource", "Book", "--id-type", "i32"])
+        .expect_err("make:resource must reject --id-type");
+    assert_eq!(res_err.kind(), clap::error::ErrorKind::UnknownArgument);
+
+    let entity_err =
+        Cli::try_parse_from(["veyrheim", "make:entity", "Book", "--id-type", "string"])
+            .expect_err("make:entity must reject --id-type");
+    assert_eq!(entity_err.kind(), clap::error::ErrorKind::UnknownArgument);
+}
+
+#[tokio::test]
+async fn make_resource_and_make_entity_always_emit_uuid_v7() {
+    let tmp = unique_temp_dir("uuid-v7-only");
+    let src_dir = tmp.join("src");
+    let src_str = src_dir.to_str().expect("utf8 path");
+
+    let mem_cli = Cli::try_parse_from([
+        "veyrheim",
+        "-n",
+        "make:resource",
+        "Memo",
+        "--dir",
+        src_str,
+        "--fields",
+        "body:String",
+        "--no-wire",
+    ])
+    .expect("parse in-memory make:resource");
+    execute(mem_cli)
+        .await
+        .expect("execute in-memory make:resource");
+
+    let mem_mod = fs::read_to_string(src_dir.join("memo/mod.rs")).expect("read memo/mod.rs");
+    let mem_store = fs::read_to_string(src_dir.join("memo/store.rs")).expect("read memo/store.rs");
+    assert!(mem_mod.contains("pub id: Uuid,"));
+    assert!(mem_store.contains("Uuid::now_v7()"));
+    assert!(!mem_store.contains("AtomicI32"));
+
+    let orm_cli = Cli::try_parse_from([
+        "veyrheim",
+        "-n",
+        "make:resource",
+        "Invoice",
+        "--dir",
+        src_str,
+        "--fields",
+        "number:String",
+        "--orm",
+        "--no-wire",
+    ])
+    .expect("parse orm make:resource");
+    execute(orm_cli).await.expect("execute orm make:resource");
+
+    let orm_mod = fs::read_to_string(src_dir.join("invoice/mod.rs")).expect("read invoice/mod.rs");
+    let orm_entity = fs::read_to_string(src_dir.join("invoice/entity/mod.rs"))
+        .expect("read invoice/entity/mod.rs");
+    let orm_create = fs::read_to_string(src_dir.join("invoice/processor/create.rs"))
+        .expect("read invoice/processor/create.rs");
+    assert!(orm_mod.contains("pub id: Uuid,"));
+    assert!(orm_entity.contains("#[sea_orm(primary_key, auto_increment = false)]"));
+    assert!(orm_entity.contains("pub id: Uuid,"));
+    assert!(orm_create.contains("id: Set(Uuid::now_v7()),"));
+
+    let entity_cli = Cli::try_parse_from([
+        "veyrheim",
+        "-n",
+        "make:entity",
+        "AuditLog",
+        "--dir",
+        src_str,
+        "--fields",
+        "action:String",
+    ])
+    .expect("parse make:entity");
+    execute(entity_cli).await.expect("execute make:entity");
+
+    let standalone_entity = fs::read_to_string(src_dir.join("audit_log/entity/mod.rs"))
+        .expect("read audit_log/entity/mod.rs");
+    assert!(standalone_entity.contains("#[sea_orm(primary_key, auto_increment = false)]"));
+    assert!(standalone_entity.contains("pub id: Uuid,"));
 
     let _ = fs::remove_dir_all(&tmp);
 }

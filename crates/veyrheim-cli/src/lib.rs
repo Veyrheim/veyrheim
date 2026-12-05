@@ -55,7 +55,7 @@ pub use scaffold_project::{
     generate_project_files, generate_project_files_for_spec,
 };
 pub use scaffold_resource::{
-    FieldSpec, GeneratedFile, IdType, MakeResourceOptions, OperationKind, create_resource,
+    FieldSpec, GeneratedFile, MakeResourceOptions, OperationKind, create_resource,
     generate_resource_files,
 };
 pub use theme::{ColorMode, Theme};

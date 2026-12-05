@@ -269,12 +269,6 @@ pub fn complete_output_formats(current: &OsStr) -> Vec<CompletionCandidate> {
     complete_static(current, &["table", "json"])
 }
 
-/// Dynamic value completer for primary identifier types (`uuid`, `i32`, `string`).
-#[must_use]
-pub fn complete_id_types(current: &OsStr) -> Vec<CompletionCandidate> {
-    complete_static(current, &["uuid", "i32", "string"])
-}
-
 /// Dynamic value completer for project database backends (`none`, `sqlite`, `postgres`, `mysql`).
 #[must_use]
 pub fn complete_db_kinds(current: &OsStr) -> Vec<CompletionCandidate> {
@@ -457,12 +451,6 @@ mod tests {
             .map(|c| c.get_value().to_string_lossy().into_owned())
             .collect();
         assert_eq!(formats, vec!["table", "json"]);
-
-        let ids: Vec<String> = complete_id_types(OsStr::new("u"))
-            .into_iter()
-            .map(|c| c.get_value().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(ids, vec!["uuid"]);
 
         let dbs: Vec<String> = complete_db_kinds(OsStr::new("p"))
             .into_iter()

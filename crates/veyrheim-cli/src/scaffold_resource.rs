@@ -12,46 +12,9 @@ use crate::makers::plan_from_generated;
 use crate::makers::updater::parse_existing_struct_fields;
 use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
 use crate::project_index::ProjectIndex;
-use crate::prompt::{Prompter, SelectItem, TextPrompt};
+use crate::prompt::{Prompter, TextPrompt};
 use crate::theme::Theme;
 use crate::wiring::WireItem;
-
-/// Supported primary identifier types for generated resources.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IdType {
-    /// Time-ordered UUID v7 (`uuid::Uuid`).
-    #[default]
-    Uuid,
-    /// Signed 32-bit integer (`i32`).
-    I32,
-    /// Arbitrary string slug (`String`).
-    String,
-}
-
-impl IdType {
-    /// Parses a CLI identifier type argument (`uuid`, `i32`, or `string`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `raw` is not one of `uuid`, `i32`, or `string`.
-    pub fn parse(raw: &str) -> Result<Self> {
-        match raw.to_ascii_lowercase().as_str() {
-            "uuid" => Ok(Self::Uuid),
-            "i32" | "int" | "integer" => Ok(Self::I32),
-            "string" | "str" => Ok(Self::String),
-            other => bail!("unsupported --id-type `{other}`; expected `uuid`, `i32`, or `string`"),
-        }
-    }
-
-    /// Returns the Rust type name for this identifier kind.
-    pub const fn rust_type(self) -> &'static str {
-        match self {
-            Self::Uuid => "Uuid",
-            Self::I32 => "i32",
-            Self::String => "String",
-        }
-    }
-}
 
 /// Supported standard CRUD operations for `make:resource`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,8 +242,6 @@ impl FieldSpec {
 pub struct ResourcePromptDefaults {
     /// Default target directory (usually `src`).
     pub dir: PathBuf,
-    /// Default primary identifier type.
-    pub id_type: IdType,
     /// Default operations.
     pub operations: Vec<OperationKind>,
     /// Whether ORM scaffolding is enabled by default.
@@ -291,7 +252,6 @@ impl Default for ResourcePromptDefaults {
     fn default() -> Self {
         Self {
             dir: PathBuf::from("src"),
-            id_type: IdType::Uuid,
             operations: OperationKind::ALL.to_vec(),
             orm: false,
         }
@@ -312,7 +272,6 @@ pub fn resolve_resource_options_interactive(
     name: Option<String>,
     path: Option<String>,
     dir: PathBuf,
-    id_type: Option<String>,
     operations: Option<String>,
     fields: Option<String>,
     orm: Option<bool>,
@@ -322,19 +281,6 @@ pub fn resolve_resource_options_interactive(
     let resolved_name = match name {
         Some(n) => n,
         None => prompter.text("Resource name (PascalCase, e.g. Article)", None)?,
-    };
-
-    let resolved_id_type = match id_type {
-        Some(raw) => IdType::parse(&raw)?,
-        None if prompter.is_interactive() => {
-            let idx = prompter.select("Primary identifier type", &["uuid", "i32", "string"], 0)?;
-            match idx {
-                1 => IdType::I32,
-                2 => IdType::String,
-                _ => IdType::Uuid,
-            }
-        }
-        None => IdType::Uuid,
     };
 
     let resolved_ops = match operations {
@@ -412,7 +358,6 @@ pub fn resolve_resource_options_interactive(
             name: resolved_name,
             path,
             dir,
-            id_type: resolved_id_type,
             operations: resolved_ops,
             fields: resolved_fields,
             orm: resolved_orm,
@@ -447,8 +392,8 @@ pub enum ResourceResolution {
 /// Project-aware interactive wizard for `veyrheim make:resource`.
 ///
 /// Detects existing `<dir>/<snake>/mod.rs` when `!force` and enters Update mode to add fields
-/// in place. Otherwise guides through ID type, operations, field-by-field wizard, ORM toggle,
-/// and security expression with autocomplete from `index`.
+/// in place. Otherwise guides through operations, field-by-field wizard, ORM toggle, and
+/// security expression with autocomplete from `index`.
 ///
 /// # Errors
 ///
@@ -462,7 +407,6 @@ pub fn resolve_resource_wizard(
     name: Option<String>,
     path: Option<String>,
     dir: PathBuf,
-    id_type: Option<String>,
     operations: Option<String>,
     fields: Option<String>,
     orm: Option<bool>,
@@ -520,24 +464,6 @@ pub fn resolve_resource_wizard(
             new_fields,
         });
     }
-
-    let resolved_id_type = match id_type {
-        Some(raw) => IdType::parse(&raw)?,
-        None if prompter.is_interactive() => {
-            let items = [
-                SelectItem::new("uuid", "Time-ordered UUID v7 (recommended)"),
-                SelectItem::new("i32", "Auto-increment 32-bit signed integer"),
-                SelectItem::new("string", "Custom string slug identifier"),
-            ];
-            let idx = prompter.select_items("Primary identifier type", &items, 0)?;
-            match idx {
-                1 => IdType::I32,
-                2 => IdType::String,
-                _ => IdType::Uuid,
-            }
-        }
-        None => IdType::Uuid,
-    };
 
     let resolved_ops = match operations {
         Some(csv) => OperationKind::parse_csv(&csv)?,
@@ -612,7 +538,6 @@ pub fn resolve_resource_wizard(
             name: pascal,
             path,
             dir,
-            id_type: resolved_id_type,
             operations: resolved_ops,
             fields: resolved_fields,
             orm: resolved_orm,
@@ -676,8 +601,6 @@ pub struct MakeResourceOptions {
     pub path: Option<String>,
     /// Parent directory where `<snake_name>/` will be created (defaults to `src`).
     pub dir: PathBuf,
-    /// Primary identifier type.
-    pub id_type: IdType,
     /// Selected CRUD operations.
     pub operations: Vec<OperationKind>,
     /// Non-ID resource properties.
@@ -745,7 +668,7 @@ pub fn generate_resource_files_with_security(
     if opts.orm {
         files.push(GeneratedFile {
             relative_path: root.join("entity/mod.rs"),
-            contents: render_orm_entity(&pascal, &plural_snake, opts.id_type, &fields),
+            contents: render_orm_entity(&pascal, &plural_snake, &fields),
         });
         files.push(GeneratedFile {
             relative_path: root.join("mapper/mod.rs"),
@@ -756,7 +679,7 @@ pub fn generate_resource_files_with_security(
     } else {
         files.push(GeneratedFile {
             relative_path: root.join("store.rs"),
-            contents: render_in_memory_store(&pascal, &snake, opts.id_type),
+            contents: render_in_memory_store(&pascal, &snake),
         });
         append_in_memory_providers(&mut files, &root, &pascal, opts);
         append_in_memory_processors(&mut files, &root, &pascal, &snake, opts);
@@ -854,7 +777,6 @@ fn has_delete(ops: &[OperationKind]) -> bool {
     ops.contains(&OperationKind::Delete)
 }
 
-#[allow(clippy::too_many_lines)]
 fn render_resource_mod(
     pascal: &str,
     snake: &str,
@@ -882,8 +804,6 @@ fn render_resource_mod(
     let needs_chrono_dt = fields.iter().any(FieldSpec::needs_chrono_datetime);
     let needs_chrono_date = fields.iter().any(FieldSpec::needs_chrono_naive_date);
     let needs_decimal = fields.iter().any(FieldSpec::needs_decimal);
-    let needs_uuid =
-        opts.id_type == IdType::Uuid || fields.iter().any(|f| f.inner_type() == "Uuid");
     let needs_iri = fields.iter().any(|f| f.any_iri_target().is_some());
     let needs_embedded = fields.iter().any(FieldSpec::is_embedded);
 
@@ -896,9 +816,7 @@ fn render_resource_mod(
     if needs_decimal {
         s.push_str("use rust_decimal::Decimal;\n");
     }
-    if needs_uuid {
-        s.push_str("use uuid::Uuid;\n");
-    }
+    s.push_str("use uuid::Uuid;\n");
     let mut veyrheim_imports = vec!["ApiResource"];
     if needs_embedded {
         veyrheim_imports.push("Embedded");
@@ -947,8 +865,7 @@ fn render_resource_mod(
     let _ = writeln!(s, "pub struct {pascal} {{");
     let _ = writeln!(
         s,
-        "    /// Canonical `{snake}` identifier.\n    #[api(read, identifier)]\n    pub id: {},",
-        opts.id_type.rust_type()
+        "    /// Canonical UUID v7 `{snake}` identifier.\n    #[api(read, identifier)]\n    pub id: Uuid,"
     );
     for field in fields {
         s.push('\n');
@@ -1027,51 +944,30 @@ fn append_state_imports(s: &mut String, pascal: &str, ops: &[OperationKind]) {
     s.push('\n');
 }
 
-fn render_in_memory_store(pascal: &str, snake: &str, id_type: IdType) -> String {
-    let id_ty = id_type.rust_type();
-    let atomic_import = if id_type == IdType::I32 {
-        "use std::sync::atomic::{AtomicI32, Ordering};\n"
-    } else {
-        ""
-    };
-    let uuid_import = if id_type == IdType::Uuid {
-        "use uuid::Uuid;\n"
-    } else {
-        ""
-    };
-    let next_id_field = if id_type == IdType::I32 {
-        "    next_id: Arc<AtomicI32>,\n"
-    } else {
-        ""
-    };
-    let next_id_body = match id_type {
-        IdType::Uuid => "Uuid::now_v7()",
-        IdType::I32 => "self.next_id.fetch_add(1, Ordering::Relaxed) + 1",
-        IdType::String => r#"format!("item-{}", self.len() + 1)"#,
-    };
-
+fn render_in_memory_store(pascal: &str, snake: &str) -> String {
     format!(
         r#"//! In-memory state store for [`crate::{snake}::{pascal}`].
 
 use std::collections::BTreeMap;
-{atomic_import}use std::sync::{{Arc, RwLock}};
-{uuid_import}
+use std::sync::{{Arc, RwLock}};
+use uuid::Uuid;
+
 use super::{pascal};
 
 /// Thread-safe in-memory store registered via `App::state({pascal}Store::default())`.
 #[derive(Clone, Default, Debug)]
 pub struct {pascal}Store {{
-    items: Arc<RwLock<BTreeMap<{id_ty}, {pascal}>>>,
-{next_id_field}}}
+    items: Arc<RwLock<BTreeMap<Uuid, {pascal}>>>,
+}}
 
 impl {pascal}Store {{
-    /// Allocates a fresh identifier for newly created items.
-    pub fn next_id(&self) -> {id_ty} {{
-        {next_id_body}
+    /// Allocates a fresh UUID v7 identifier for newly created items.
+    pub fn next_id(&self) -> Uuid {{
+        Uuid::now_v7()
     }}
 
     /// Looks up a [`{pascal}`] by identifier.
-    pub fn get(&self, id: &{id_ty}) -> Option<{pascal}> {{
+    pub fn get(&self, id: &Uuid) -> Option<{pascal}> {{
         self.items.read().expect("store lock").get(id).cloned()
     }}
 
@@ -1092,12 +988,12 @@ impl {pascal}Store {{
 
     /// Inserts or updates an item.
     pub fn upsert(&self, item: {pascal}) -> {pascal} {{
-        self.items.write().expect("store lock").insert(item.id.clone(), item.clone());
+        self.items.write().expect("store lock").insert(item.id, item.clone());
         item
     }}
 
     /// Removes an item by identifier.
-    pub fn remove(&self, id: &{id_ty}) {{
+    pub fn remove(&self, id: &Uuid) {{
         self.items.write().expect("store lock").remove(id);
     }}
 }}
@@ -1333,12 +1229,7 @@ impl Processor<{pascal}> for Delete{pascal}Processor {{
     }
 }
 
-fn render_orm_entity(
-    pascal: &str,
-    table_name: &str,
-    id_type: IdType,
-    fields: &[FieldSpec],
-) -> String {
+fn render_orm_entity(pascal: &str, table_name: &str, fields: &[FieldSpec]) -> String {
     let mut s = format!("//! ORM entity for the `{table_name}` table.\n\n");
     let needs_dt = fields.iter().any(FieldSpec::needs_chrono_datetime);
     let needs_date = fields.iter().any(FieldSpec::needs_chrono_naive_date);
@@ -1356,14 +1247,9 @@ fn render_orm_entity(
         s,
         "/// Database row model for [`super::{pascal}`].\n#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]\n#[sea_orm(table_name = \"{table_name}\")]\npub struct Model {{"
     );
-    if id_type == IdType::I32 {
-        s.push_str("    /// Auto-increment primary key.\n    #[sea_orm(primary_key)]\n");
-    } else {
-        s.push_str(
-            "    /// Application-assigned primary key.\n    #[sea_orm(primary_key, auto_increment = false)]\n",
-        );
-    }
-    let _ = writeln!(s, "    pub id: {},", id_type.rust_type());
+    s.push_str(
+        "    /// Time-ordered UUID v7 primary key.\n    #[sea_orm(primary_key, auto_increment = false)]\n    pub id: Uuid,\n",
+    );
     for field in fields {
         let col_name = field.orm_column_name();
         let col_type = field.orm_column_type();
@@ -1457,11 +1343,6 @@ fn append_orm_providers(
     });
 
     if want_item {
-        let id_arg = if opts.id_type == IdType::String {
-            "ctx.id().clone()"
-        } else {
-            "*ctx.id()"
-        };
         files.push(GeneratedFile {
             relative_path: root.join("provider/item.rs"),
             contents: format!(
@@ -1478,7 +1359,7 @@ use super::super::{{{pascal}, entity}};
 #[provider(db: DatabaseConnection)]
 impl ItemProvider<{pascal}> for {pascal}ItemProvider {{
     async fn provide(&self, ctx: &ItemContext<{pascal}>) -> Result<Option<{pascal}>, ApiError> {{
-        let row = entity::Entity::find_by_id({id_arg})
+        let row = entity::Entity::find_by_id(*ctx.id())
             .one(&self.db)
             .await
             .into_api_error()?;
@@ -1570,7 +1451,7 @@ fn append_orm_processors(
     if want_create {
         files.push(GeneratedFile {
             relative_path: root.join("processor/create.rs"),
-            contents: render_orm_create_processor(pascal, snake, opts.id_type, &set_fields),
+            contents: render_orm_create_processor(pascal, snake, &set_fields),
         });
     }
 
@@ -1643,32 +1524,14 @@ impl Processor<{pascal}> for Delete{pascal}Processor {{
     }
 }
 
-fn render_orm_create_processor(
-    pascal: &str,
-    snake: &str,
-    id_type: IdType,
-    set_fields: &str,
-) -> String {
-    let id_line = match id_type {
-        IdType::Uuid => "            id: Set(Uuid::now_v7()),\n",
-        IdType::I32 => "            id: NotSet,\n",
-        IdType::String => "            id: Set(uuid::Uuid::now_v7().to_string()),\n",
-    };
-    let active_val_import = if id_type == IdType::I32 {
-        "use sea_orm::ActiveValue::{NotSet, Set};\n"
-    } else {
-        "use sea_orm::ActiveValue::Set;\n"
-    };
-    let uuid_import = if id_type == IdType::Uuid {
-        "use uuid::Uuid;\n"
-    } else {
-        ""
-    };
+fn render_orm_create_processor(pascal: &str, snake: &str, set_fields: &str) -> String {
     format!(
         r"//! Create processor for [`{pascal}`].
 
-{active_val_import}use sea_orm::{{ActiveModelTrait, DatabaseConnection}};
-{uuid_import}use veyrheim::orm::OrmResultExt;
+use sea_orm::ActiveValue::Set;
+use sea_orm::{{ActiveModelTrait, DatabaseConnection}};
+use uuid::Uuid;
+use veyrheim::orm::OrmResultExt;
 use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
 
 use super::super::mapper::to_{snake};
@@ -1683,7 +1546,8 @@ impl Processor<{pascal}> for Create{pascal}Processor {{
         _ctx: &ProcessContext<{pascal}>,
     ) -> Result<Option<{pascal}>, ApiError> {{
         let saved = entity::ActiveModel {{
-{id_line}{set_fields}        }}
+            id: Set(Uuid::now_v7()),
+{set_fields}        }}
         .insert(&self.db)
         .await
         .into_api_error()?;
@@ -1713,7 +1577,6 @@ mod tests {
             name: "Book".to_owned(),
             path: None,
             dir: PathBuf::from("src"),
-            id_type: IdType::Uuid,
             operations: OperationKind::ALL.to_vec(),
             fields,
             orm: true,
@@ -1730,6 +1593,8 @@ mod tests {
             .contents;
         assert!(mod_rs.contains("use chrono::{DateTime, Utc};"));
         assert!(mod_rs.contains("use rust_decimal::Decimal;"));
+        assert!(mod_rs.contains("use uuid::Uuid;"));
+        assert!(mod_rs.contains("pub id: Uuid,"));
         assert!(mod_rs.contains("use veyrheim::{ApiResource, Embedded, Iri};"));
         assert!(mod_rs.contains("security = \"is_granted('ROLE_USER')\","));
         assert!(
@@ -1753,6 +1618,8 @@ mod tests {
             .find(|f| f.relative_path == Path::new("book/entity/mod.rs"))
             .unwrap()
             .contents;
+        assert!(entity_rs.contains("#[sea_orm(primary_key, auto_increment = false)]"));
+        assert!(entity_rs.contains("pub id: Uuid,"));
         assert!(entity_rs.contains("pub author_id: Uuid,"));
         assert!(entity_rs.contains("use chrono::{DateTime, Utc};"));
         assert!(entity_rs.contains("use rust_decimal::Decimal;"));
@@ -1771,13 +1638,39 @@ mod tests {
             .find(|f| f.relative_path == Path::new("book/processor/create.rs"))
             .unwrap()
             .contents;
+        assert!(create_rs.contains("use uuid::Uuid;"));
+        assert!(create_rs.contains("id: Set(Uuid::now_v7()),"));
         assert!(create_rs.contains("author_id: Set(book.author.extract()?),"));
+    }
+
+    #[test]
+    fn generates_in_memory_store_with_uuid_v7_only() {
+        let opts = MakeResourceOptions {
+            name: "Note".to_owned(),
+            path: None,
+            dir: PathBuf::from("src"),
+            operations: OperationKind::ALL.to_vec(),
+            fields: FieldSpec::parse_csv("body:String").unwrap(),
+            orm: false,
+            force: false,
+        };
+        let files = generate_resource_files(&opts).unwrap();
+        let store_rs = &files
+            .iter()
+            .find(|f| f.relative_path == Path::new("note/store.rs"))
+            .unwrap()
+            .contents;
+        assert!(store_rs.contains("use uuid::Uuid;"));
+        assert!(store_rs.contains("BTreeMap<Uuid, Note>"));
+        assert!(store_rs.contains("Uuid::now_v7()"));
+        assert!(store_rs.contains("insert(item.id, item.clone())"));
+        assert!(!store_rs.contains("AtomicI32"));
     }
 
     #[test]
     fn interactive_prompter_resolves_resource_options() {
         let input = Cursor::new(
-            "Article\n1\nget,post\ntitle:String\nprice:Decimal\n\ny\nis_granted('ROLE_EDITOR')\n",
+            "Article\nget,post\ntitle:String\nprice:Decimal\n\ny\nis_granted('ROLE_EDITOR')\n",
         );
         let mut output = Vec::new();
         let mut prompter = IoPrompter::new(input, &mut output, true);
@@ -1791,13 +1684,13 @@ mod tests {
             None,
             None,
             None,
-            None,
             false,
         )
         .unwrap();
 
+        let rendered_prompts = String::from_utf8(output).unwrap();
+        assert!(!rendered_prompts.contains("Primary identifier type"));
         assert_eq!(opts.name, "Article");
-        assert_eq!(opts.id_type, IdType::Uuid);
         assert_eq!(
             opts.operations,
             vec![OperationKind::Get, OperationKind::Post]
@@ -1821,12 +1714,10 @@ mod tests {
             None,
             None,
             None,
-            None,
             false,
         )
         .unwrap();
         assert_eq!(opts.name, "Note");
-        assert_eq!(opts.id_type, IdType::Uuid);
         assert_eq!(opts.operations, OperationKind::ALL.to_vec());
         assert!(!opts.orm);
         assert!(security.is_none());
@@ -1846,10 +1737,18 @@ mod tests {
             ..ProjectIndex::default()
         };
 
-        // 1. Create mode:
-        // name: Book, id: 1 (uuid), ops: get,post, field: title -> string -> n, blank to stop,
-        // orm: default (enter -> true because index.has_orm), security: blank
-        let create_in = Cursor::new("Book\n1\nget,post\ntitle\nstring\nn\n\n\n\n");
+        let resource_name = "Book";
+        let operations = "get,post";
+        let field_name = "title";
+        let field_type = "string";
+        let nullable = "n";
+        let finish_fields = "";
+        let accept_orm_default = "";
+        let no_security_rule = "";
+        let create_input = format!(
+            "{resource_name}\n{operations}\n{field_name}\n{field_type}\n{nullable}\n{finish_fields}\n{accept_orm_default}\n{no_security_rule}\n"
+        );
+        let create_in = Cursor::new(create_input);
         let mut out = Vec::new();
         let mut prompter = IoPrompter::new(create_in, &mut out, true);
         let res = resolve_resource_wizard(
@@ -1863,10 +1762,12 @@ mod tests {
             None,
             None,
             None,
-            None,
             false,
         )
         .unwrap();
+
+        let rendered_prompts = String::from_utf8(out).unwrap();
+        assert!(!rendered_prompts.contains("Primary identifier type"));
 
         let ResourceResolution::Create { opts, security } = res else {
             panic!("expected Create resolution");
@@ -1893,7 +1794,6 @@ mod tests {
             None,
             None,
             dir.clone(),
-            None,
             None,
             None,
             None,

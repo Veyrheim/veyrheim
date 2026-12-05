@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
 use crate::prompt::Prompter;
 use crate::scaffold_resource::{
-    FieldSpec, GeneratedFile, IdType, MakeResourceOptions, OperationKind, generate_resource_files,
+    FieldSpec, GeneratedFile, MakeResourceOptions, OperationKind, generate_resource_files,
     write_generated_files,
 };
 
@@ -282,7 +282,6 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
         name: resource_pascal,
         path: None,
         dir: PathBuf::from("src"),
-        id_type: IdType::Uuid,
         operations: OperationKind::ALL.to_vec(),
         fields: vec![
             FieldSpec {
