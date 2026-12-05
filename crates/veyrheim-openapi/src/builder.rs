@@ -865,6 +865,9 @@ fn add_collection_parameters(
         ));
     }
     for filter in resource.filters {
+        if filter.kind == FilterKind::Property {
+            continue;
+        }
         builder = builder.parameter(filter_query_parameter(filter));
     }
     builder
