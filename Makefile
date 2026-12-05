@@ -7,60 +7,20 @@ DEV_HOST ?= 127.0.0.1
 DEV_PORT ?= 3000
 DEV_URL := http://$(DEV_HOST):$(DEV_PORT)
 
-.PHONY: help fmt fmt-check clippy check build test test-all test-no-default test-doc \
-        test-bookstore doc doc-open book book-serve insta-review run-bookstore \
-        dev dev-books open-docs open-books smoke-bookstore msrv ci clean
+.PHONY: help \
+        dev dev-books run-bookstore open-docs open-books smoke-bookstore \
+        test test-all test-no-default test-doc test-bookstore insta-review \
+        fmt fmt-check clippy check build msrv ci \
+        doc doc-open book book-serve \
+        clean
 
-help: ## Show available make targets
-	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n\nTargets:\n"} \
-		/^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+help: ## Show available make targets grouped by category
+	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} \
+		/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } \
+		/^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 } \
+		END { printf "\n" }' $(MAKEFILE_LIST)
 
-fmt: ## Format all workspace Rust code
-	$(CARGO) fmt --all
-
-fmt-check: ## Check workspace formatting without modifying files
-	$(CARGO) fmt --all -- --check
-
-clippy: ## Run Clippy with -D warnings across all targets and features
-	$(CARGO) clippy --workspace --all-targets --all-features -- -D warnings
-
-check: ## Type-check all workspace targets and features
-	$(CARGO) check --workspace --all-targets --all-features
-
-build: ## Build all workspace crates with all features
-	$(CARGO) build --workspace --all-features
-
-test: ## Run all tests across the workspace with all features
-	$(CARGO) test --workspace --all-features
-
-test-no-default: ## Run all tests with --no-default-features to verify feature gating
-	$(CARGO) test --workspace --no-default-features
-
-test-doc: ## Run all rustdoc examples
-	$(CARGO) test --workspace --doc --all-features
-
-test-bookstore: ## Run bookstore example integration tests
-	$(CARGO) test -p bookstore --all-features
-
-test-all: test test-no-default ## Run both --all-features and --no-default-features test suites
-
-doc: ## Build workspace rustdoc with warnings denied
-	RUSTDOCFLAGS="$(RUSTDOCFLAGS_STRICT)" $(CARGO) doc --workspace --all-features --no-deps
-
-doc-open: ## Build and open workspace rustdoc in browser
-	RUSTDOCFLAGS="$(RUSTDOCFLAGS_STRICT)" $(CARGO) doc --workspace --all-features --no-deps --open
-
-book: ## Build the mdBook user guide (requires mdbook)
-	mdbook build docs/guide
-
-book-serve: ## Serve the mdBook user guide locally with live reload
-	mdbook serve docs/guide --open
-
-insta-review: ## Review pending insta snapshots interactively (requires cargo-insta)
-	$(CARGO) insta review
-
-run-bookstore: ## Run the seeded bookstore example server (no browser launch)
-	BIND_ADDR="$(DEV_HOST):$(DEV_PORT)" $(CARGO) run -p bookstore
+##@ Development (Bookstore)
 
 dev: ## Start the seeded bookstore dev server and open Swagger UI in your browser
 	@echo "Starting Bookstore dev server at $(DEV_URL)..."
@@ -103,6 +63,9 @@ dev-books: ## Start the seeded bookstore dev server and open /books JSON-LD in y
 	trap 'kill $$WAITER_PID 2>/dev/null || true' EXIT INT TERM; \
 	BIND_ADDR="$(DEV_HOST):$(DEV_PORT)" $(CARGO) run -p bookstore
 
+run-bookstore: ## Run the seeded bookstore example server (no browser launch)
+	BIND_ADDR="$(DEV_HOST):$(DEV_PORT)" $(CARGO) run -p bookstore
+
 open-docs: ## Open Swagger UI for a running bookstore dev server
 	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/docs"; \
 	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/docs"; \
@@ -126,10 +89,62 @@ smoke-bookstore: ## Start bookstore briefly on port 3101, verify /books and /doc
 	kill $$PID 2>/dev/null || true; \
 	wait $$PID 2>/dev/null || true
 
+##@ Testing
+
+test: ## Run all tests across the workspace with all features
+	$(CARGO) test --workspace --all-features
+
+test-no-default: ## Run all tests with --no-default-features to verify feature gating
+	$(CARGO) test --workspace --no-default-features
+
+test-all: test test-no-default ## Run both --all-features and --no-default-features test suites
+
+test-doc: ## Run all rustdoc examples
+	$(CARGO) test --workspace --doc --all-features
+
+test-bookstore: ## Run bookstore example integration tests
+	$(CARGO) test -p bookstore --all-features
+
+insta-review: ## Review pending insta snapshots interactively (requires cargo-insta)
+	$(CARGO) insta review
+
+##@ Quality & CI
+
+fmt: ## Format all workspace Rust code
+	$(CARGO) fmt --all
+
+fmt-check: ## Check workspace formatting without modifying files
+	$(CARGO) fmt --all -- --check
+
+clippy: ## Run Clippy with -D warnings across all targets and features
+	$(CARGO) clippy --workspace --all-targets --all-features -- -D warnings
+
+check: ## Type-check all workspace targets and features
+	$(CARGO) check --workspace --all-targets --all-features
+
+build: ## Build all workspace crates with all features
+	$(CARGO) build --workspace --all-features
+
 msrv: ## Check workspace against MSRV toolchain (requires rustup toolchain $(MSRV))
 	$(CARGO) +$(MSRV) check --workspace --all-targets --all-features
 
 ci: fmt-check clippy test-all doc ## Run the full local CI verification suite
+
+##@ Documentation
+
+doc: ## Build workspace rustdoc with warnings denied
+	RUSTDOCFLAGS="$(RUSTDOCFLAGS_STRICT)" $(CARGO) doc --workspace --all-features --no-deps
+
+doc-open: ## Build and open workspace rustdoc in browser
+	RUSTDOCFLAGS="$(RUSTDOCFLAGS_STRICT)" $(CARGO) doc --workspace --all-features --no-deps --open
+
+book: ## Build the mdBook user guide (requires mdbook)
+	mdbook build docs/guide
+
+book-serve: ## Serve the mdBook user guide locally with live reload
+	mdbook serve docs/guide --open
+
+##@ Maintenance
 
 clean: ## Remove build artifacts and generated mdBook output
 	$(CARGO) clean
