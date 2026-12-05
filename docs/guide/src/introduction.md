@@ -20,8 +20,8 @@ providers and processors for your data sources, and Veyrheim handles:
 3. **Data access is explicit, per operation.** State providers and processors own all persistence
    and mapping between storage models and API resources.
 
-> **Project status:** Phase 3 (Hydra & Docs) complete — Hydra Entrypoint (`/`), external
-> `@context` endpoints (`/contexts/*`), `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 `Link`
-> headers, operation overrides (`status`, `deprecated`, `sunset`), enriched OpenAPI 3.1, standalone
-> JSON Schema Draft 2020-12 (`/schemas/*.json`), and built-in Swagger UI, ReDoc, and Scalar.
+> **Project status:** Phase 4 (Extensibility & Security) complete — `#[provider]` / `#[processor]`
+> macros & `App::state` startup DI, security expressions + voters + JWT `Authenticator`, property
+> security, `LifecycleHook`s, `App::decorate_*`, custom ops with typed `input`/`output` DTOs, enum
+> resources, non-SQL providers, async `messenger` dispatch, and optional `inventory` auto-discovery.
 > See [`PARITY.md`](../../PARITY.md) for current milestone progress.
