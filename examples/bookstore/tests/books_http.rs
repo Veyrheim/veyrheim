@@ -580,25 +580,27 @@ async fn landing_page_serves_html_and_links_to_live_api_sections() {
     );
 
     let html = landing.text().await.expect("html");
-    let linked_paths = [
+    assert!(
+        html.contains("bulma@1.0.4/css/bulma.min.css"),
+        "landing page should load Bulma from CDN"
+    );
+    assert!(
+        !html.contains("/api/books"),
+        "landing page should focus on framework overview and docs rather than bookstore endpoints"
+    );
+
+    let linked_docs = [
         "/api",
         "/api/docs",
         "/api/redoc",
         "/api/scalar",
         "/api/docs.json",
         "/api/docs.jsonld",
-        "/api/books",
-        "/api/authors",
-        "/api/reviews",
-        "/api/quotes",
-        "/api/book-statuses",
-        "/api/contexts/Book",
-        "/api/schemas/Book.json",
     ];
-    for path in linked_paths {
+    for path in linked_docs {
         assert!(
             html.contains(&format!(r#"href="{path}""#)),
-            "landing page missing link `{path}`"
+            "landing page missing documentation link `{path}`"
         );
         let resp = client
             .get(format!("{base}{path}"))
@@ -612,7 +614,7 @@ async fn landing_page_serves_html_and_links_to_live_api_sections() {
         assert_eq!(
             resp.status(),
             StatusCode::OK,
-            "linked endpoint `{path}` must respond 200 OK"
+            "linked documentation endpoint `{path}` must respond 200 OK"
         );
     }
 

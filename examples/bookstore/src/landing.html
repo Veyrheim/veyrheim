@@ -1,631 +1,489 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Veyrheim Bookstore</title>
+  <title>Veyrheim — Compile-Time JSON-LD &amp; Hydra Framework for Rust</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@1.0.4/css/bulma.min.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     :root {
-      --paper: #F9FAFC;
-      --surface: #FFFFFF;
-      --ink: #121B2E;
-      --muted: #52607A;
-      --cobalt: #1E44D9;
-      --cobalt-deep: #1531A8;
-      --cobalt-wash: #EEF2FF;
-      --hairline: #DCE2EE;
-      --font-serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
-      --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-      --measure: 1120px;
-    }
+      --vh-fjord: #0E161E;
+      --vh-basalt: #16212C;
+      --vh-basalt-line: #263646;
+      --vh-frost: #F3F5F7;
+      --vh-birch: #FFFFFF;
+      --vh-iron: #17232E;
+      --vh-slate: #4D6073;
+      --vh-ice: #9BB0C4;
+      --vh-bronze: #C8923E;
+      --vh-bronze-bright: #DFA852;
+      --vh-stone-rule: #D4DCE4;
 
-    *, *::before, *::after {
-      box-sizing: border-box;
+      --bulma-family-primary: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --bulma-family-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --bulma-body-background-color: var(--vh-frost);
+      --bulma-body-color: var(--vh-iron);
+      --bulma-link-text: var(--vh-bronze);
     }
 
     html {
       scroll-behavior: smooth;
-      background: var(--paper);
-      color: var(--ink);
-      -webkit-font-smoothing: antialiased;
+      background-color: var(--vh-fjord);
+      overflow-x: clip;
     }
 
     body {
-      margin: 0;
-      font-family: var(--font-sans);
-      font-size: 16px;
-      line-height: 1.6;
-      background: var(--paper);
-      color: var(--ink);
-    }
-
-    a {
-      color: inherit;
-      text-decoration: none;
+      font-family: var(--bulma-family-primary);
+      color: var(--vh-iron);
+      background-color: var(--vh-frost);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
     }
 
     a:focus-visible,
     button:focus-visible {
-      outline: 2px solid var(--cobalt);
+      outline: 2px solid var(--vh-bronze-bright);
       outline-offset: 3px;
-      border-radius: 3px;
     }
 
-    .shell {
-      width: min(var(--measure), 100% - 48px);
-      margin-inline: auto;
+    .vh-display {
+      font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+      letter-spacing: 0.015em;
     }
 
-    /* Header */
-    .site-header {
-      border-bottom: 1px solid var(--hairline);
-      background: rgba(249, 250, 252, 0.9);
+    /* Navigation */
+    .vh-navbar {
+      background-color: rgba(14, 22, 30, 0.94);
+      border-bottom: 1px solid var(--vh-basalt-line);
       backdrop-filter: blur(10px);
-      position: sticky;
-      top: 0;
-      z-index: 20;
     }
 
-    .site-header-inner {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 24px;
-      min-height: 68px;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 11px;
-      font-family: var(--font-serif);
-      font-size: 1.25rem;
-      font-weight: 500;
-      letter-spacing: -0.015em;
-      color: var(--ink);
-    }
-
-    .brand-mark {
-      width: 24px;
-      height: 24px;
-      color: var(--cobalt);
-      flex-shrink: 0;
-    }
-
-    .top-nav {
-      display: flex;
-      align-items: center;
-      gap: 28px;
-      font-size: 0.9375rem;
-      color: var(--muted);
-    }
-
-    .top-nav a {
-      padding-block: 4px;
-      transition: color 150ms ease;
-    }
-
-    .top-nav a:hover {
-      color: var(--cobalt);
-    }
-
-    /* Hero */
-    .hero {
-      padding-block: 68px 72px;
-      display: grid;
-      grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.08fr);
-      gap: 56px;
-      align-items: start;
-    }
-
-    .hero-copy {
-      padding-top: 12px;
-      max-width: 50ch;
-    }
-
-    .hero-title {
-      margin: 0;
-      font-family: var(--font-serif);
-      font-size: clamp(2.5rem, 4.3vw, 3.65rem);
-      font-weight: 500;
-      line-height: 1.07;
-      letter-spacing: -0.028em;
-      color: var(--ink);
-    }
-
-    .hero-lead {
-      margin: 24px 0 0;
-      font-size: 1.0625rem;
-      line-height: 1.68;
-      color: var(--muted);
-      max-width: 46ch;
-    }
-
-    .hero-lead code {
-      font-family: var(--font-mono);
-      font-size: 0.9em;
-      color: var(--ink);
-      background: var(--cobalt-wash);
-      padding: 2px 6px;
-      border-radius: 4px;
-    }
-
-    .hero-actions {
-      margin-top: 34px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-    }
-
-    .btn-primary,
-    .btn-secondary {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      height: 44px;
-      padding-inline: 20px;
-      border-radius: 7px;
+    .vh-navbar .navbar-item,
+    .vh-navbar .navbar-link {
+      color: var(--vh-ice);
       font-size: 0.9375rem;
       font-weight: 500;
-      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
     }
 
-    .btn-primary {
-      background: var(--cobalt);
+    .vh-navbar a.navbar-item:hover,
+    .vh-navbar a.navbar-item:focus {
+      background-color: transparent;
       color: #FFFFFF;
-      border: 1px solid var(--cobalt);
     }
 
-    .btn-primary:hover {
-      background: var(--cobalt-deep);
-      border-color: var(--cobalt-deep);
+    .vh-brand {
+      color: #FFFFFF !important;
+      gap: 0.7rem;
+      font-size: 1.2rem !important;
+      font-weight: 600 !important;
     }
 
-    .btn-secondary {
-      background: var(--surface);
-      color: var(--ink);
-      border: 1px solid var(--hairline);
+    .vh-navbar .navbar-burger {
+      color: #FFFFFF;
     }
 
-    .btn-secondary:hover {
-      border-color: var(--cobalt);
-      color: var(--cobalt);
+    .vh-navbar .navbar-menu.is-active {
+      background-color: var(--vh-fjord);
+      border-bottom: 1px solid var(--vh-basalt-line);
     }
 
-    .hero-footnote {
-      margin-top: 36px;
-      padding-top: 22px;
-      border-top: 1px solid var(--hairline);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 24px;
-      font-size: 0.875rem;
-      color: var(--muted);
+    /* Buttons */
+    .vh-btn-bronze {
+      background-color: var(--vh-bronze);
+      border-color: var(--vh-bronze);
+      color: #0E161E;
+      font-weight: 600;
+      border-radius: 3px;
+      transition: background-color 150ms ease, border-color 150ms ease;
     }
 
-    .hero-footnote strong {
-      color: var(--ink);
+    .vh-btn-bronze:hover,
+    .vh-btn-bronze:focus {
+      background-color: var(--vh-bronze-bright);
+      border-color: var(--vh-bronze-bright);
+      color: #0E161E;
+    }
+
+    .vh-btn-ghost {
+      background-color: transparent;
+      border-color: #3A4E63;
+      color: #E7EEF5;
       font-weight: 500;
+      border-radius: 3px;
+      transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
     }
 
-    /* Cobalt Edition Folio (Single Signature Element) */
-    .folio {
-      background: var(--cobalt);
+    .vh-btn-ghost:hover,
+    .vh-btn-ghost:focus {
+      border-color: var(--vh-bronze-bright);
       color: #FFFFFF;
-      border-radius: 4px 12px 12px 4px;
+      background-color: rgba(200, 146, 62, 0.08);
+    }
+
+    /* Nordic Fjord Hero */
+    .vh-hero {
+      background-color: var(--vh-fjord);
+      color: #EEF3F8;
       position: relative;
       overflow: hidden;
-      box-shadow: 0 22px 48px -28px rgba(18, 27, 46, 0.45);
-      animation: folio-settle 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      border-bottom: 1px solid var(--vh-basalt-line);
     }
 
-    /* Subtle cloth book-spine crease along the left edge */
-    .folio::before {
-      content: "";
+    .vh-compass-bg {
       position: absolute;
-      inset: 0 auto 0 0;
-      width: 12px;
-      background: linear-gradient(90deg, rgba(10, 20, 74, 0.32), rgba(255, 255, 255, 0.08) 70%, transparent);
+      right: -120px;
+      top: 50%;
+      width: 680px;
+      height: 680px;
+      transform: translateY(-50%);
+      color: var(--vh-bronze);
+      opacity: 0.075;
       pointer-events: none;
     }
 
-    .folio-inner {
-      padding: 26px 28px 22px 36px;
+    .vh-hero-body {
+      padding-top: 5rem;
+      padding-bottom: 5.25rem;
+      position: relative;
+      z-index: 1;
     }
 
-    .folio-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      padding-bottom: 18px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+    .vh-hero-title {
+      color: #F6F9FC;
+      font-size: clamp(2rem, 4.1vw, 3.35rem);
+      font-weight: 600;
+      line-height: 1.14;
+      max-width: 18ch;
+      overflow-wrap: break-word;
     }
 
-    .folio-endpoint {
-      font-family: var(--font-mono);
-      font-size: 0.875rem;
-      color: rgba(255, 255, 255, 0.92);
+    .vh-hero-lead {
+      margin-top: 1.5rem;
+      color: var(--vh-ice);
+      font-size: 1.0625rem;
+      line-height: 1.7;
+      max-width: 48ch;
     }
 
-    .folio-mode-btn {
-      appearance: none;
-      background: rgba(255, 255, 255, 0.14);
-      color: #FFFFFF;
-      border: 1px solid rgba(255, 255, 255, 0.26);
-      border-radius: 6px;
-      padding: 6px 12px;
-      font-family: var(--font-sans);
-      font-size: 0.8125rem;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background-color 140ms ease;
-    }
-
-    .folio-mode-btn:hover {
-      background: rgba(255, 255, 255, 0.24);
-    }
-
-    .folio-mode-btn:focus-visible,
-    .folio-tab:focus-visible,
-    .folio-open-link:focus-visible {
-      outline: 2px solid #FFFFFF;
-      outline-offset: 2px;
-    }
-
-    .folio-tabs {
+    .vh-hero-facts {
+      margin-top: 2.5rem;
+      padding-top: 1.4rem;
+      border-top: 1px solid var(--vh-basalt-line);
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
-      padding-block: 14px;
-    }
-
-    .folio-tab {
-      appearance: none;
-      background: transparent;
-      color: rgba(255, 255, 255, 0.78);
-      border: 1px solid transparent;
-      border-radius: 5px;
-      padding: 5px 10px;
-      font-family: var(--font-sans);
-      font-size: 0.8125rem;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background-color 140ms ease, color 140ms ease;
-    }
-
-    .folio-tab:hover {
-      color: #FFFFFF;
-      background: rgba(255, 255, 255, 0.12);
-    }
-
-    .folio-tab[aria-selected="true"] {
-      background: #FFFFFF;
-      color: var(--cobalt-deep);
-    }
-
-    .folio-body {
-      min-height: 274px;
-      padding-block: 6px 14px;
-    }
-
-    .shelf-list {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-    }
-
-    .shelf-item {
-      padding-block: 14px;
-      border-top: 1px solid rgba(255, 255, 255, 0.16);
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 16px;
-    }
-
-    .shelf-item:first-child {
-      border-top: 0;
-      padding-top: 6px;
-    }
-
-    .shelf-title {
-      font-family: var(--font-serif);
-      font-size: 1.25rem;
-      font-weight: 500;
-      line-height: 1.3;
-      color: #FFFFFF;
-    }
-
-    .shelf-subtitle {
-      margin-top: 3px;
+      gap: 1.75rem;
       font-size: 0.875rem;
-      color: rgba(255, 255, 255, 0.78);
-      max-width: 44ch;
+      color: var(--vh-ice);
     }
 
-    .shelf-aside {
-      font-size: 0.875rem;
-      color: rgba(255, 255, 255, 0.86);
-      white-space: nowrap;
-      flex-shrink: 0;
+    .vh-hero-facts strong {
+      color: #F6F9FC;
+      font-weight: 600;
     }
 
-    .folio-code {
-      margin: 4px 0 0;
-      padding: 14px 16px;
-      background: rgba(11, 22, 74, 0.45);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      border-radius: 6px;
-      font-family: var(--font-mono);
-      font-size: 0.78rem;
-      line-height: 1.55;
-      color: #EAF0FF;
-      max-height: 280px;
-      overflow: auto;
-      white-space: pre;
+    /* Carved Basalt Code Monolith (Single Bold Centerpiece) */
+    .vh-monolith {
+      background-color: var(--vh-basalt);
+      border: 1px solid var(--vh-basalt-line);
+      border-top: 3px solid var(--vh-bronze);
+      border-radius: 3px;
+      max-width: 100%;
+      overflow: hidden;
+      animation: vh-rise 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
-    .folio-state {
-      padding-block: 42px;
-      font-size: 0.9375rem;
-      color: rgba(255, 255, 255, 0.86);
-    }
-
-    .folio-footer {
-      padding-top: 14px;
-      border-top: 1px solid rgba(255, 255, 255, 0.2);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      font-size: 0.8125rem;
-      color: rgba(255, 255, 255, 0.82);
-    }
-
-    .folio-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 14px;
+    .vh-hero .container,
+    .vh-hero .column {
       min-width: 0;
     }
 
-    .folio-etag {
-      max-width: 180px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+    .vh-hero .container {
+      width: 100%;
     }
 
-    .folio-open-link {
-      color: #FFFFFF;
-      font-weight: 500;
-      text-decoration: underline;
-      text-underline-offset: 3px;
-      flex-shrink: 0;
+    .vh-docs-intro code {
+      background-color: var(--vh-basalt);
+      border: 1px solid var(--vh-basalt-line);
+      color: var(--vh-bronze-bright);
+      padding: 0.12em 0.42em;
+      border-radius: 3px;
+      font-size: 0.88em;
     }
 
-    /* Quiet Directory Sections */
-    .directory-section {
-      padding-block: 56px;
-      border-top: 1px solid var(--hairline);
+    section[id] {
+      scroll-margin-top: 4.25rem;
     }
 
-    .section-header {
+    .vh-monolith-head {
       display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.85rem 1.25rem;
+      border-bottom: 1px solid var(--vh-basalt-line);
+      font-size: 0.82rem;
+      color: var(--vh-ice);
+    }
+
+    .vh-monolith-file {
+      font-family: var(--bulma-family-code);
+      color: #E5EDF5;
+    }
+
+    .vh-monolith-code {
+      margin: 0;
+      padding: 1.35rem 1.4rem;
+      background: transparent;
+      color: #DCE6F2;
+      font-family: var(--bulma-family-code);
+      font-size: 0.8rem;
+      line-height: 1.65;
+      overflow-x: auto;
+    }
+
+    .vh-tok-attr { color: #DFA852; }
+    .vh-tok-kw { color: #8AC4FF; }
+    .vh-tok-str { color: #9ED9B4; }
+    .vh-tok-ty { color: #F5E6C8; }
+
+    /* Carved Diamond Horizon Divider */
+    .vh-horizon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 1rem;
+      background-color: var(--vh-frost);
+      padding-top: 2.5rem;
+    }
+
+    .vh-horizon-line {
+      height: 1px;
+      width: 72px;
+      background-color: var(--vh-stone-rule);
+    }
+
+    .vh-horizon-diamond {
+      width: 9px;
+      height: 9px;
+      border: 1.5px solid var(--vh-bronze);
+      transform: rotate(45deg);
+    }
+
+    /* Light Nordic Stone Sections */
+    .vh-section-frost {
+      background-color: var(--vh-frost);
+      padding-top: 3.25rem;
+      padding-bottom: 5rem;
+    }
+
+    .vh-section-birch {
+      background-color: var(--vh-birch);
+      border-top: 1px solid var(--vh-stone-rule);
+      border-bottom: 1px solid var(--vh-stone-rule);
+      padding-top: 5rem;
+      padding-bottom: 5rem;
+    }
+
+    .vh-section-heading {
+      color: var(--vh-iron);
+      font-size: clamp(1.65rem, 2.7vw, 2.15rem);
+      font-weight: 600;
+      line-height: 1.2;
+      margin-bottom: 0.75rem;
+    }
+
+    .vh-section-intro {
+      color: var(--vh-slate);
+      font-size: 1rem;
+      line-height: 1.68;
+      max-width: 60ch;
+      margin-bottom: 2.75rem;
+    }
+
+    /* Pillars */
+    .vh-pillar {
+      border-top: 2px solid var(--vh-iron);
+      padding-top: 1.5rem;
+      height: 100%;
+    }
+
+    .vh-pillar-icon {
+      width: 26px;
+      height: 26px;
+      color: var(--vh-bronze);
+      margin-bottom: 1rem;
+    }
+
+    .vh-pillar-title {
+      color: var(--vh-iron);
+      font-size: 1.15rem;
+      font-weight: 600;
+      margin-bottom: 0.65rem;
+    }
+
+    .vh-pillar-copy {
+      color: var(--vh-slate);
+      font-size: 0.95rem;
+      line-height: 1.65;
+      max-width: 44ch;
+    }
+
+    /* Feature Directory */
+    .vh-feature {
+      padding-top: 1.45rem;
+      padding-bottom: 1.45rem;
+      border-top: 1px solid var(--vh-stone-rule);
+    }
+
+    .vh-feature-title {
+      color: var(--vh-iron);
+      font-size: 1.075rem;
+      font-weight: 600;
+      margin-bottom: 0.45rem;
+    }
+
+    .vh-feature-copy {
+      color: var(--vh-slate);
+      font-size: 0.9375rem;
+      line-height: 1.65;
+      max-width: 54ch;
+    }
+
+    .vh-feature-copy code {
+      background-color: #EDF2F7;
+      color: var(--vh-iron);
+      padding: 0.1em 0.35em;
+      border-radius: 3px;
+      font-size: 0.86em;
+    }
+
+    /* Documentation Hall (Dark Fjord Band) */
+    .vh-section-docs {
+      background-color: var(--vh-fjord);
+      color: #EEF3F8;
+      padding-top: 5.25rem;
+      padding-bottom: 5.25rem;
+    }
+
+    .vh-docs-heading {
+      color: #F6F9FC;
+      font-size: clamp(1.65rem, 2.7vw, 2.2rem);
+      font-weight: 600;
+      line-height: 1.2;
+      margin-bottom: 0.75rem;
+    }
+
+    .vh-docs-intro {
+      color: var(--vh-ice);
+      font-size: 1rem;
+      line-height: 1.68;
+      max-width: 58ch;
+      margin-bottom: 2.75rem;
+    }
+
+    .vh-doc-panel {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 100%;
+      padding: 1.6rem 1.55rem;
+      background-color: var(--vh-basalt);
+      border: 1px solid var(--vh-basalt-line);
+      border-radius: 3px;
+      color: #EEF3F8;
+      transition: border-color 160ms ease, background-color 160ms ease;
+    }
+
+    .vh-doc-panel:hover,
+    .vh-doc-panel:focus {
+      border-color: var(--vh-bronze);
+      background-color: #1B2836;
+      color: #FFFFFF;
+    }
+
+    .vh-doc-panel-title {
+      color: #FFFFFF;
+      font-size: 1.2rem;
+      font-weight: 600;
+      margin-bottom: 0.55rem;
+    }
+
+    .vh-doc-panel:hover .vh-doc-panel-title {
+      color: var(--vh-bronze-bright);
+    }
+
+    .vh-doc-panel-copy {
+      color: var(--vh-ice);
+      font-size: 0.9375rem;
+      line-height: 1.6;
+      margin-bottom: 1.25rem;
+    }
+
+    .vh-doc-route {
+      font-family: var(--bulma-family-code);
+      font-size: 0.82rem;
+      color: var(--vh-bronze-bright);
+    }
+
+    .vh-spec-strip {
+      margin-top: 2rem;
+      border-top: 1px solid var(--vh-basalt-line);
+    }
+
+    .vh-spec-row {
+      display: flex;
+      flex-wrap: wrap;
       align-items: baseline;
       justify-content: space-between;
-      gap: 24px;
-      margin-bottom: 28px;
-    }
-
-    .section-title {
-      margin: 0;
-      font-family: var(--font-serif);
-      font-size: 1.875rem;
-      font-weight: 500;
-      letter-spacing: -0.02em;
-      line-height: 1.2;
-    }
-
-    .section-note {
-      margin: 0;
-      font-size: 0.9375rem;
-      color: var(--muted);
-      max-width: 52ch;
-    }
-
-    /* Documentation Rows */
-    .doc-list {
-      border-top: 1px solid var(--hairline);
-    }
-
-    .doc-row {
-      display: grid;
-      grid-template-columns: 210px minmax(0, 1fr) auto;
-      align-items: baseline;
-      gap: 24px;
-      padding: 18px 12px;
-      margin-inline: -12px;
-      border-bottom: 1px solid var(--hairline);
-      border-radius: 6px;
+      gap: 0.75rem 1.5rem;
+      padding: 1.1rem 0.5rem;
+      border-bottom: 1px solid var(--vh-basalt-line);
+      color: #E7EEF5;
       transition: background-color 140ms ease;
     }
 
-    .doc-row:hover {
-      background: var(--surface);
+    .vh-spec-row:hover,
+    .vh-spec-row:focus {
+      background-color: rgba(255, 255, 255, 0.03);
+      color: #FFFFFF;
     }
 
-    .doc-name {
+    .vh-spec-name {
       font-weight: 600;
-      font-size: 1rem;
-      color: var(--ink);
+      min-width: 210px;
+      color: #FFFFFF;
     }
 
-    .doc-row:hover .doc-name {
-      color: var(--cobalt);
+    .vh-spec-row:hover .vh-spec-name {
+      color: var(--vh-bronze-bright);
     }
 
-    .doc-desc {
+    .vh-spec-desc {
+      flex: 1 1 280px;
+      color: var(--vh-ice);
       font-size: 0.9375rem;
-      color: var(--muted);
-    }
-
-    .doc-path {
-      font-family: var(--font-mono);
-      font-size: 0.84rem;
-      color: var(--muted);
-      white-space: nowrap;
-    }
-
-    /* Resource Index */
-    .resource-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      column-gap: 48px;
-      row-gap: 0;
-    }
-
-    .resource-item {
-      padding-block: 20px;
-      border-top: 1px solid var(--hairline);
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .resource-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .resource-name {
-      font-family: var(--font-serif);
-      font-size: 1.3rem;
-      font-weight: 500;
-      color: var(--ink);
-    }
-
-    .resource-name:hover {
-      color: var(--cobalt);
-    }
-
-    .resource-desc {
-      margin: 0;
-      font-size: 0.9375rem;
-      color: var(--muted);
-      max-width: 52ch;
-    }
-
-    .resource-links {
-      margin-top: 4px;
-      display: flex;
-      align-items: center;
-      gap: 18px;
-      font-size: 0.875rem;
-    }
-
-    .resource-path-link {
-      font-family: var(--font-mono);
-      font-size: 0.82rem;
-      color: var(--cobalt);
-    }
-
-    .resource-path-link:hover {
-      text-decoration: underline;
-      text-underline-offset: 3px;
-    }
-
-    .preview-trigger {
-      appearance: none;
-      background: transparent;
-      border: 0;
-      padding: 0;
-      font-family: var(--font-sans);
-      font-size: 0.875rem;
-      font-weight: 500;
-      color: var(--muted);
-      cursor: pointer;
-    }
-
-    .preview-trigger:hover {
-      color: var(--ink);
-      text-decoration: underline;
-      text-underline-offset: 3px;
-    }
-
-    /* Contexts and Schemas */
-    .schema-columns {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 48px;
-    }
-
-    .schema-group-title {
-      margin: 0 0 14px;
-      font-size: 0.9375rem;
-      font-weight: 600;
-      color: var(--ink);
-    }
-
-    .schema-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-
-    .schema-link {
-      display: inline-flex;
-      align-items: center;
-      padding: 7px 12px;
-      background: var(--surface);
-      border: 1px solid var(--hairline);
-      border-radius: 6px;
-      font-family: var(--font-mono);
-      font-size: 0.8125rem;
-      color: var(--ink);
-      transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
-    }
-
-    .schema-link:hover {
-      border-color: var(--cobalt);
-      background: var(--cobalt-wash);
-      color: var(--cobalt-deep);
     }
 
     /* Footer */
-    .site-footer {
-      border-top: 1px solid var(--hairline);
-      padding-block: 32px 44px;
+    .vh-footer {
+      background-color: #0A1017;
+      border-top: 1px solid var(--vh-basalt-line);
+      color: var(--vh-ice);
+      padding: 2.5rem 1.5rem;
       font-size: 0.875rem;
-      color: var(--muted);
     }
 
-    .site-footer-inner {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
+    .vh-footer a {
+      color: var(--vh-ice);
     }
 
-    .footer-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 20px;
+    .vh-footer a:hover {
+      color: var(--vh-bronze-bright);
     }
 
-    .footer-links a:hover {
-      color: var(--cobalt);
-    }
-
-    @keyframes folio-settle {
+    @keyframes vh-rise {
       from {
         opacity: 0;
         transform: translateY(10px);
@@ -637,434 +495,333 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      html {
-        scroll-behavior: auto;
-      }
-      .folio {
-        animation: none;
-      }
-    }
-
-    @media (max-width: 920px) {
-      .hero {
-        grid-template-columns: 1fr;
-        gap: 40px;
-        padding-block: 44px 52px;
-      }
-      .doc-row {
-        grid-template-columns: 1fr;
-        gap: 6px;
-      }
-      .resource-grid,
-      .schema-columns {
-        grid-template-columns: 1fr;
-      }
-      .section-header {
-        flex-direction: column;
-        gap: 8px;
-      }
-    }
-
-    @media (max-width: 560px) {
-      .shell {
-        width: min(var(--measure), 100% - 32px);
-      }
-      .top-nav {
-        gap: 16px;
-        font-size: 0.875rem;
-      }
-      .folio-inner {
-        padding: 20px 18px 18px 24px;
-      }
+      html { scroll-behavior: auto; }
+      .vh-monolith { animation: none; }
     }
   </style>
 </head>
-<body>
-  <header class="site-header">
-    <div class="shell site-header-inner">
-      <a class="brand" href="/">
-        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v18H6.5A2.5 2.5 0 0 1 4 18.5z"/>
-          <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v18h5.5a2.5 2.5 0 0 0 2.5-2.5z"/>
-        </svg>
-        <span>Veyrheim Bookstore</span>
-      </a>
-      <nav class="top-nav" aria-label="Primary">
-        <a href="/api/docs">Swagger UI</a>
-        <a href="/api/redoc">ReDoc</a>
-        <a href="/api/scalar">Scalar</a>
-        <a href="/api">Entrypoint</a>
-      </nav>
+<body class="has-navbar-fixed-top">
+  <nav class="navbar is-fixed-top vh-navbar" role="navigation" aria-label="Main navigation">
+    <div class="container">
+      <div class="navbar-brand">
+        <a class="navbar-item vh-display vh-brand" href="/">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#C8923E" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="12 2 21 12 12 22 3 12 12 2"></polygon>
+            <line x1="12" y1="6" x2="12" y2="18"></line>
+            <line x1="8" y1="10" x2="12" y2="14"></line>
+            <line x1="16" y1="10" x2="12" y2="14"></line>
+          </svg>
+          <span>Veyrheim</span>
+        </a>
+        <a role="button" class="navbar-burger" aria-label="menu" aria-expanded="false" data-target="vh-nav-menu">
+          <span aria-hidden="true"></span>
+          <span aria-hidden="true"></span>
+          <span aria-hidden="true"></span>
+          <span aria-hidden="true"></span>
+        </a>
+      </div>
+
+      <div id="vh-nav-menu" class="navbar-menu">
+        <div class="navbar-end">
+          <a class="navbar-item" href="#architecture">How it works</a>
+          <a class="navbar-item" href="#features">Features</a>
+          <a class="navbar-item" href="#documentation">Documentation</a>
+          <div class="navbar-item">
+            <a class="button is-small vh-btn-bronze px-4" href="/api/docs">Open Swagger UI</a>
+          </div>
+        </div>
+      </div>
     </div>
-  </header>
+  </nav>
 
   <main>
-    <section class="shell hero" aria-labelledby="hero-heading">
-      <div class="hero-copy">
-        <h1 class="hero-title" id="hero-heading">A hypermedia catalog for books, authors, and reviews.</h1>
-        <p class="hero-lead">
-          Every endpoint under <code>/api</code> responds in JSON-LD and Hydra, generated at compile time from pure Rust resource contracts with explicit providers and processors.
-        </p>
-        <div class="hero-actions">
-          <a class="btn-primary" href="/api/docs">Open Swagger UI</a>
-          <a class="btn-secondary" href="/api">Browse API entrypoint</a>
-        </div>
-        <div class="hero-footnote">
-          <span><strong>Format</strong> application/ld+json</span>
-          <span><strong>Prefix</strong> /api</span>
-          <span><strong>Storage</strong> SQLite and in-memory</span>
-        </div>
-      </div>
+    <section class="hero vh-hero">
+      <svg class="vh-compass-bg" viewBox="0 0 400 400" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+        <circle cx="200" cy="200" r="184" />
+        <circle cx="200" cy="200" r="144" stroke-dasharray="4 8" />
+        <circle cx="200" cy="200" r="78" />
+        <polygon points="200,16 218,182 384,200 218,218 200,384 182,218 16,200 182,182" />
+        <line x1="70" y1="70" x2="330" y2="330" />
+        <line x1="330" y1="70" x2="70" y2="330" />
+        <polygon points="200,122 278,200 200,278 122,200" />
+      </svg>
 
-      <aside class="folio" id="live-folio" aria-label="Live API shelf">
-        <div class="folio-inner">
-          <div class="folio-top">
-            <span class="folio-endpoint" id="folio-endpoint">/api/books</span>
-            <button type="button" class="folio-mode-btn" id="folio-mode-toggle">View JSON-LD</button>
-          </div>
-
-          <div class="folio-tabs" role="tablist" aria-label="Choose API endpoint">
-            <button type="button" class="folio-tab" role="tab" aria-selected="true" data-endpoint="/api/books">Books</button>
-            <button type="button" class="folio-tab" role="tab" aria-selected="false" data-endpoint="/api/authors">Authors</button>
-            <button type="button" class="folio-tab" role="tab" aria-selected="false" data-endpoint="/api/reviews">Reviews</button>
-            <button type="button" class="folio-tab" role="tab" aria-selected="false" data-endpoint="/api/quotes">Quotes</button>
-            <button type="button" class="folio-tab" role="tab" aria-selected="false" data-endpoint="/api/book-statuses">Statuses</button>
-            <button type="button" class="folio-tab" role="tab" aria-selected="false" data-endpoint="/api">Entrypoint</button>
-          </div>
-
-          <div class="folio-body" id="folio-body" aria-live="polite">
-            <p class="folio-state">Loading live catalog from /api/books…</p>
-          </div>
-
-          <div class="folio-footer">
-            <div class="folio-meta">
-              <span id="folio-status">Waiting for response</span>
-              <span class="folio-etag" id="folio-etag"></span>
+      <div class="hero-body vh-hero-body">
+        <div class="container">
+          <div class="columns is-vcentered is-variable is-6-desktop">
+            <div class="column is-6">
+              <h1 class="vh-display vh-hero-title">
+                Forged for Rust JSON&#8209;LD and Hydra APIs.
+              </h1>
+              <p class="vh-hero-lead">
+                Veyrheim is a compile-time web framework inspired by PHP API Platform. Declare pure API resource contracts with a derive macro, bind explicit state providers and processors, and serve standards-compliant hypermedia APIs on Axum with zero ORM coupling.
+              </p>
+              <div class="buttons mt-5">
+                <a class="button is-medium vh-btn-bronze" href="/api/docs">Open Swagger UI</a>
+                <a class="button is-medium vh-btn-ghost" href="#documentation">Explore all docs</a>
+              </div>
+              <div class="vh-hero-facts">
+                <span><strong>Rust Edition</strong> 2024</span>
+                <span><strong>Wire format</strong> JSON&#8209;LD and Hydra</span>
+                <span><strong>API root</strong> /api</span>
+              </div>
             </div>
-            <a class="folio-open-link" id="folio-open-link" href="/api/books">Open endpoint</a>
+
+            <div class="column is-6">
+              <div class="vh-monolith">
+                <div class="vh-monolith-head">
+                  <span class="vh-monolith-file">src/chronicle/mod.rs</span>
+                  <span>Pure API contract</span>
+                </div>
+                <pre class="vh-monolith-code"><code><span class="vh-tok-attr">#[derive(ApiResource, garde::Validate, Default, Clone)]</span>
+<span class="vh-tok-attr">#[api(</span>
+    short_name = <span class="vh-tok-str">"Chronicle"</span>,
+    path = <span class="vh-tok-str">"/api/chronicles"</span>,
+    cache(etag, max_age = 30, shared_max_age = 120),
+    mercure,
+    operations(
+        get(provider = <span class="vh-tok-ty">ChronicleItemProvider</span>),
+        get_collection(provider = <span class="vh-tok-ty">ChronicleCollectionProvider</span>),
+        post(processor = <span class="vh-tok-ty">CreateChronicleProcessor</span>),
+        patch(
+            provider = <span class="vh-tok-ty">ChronicleItemProvider</span>,
+            processor = <span class="vh-tok-ty">UpdateChronicleProcessor</span>,
+        ),
+    ),
+<span class="vh-tok-attr">)]</span>
+<span class="vh-tok-kw">pub struct</span> <span class="vh-tok-ty">Chronicle</span> {
+    <span class="vh-tok-attr">#[api(read, identifier)]</span>
+    <span class="vh-tok-kw">pub</span> id: <span class="vh-tok-ty">Uuid</span>,
+    <span class="vh-tok-attr">#[api(read, write, filter(search = "partial"), sortable)]</span>
+    <span class="vh-tok-kw">pub</span> title: <span class="vh-tok-ty">String</span>,
+    <span class="vh-tok-attr">#[api(read, write, filter(exact))]</span>
+    <span class="vh-tok-kw">pub</span> scribe: <span class="vh-tok-ty">Iri</span>&lt;<span class="vh-tok-ty">Scribe</span>&gt;,
+}</code></pre>
+              </div>
+            </div>
           </div>
         </div>
-      </aside>
-    </section>
-
-    <section class="shell directory-section" aria-labelledby="docs-heading">
-      <div class="section-header">
-        <h2 class="section-title" id="docs-heading">Interactive documentation</h2>
-        <p class="section-note">Inspect operations, test authenticated requests, or download the machine-readable specifications.</p>
-      </div>
-      <div class="doc-list">
-        <a class="doc-row" href="/api/docs">
-          <span class="doc-name">Swagger UI</span>
-          <span class="doc-desc">Execute live JSON-LD requests, inspect filters, and authorize with Bearer JWT.</span>
-          <span class="doc-path">/api/docs</span>
-        </a>
-        <a class="doc-row" href="/api/redoc">
-          <span class="doc-name">ReDoc</span>
-          <span class="doc-desc">Read the full OpenAPI 3.1 reference in a calm three-panel layout.</span>
-          <span class="doc-path">/api/redoc</span>
-        </a>
-        <a class="doc-row" href="/api/scalar">
-          <span class="doc-name">Scalar</span>
-          <span class="doc-desc">Browse endpoints, schemas, and generated client code snippets interactively.</span>
-          <span class="doc-path">/api/scalar</span>
-        </a>
-        <a class="doc-row" href="/api/docs.json">
-          <span class="doc-name">OpenAPI 3.1 JSON</span>
-          <span class="doc-desc">Download the specification directly for TypeScript client generation via veyrheim generate:ts.</span>
-          <span class="doc-path">/api/docs.json</span>
-        </a>
-        <a class="doc-row" href="/api/docs.jsonld">
-          <span class="doc-name">Hydra API documentation</span>
-          <span class="doc-desc">Explore the JSON-LD vocabulary, supported classes, properties, and hypermedia operations.</span>
-          <span class="doc-path">/api/docs.jsonld</span>
-        </a>
       </div>
     </section>
 
-    <section class="shell directory-section" aria-labelledby="resources-heading">
-      <div class="section-header">
-        <h2 class="section-title" id="resources-heading">Catalog endpoints</h2>
-        <p class="section-note">All collections support strict JSON-LD negotiation, Hydra views, and RFC 9457 error documents.</p>
-      </div>
-      <div class="resource-grid">
-        <article class="resource-item">
-          <div class="resource-head">
-            <a class="resource-name" href="/api/books">Books</a>
-          </div>
-          <p class="resource-desc">Searchable, sortable catalog with UUID v7 keys, range filters, sparse fieldsets, HTTP caching, Mercure updates, and an admin discount action.</p>
-          <div class="resource-links">
-            <a class="resource-path-link" href="/api/books">/api/books</a>
-            <button type="button" class="preview-trigger" data-preview="/api/books">Preview in shelf</button>
-          </div>
-        </article>
+    <div class="vh-horizon" aria-hidden="true">
+      <span class="vh-horizon-line"></span>
+      <span class="vh-horizon-diamond"></span>
+      <span class="vh-horizon-line"></span>
+    </div>
 
-        <article class="resource-item">
-          <div class="resource-head">
-            <a class="resource-name" href="/api/authors">Authors</a>
-          </div>
-          <p class="resource-desc">Author records linked to books via typed IRIs and the /api/authors/{author_id}/books subresource collection.</p>
-          <div class="resource-links">
-            <a class="resource-path-link" href="/api/authors">/api/authors</a>
-            <button type="button" class="preview-trigger" data-preview="/api/authors">Preview in shelf</button>
-          </div>
-        </article>
+    <section id="architecture" class="section vh-section-frost">
+      <div class="container">
+        <h2 class="vh-display vh-section-heading">How Veyrheim is built</h2>
+        <p class="vh-section-intro">
+          Three clear architectural boundaries keep your HTTP contract decoupled from storage engines while catching wiring mistakes at compile time and startup.
+        </p>
 
-        <article class="resource-item">
-          <div class="resource-head">
-            <a class="resource-name" href="/api/reviews">Reviews</a>
+        <div class="columns is-variable is-6-desktop">
+          <div class="column is-4">
+            <div class="vh-pillar">
+              <svg class="vh-pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="12 3 21 8.5 21 15.5 12 21 3 15.5 3 8.5 12 3"></polygon>
+                <line x1="12" y1="3" x2="12" y2="21"></line>
+              </svg>
+              <h3 class="vh-pillar-title">Pure API contracts</h3>
+              <p class="vh-pillar-copy">
+                Resources describe only public fields, serialization groups, filters, validation rules, and operations. Database tables, ORM entities, and mapping attributes never touch a resource struct.
+              </p>
+            </div>
           </div>
-          <p class="resource-desc">Reader ratings serialized in camelCase with inline embedded books (max depth 1) and /api/books/{book_id}/reviews.</p>
-          <div class="resource-links">
-            <a class="resource-path-link" href="/api/reviews">/api/reviews</a>
-            <button type="button" class="preview-trigger" data-preview="/api/reviews">Preview in shelf</button>
-          </div>
-        </article>
 
-        <article class="resource-item">
-          <div class="resource-head">
-            <a class="resource-name" href="/api/quotes">Featured quotes</a>
+          <div class="column is-4">
+            <div class="vh-pillar">
+              <svg class="vh-pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14"></path>
+                <path d="M12 5l7 7-7 7"></path>
+                <circle cx="5" cy="12" r="2"></circle>
+              </svg>
+              <h3 class="vh-pillar-title">Explicit providers and processors</h3>
+              <p class="vh-pillar-copy">
+                Every operation binds an ItemProvider, CollectionProvider, or Processor backed by SQL, HTTP, or memory. Shared dependencies inject cleanly from App::state, and missing bindings fail fast on boot.
+              </p>
+            </div>
           </div>
-          <p class="resource-desc">Non-SQL in-memory provider with property-level security redacting editor metadata from anonymous callers.</p>
-          <div class="resource-links">
-            <a class="resource-path-link" href="/api/quotes">/api/quotes</a>
-            <button type="button" class="preview-trigger" data-preview="/api/quotes">Preview in shelf</button>
-          </div>
-        </article>
 
-        <article class="resource-item">
-          <div class="resource-head">
-            <a class="resource-name" href="/api/book-statuses">Book statuses</a>
-          </div>
-          <p class="resource-desc">Zero-config read-only enum resource exposing catalog publication states directly from a Rust enum.</p>
-          <div class="resource-links">
-            <a class="resource-path-link" href="/api/book-statuses">/api/book-statuses</a>
-            <button type="button" class="preview-trigger" data-preview="/api/book-statuses">Preview in shelf</button>
-          </div>
-        </article>
-
-        <article class="resource-item">
-          <div class="resource-head">
-            <a class="resource-name" href="/api">Hydra entrypoint</a>
-          </div>
-          <p class="resource-desc">Root hypermedia document advertising every top-level resource collection under the /api prefix.</p>
-          <div class="resource-links">
-            <a class="resource-path-link" href="/api">/api</a>
-            <button type="button" class="preview-trigger" data-preview="/api">Preview in shelf</button>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <section class="shell directory-section" aria-labelledby="schemas-heading">
-      <div class="section-header">
-        <h2 class="section-title" id="schemas-heading">Contexts and JSON Schemas</h2>
-        <p class="section-note">Standalone JSON-LD contexts and JSON Schema Draft 2020-12 definitions emitted from static metadata.</p>
-      </div>
-      <div class="schema-columns">
-        <div>
-          <h3 class="schema-group-title">JSON-LD contexts</h3>
-          <div class="schema-links">
-            <a class="schema-link" href="/api/contexts/Entrypoint">/api/contexts/Entrypoint</a>
-            <a class="schema-link" href="/api/contexts/Book">/api/contexts/Book</a>
-            <a class="schema-link" href="/api/contexts/Author">/api/contexts/Author</a>
-            <a class="schema-link" href="/api/contexts/Review">/api/contexts/Review</a>
-            <a class="schema-link" href="/api/contexts/BookStatus">/api/contexts/BookStatus</a>
-            <a class="schema-link" href="/api/contexts/FeaturedQuote">/api/contexts/FeaturedQuote</a>
-            <a class="schema-link" href="/api/contexts/Error">/api/contexts/Error</a>
-            <a class="schema-link" href="/api/contexts/ConstraintViolation">/api/contexts/ConstraintViolation</a>
+          <div class="column is-4">
+            <div class="vh-pillar">
+              <svg class="vh-pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"></circle>
+                <polygon points="12 6 15 12 12 18 9 12 12 6"></polygon>
+              </svg>
+              <h3 class="vh-pillar-title">JSON-LD and Hydra by design</h3>
+              <p class="vh-pillar-copy">
+                Every response speaks strict application/ld+json with external contexts, Hydra collections, pagination views, IRI templates, RFC 7396 merge patch, and RFC 9457 error documents.
+              </p>
+            </div>
           </div>
         </div>
-        <div>
-          <h3 class="schema-group-title">JSON Schema Draft 2020-12</h3>
-          <div class="schema-links">
-            <a class="schema-link" href="/api/schemas/Book.json">/api/schemas/Book.json</a>
-            <a class="schema-link" href="/api/schemas/Author.json">/api/schemas/Author.json</a>
-            <a class="schema-link" href="/api/schemas/Review.json">/api/schemas/Review.json</a>
-            <a class="schema-link" href="/api/schemas/BookStatus.json">/api/schemas/BookStatus.json</a>
-            <a class="schema-link" href="/api/schemas/FeaturedQuote.json">/api/schemas/FeaturedQuote.json</a>
-            <a class="schema-link" href="/api/schemas/HydraError.json">/api/schemas/HydraError.json</a>
-            <a class="schema-link" href="/api/schemas/ConstraintViolation.json">/api/schemas/ConstraintViolation.json</a>
+      </div>
+    </section>
+
+    <section id="features" class="section vh-section-birch">
+      <div class="container">
+        <h2 class="vh-display vh-section-heading">Framework capabilities</h2>
+        <p class="vh-section-intro">
+          Everything needed to build, secure, cache, document, and test hypermedia REST services in Rust without runtime reflection.
+        </p>
+
+        <div class="columns is-multiline is-variable is-6-desktop">
+          <div class="column is-6">
+            <div class="vh-feature">
+              <h3 class="vh-feature-title">Exhaustive filters, sorting, and pagination</h3>
+              <p class="vh-feature-copy">
+                Declare search, range, date, boolean, numeric, exists, related, and sparse fieldset filters. The macro generates a <code>Filterable</code> enum so the Rust compiler verifies every column mapping, alongside numbered, partial, and cursor pagination.
+              </p>
+            </div>
           </div>
+
+          <div class="column is-6">
+            <div class="vh-feature">
+              <h3 class="vh-feature-title">Typed relations, subresources, and validation</h3>
+              <p class="vh-feature-copy">
+                Use route-validated <code>Iri&lt;T&gt;</code> links, depth-controlled <code>Embedded&lt;T&gt;</code> graphs, typed subresource URI variables, custom input and output DTOs, and <code>garde</code> validation groups returning structured 422 violations.
+              </p>
+            </div>
+          </div>
+
+          <div class="column is-6">
+            <div class="vh-feature">
+              <h3 class="vh-feature-title">Compile-time security and lifecycle hooks</h3>
+              <p class="vh-feature-copy">
+                Enforce parsed <code>SecurityExpr</code> rules, custom <code>SecurityVoter</code> checks, pluggable JWT authenticators, property-level field redaction, provider decoration, async queue dispatch, and full pipeline hooks.
+              </p>
+            </div>
+          </div>
+
+          <div class="column is-6">
+            <div class="vh-feature">
+              <h3 class="vh-feature-title">HTTP caching and real-time Mercure</h3>
+              <p class="vh-feature-copy">
+                Compute strong SHA-256 <code>ETag</code> digests with <code>304 Not Modified</code> negotiation, emit <code>Cache-Control</code>, <code>Vary</code>, and <code>Cache-Tags</code>, purge Varnish via HTTP <code>BAN</code>, and publish live JSON-LD updates to a Mercure hub.
+              </p>
+            </div>
+          </div>
+
+          <div class="column is-6">
+            <div class="vh-feature">
+              <h3 class="vh-feature-title">In-process testing and CLI scaffolding</h3>
+              <p class="vh-feature-copy">
+                Exercise full Axum pipelines database-free with <code>veyrheim-test</code> and JSON Schema Draft 2020-12 assertions. Scaffold projects, vertical resource slices, and typed TypeScript SDKs with <code>veyrheim-cli</code>.
+              </p>
+            </div>
+          </div>
+
+          <div class="column is-6">
+            <div class="vh-feature">
+              <h3 class="vh-feature-title">Sub-microsecond overhead on Axum</h3>
+              <p class="vh-feature-copy">
+                Static metadata, pre-built Hydra documents, and monomorphized DTO serialization add less than a microsecond per request compared to hand-written Axum handlers.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="documentation" class="section vh-section-docs">
+      <div class="container">
+        <h2 class="vh-display vh-docs-heading">Documentation and API specs</h2>
+        <p class="vh-docs-intro">
+          Every documentation UI and machine-readable contract below is generated live from compile-time resource metadata and served under <code>/api</code>.
+        </p>
+
+        <div class="columns is-variable is-5-desktop">
+          <div class="column is-4">
+            <a class="vh-doc-panel" href="/api/docs">
+              <div>
+                <h3 class="vh-display vh-doc-panel-title">Swagger UI</h3>
+                <p class="vh-doc-panel-copy">
+                  Run interactive JSON-LD and Merge Patch requests directly in your browser, configure query parameters, and attach Bearer JWT credentials.
+                </p>
+              </div>
+              <span class="vh-doc-route">/api/docs</span>
+            </a>
+          </div>
+
+          <div class="column is-4">
+            <a class="vh-doc-panel" href="/api/redoc">
+              <div>
+                <h3 class="vh-display vh-doc-panel-title">ReDoc</h3>
+                <p class="vh-doc-panel-copy">
+                  Browse the full OpenAPI 3.1 contract in a clean three-panel reference layout with searchable tags, schemas, and response examples.
+                </p>
+              </div>
+              <span class="vh-doc-route">/api/redoc</span>
+            </a>
+          </div>
+
+          <div class="column is-4">
+            <a class="vh-doc-panel" href="/api/scalar">
+              <div>
+                <h3 class="vh-display vh-doc-panel-title">Scalar</h3>
+                <p class="vh-doc-panel-copy">
+                  Explore operations, authentication flows, and multi-language HTTP client snippets in a modern interactive API explorer.
+                </p>
+              </div>
+              <span class="vh-doc-route">/api/scalar</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="vh-spec-strip">
+          <a class="vh-spec-row" href="/api/docs.json">
+            <span class="vh-spec-name">OpenAPI 3.1 specification</span>
+            <span class="vh-spec-desc">Machine-readable OpenAPI JSON used by documentation UIs and TypeScript SDK generation.</span>
+            <span class="vh-doc-route">/api/docs.json</span>
+          </a>
+          <a class="vh-spec-row" href="/api/docs.jsonld">
+            <span class="vh-spec-name">Hydra API documentation</span>
+            <span class="vh-spec-desc">Linked Data vocabulary describing supported classes, properties, RDF ranges, and operations.</span>
+            <span class="vh-doc-route">/api/docs.jsonld</span>
+          </a>
+          <a class="vh-spec-row" href="/api">
+            <span class="vh-spec-name">Hydra API entrypoint</span>
+            <span class="vh-spec-desc">Root JSON-LD discovery document advertising every top-level collection under the /api prefix.</span>
+            <span class="vh-doc-route">/api</span>
+          </a>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="shell site-footer-inner">
-      <span>Built with Veyrheim on Rust, Axum, and SeaORM.</span>
-      <div class="footer-links">
-        <a href="/api">Entrypoint</a>
-        <a href="/api/docs">Swagger UI</a>
-        <a href="/api/docs.json">OpenAPI 3.1</a>
-        <a href="/api/docs.jsonld">Hydra Docs</a>
+  <footer class="footer vh-footer">
+    <div class="container">
+      <div class="columns is-vcentered">
+        <div class="column">
+          <strong class="vh-display has-text-white">Veyrheim</strong>
+          <span class="ml-3">Compile-time JSON-LD and Hydra REST framework for Rust.</span>
+        </div>
+        <div class="column is-narrow">
+          <div class="buttons are-small">
+            <a class="button is-text has-text-light" href="/api">Entrypoint</a>
+            <a class="button is-text has-text-light" href="/api/docs">Swagger UI</a>
+            <a class="button is-text has-text-light" href="/api/redoc">ReDoc</a>
+            <a class="button is-text has-text-light" href="/api/scalar">Scalar</a>
+            <a class="button is-text has-text-light" href="/api/docs.jsonld">Hydra Docs</a>
+          </div>
+        </div>
       </div>
     </div>
   </footer>
 
   <script>
     (function () {
-      const endpointEl = document.getElementById("folio-endpoint");
-      const bodyEl = document.getElementById("folio-body");
-      const statusEl = document.getElementById("folio-status");
-      const etagEl = document.getElementById("folio-etag");
-      const openLinkEl = document.getElementById("folio-open-link");
-      const modeToggleEl = document.getElementById("folio-mode-toggle");
-      const tabEls = Array.from(document.querySelectorAll(".folio-tab"));
-      const previewEls = Array.from(document.querySelectorAll("[data-preview]"));
-
-      let activeEndpoint = "/api/books";
-      let showRawJson = false;
-      let lastData = null;
-
-      function escapeHtml(value) {
-        return String(value ?? "")
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;");
-      }
-
-      function renderShelf(endpoint, data) {
-        if (!data || typeof data !== "object") {
-          return '<p class="folio-state">No catalog entries returned for this endpoint.</p>';
-        }
-
-        if (endpoint === "/api") {
-          const entries = Object.entries(data).filter(([k]) => !k.startsWith("@"));
-          return '<ul class="shelf-list">' + entries.map(([name, path]) => (
-            '<li class="shelf-item">' +
-              '<div><div class="shelf-title">' + escapeHtml(name) + '</div></div>' +
-              '<a class="folio-open-link" href="' + escapeHtml(path) + '">' + escapeHtml(path) + '</a>' +
-            '</li>'
-          )).join("") + '</ul>';
-        }
-
-        const members = Array.isArray(data["hydra:member"]) ? data["hydra:member"] : [];
-        if (members.length === 0) {
-          return '<p class="folio-state">This collection is currently empty. Create an entry through Swagger UI.</p>';
-        }
-
-        const rows = members.slice(0, 4).map((item) => {
-          if (endpoint === "/api/books") {
-            return (
-              '<li class="shelf-item">' +
-                '<div>' +
-                  '<div class="shelf-title">' + escapeHtml(item.title) + '</div>' +
-                  '<div class="shelf-subtitle">' + escapeHtml(item.summary || "Published " + item.published_year) + '</div>' +
-                '</div>' +
-                '<div class="shelf-aside">$' + escapeHtml(item.price) + ' (' + escapeHtml(item.published_year) + ')</div>' +
-              '</li>'
-            );
-          }
-          if (endpoint === "/api/authors") {
-            return (
-              '<li class="shelf-item">' +
-                '<div>' +
-                  '<div class="shelf-title">' + escapeHtml(item.name) + '</div>' +
-                  '<div class="shelf-subtitle">' + escapeHtml(item.bio || "Catalog author") + '</div>' +
-                '</div>' +
-                '<a class="folio-open-link" href="' + escapeHtml(item["@id"]) + '/books">Books</a>' +
-              '</li>'
-            );
-          }
-          if (endpoint === "/api/reviews") {
-            const bookTitle = item.book && typeof item.book === "object" ? item.book.title : "";
-            return (
-              '<li class="shelf-item">' +
-                '<div>' +
-                  '<div class="shelf-title">' + escapeHtml(bookTitle || item.reviewerName) + '</div>' +
-                  '<div class="shelf-subtitle">' + escapeHtml(item.reviewerName) + ': ' + escapeHtml(item.comment || "Rated " + item.rating + " of 5") + '</div>' +
-                '</div>' +
-                '<div class="shelf-aside">' + escapeHtml(item.rating) + ' / 5</div>' +
-              '</li>'
-            );
-          }
-          if (endpoint === "/api/quotes") {
-            return (
-              '<li class="shelf-item">' +
-                '<div>' +
-                  '<div class="shelf-title">“' + escapeHtml(item.text) + '”</div>' +
-                  '<div class="shelf-subtitle">' + escapeHtml(item.attribution) + '</div>' +
-                '</div>' +
-              '</li>'
-            );
-          }
-          return (
-            '<li class="shelf-item">' +
-              '<div>' +
-                '<div class="shelf-title">' + escapeHtml(item.label || item.name || item.id) + '</div>' +
-                '<div class="shelf-subtitle">' + escapeHtml(item["@id"]) + '</div>' +
-              '</div>' +
-            '</li>'
-          );
-        });
-
-        return '<ul class="shelf-list">' + rows.join("") + '</ul>';
-      }
-
-      function renderBody() {
-        if (!lastData) return;
-        if (showRawJson) {
-          bodyEl.innerHTML = '<pre class="folio-code">' + escapeHtml(JSON.stringify(lastData, null, 2)) + '</pre>';
-        } else {
-          bodyEl.innerHTML = renderShelf(activeEndpoint, lastData);
-        }
-      }
-
-      async function loadEndpoint(endpoint) {
-        activeEndpoint = endpoint;
-        endpointEl.textContent = endpoint;
-        openLinkEl.setAttribute("href", endpoint);
-
-        tabEls.forEach((tab) => {
-          tab.setAttribute("aria-selected", tab.dataset.endpoint === endpoint ? "true" : "false");
-        });
-
-        statusEl.textContent = "Fetching…";
-        etagEl.textContent = "";
-
-        try {
-          const response = await fetch(endpoint, {
-            headers: { Accept: "application/ld+json" },
-          });
-          const data = await response.json();
-          lastData = data;
-          statusEl.textContent = "HTTP " + response.status;
-          const etag = response.headers.get("etag");
-          etagEl.textContent = etag ? "ETag " + etag : "application/ld+json";
-          renderBody();
-        } catch (err) {
-          lastData = null;
-          statusEl.textContent = "Request failed";
-          bodyEl.innerHTML = '<p class="folio-state">Could not reach ' + escapeHtml(endpoint) + '. Open the link directly or inspect the server logs.</p>';
-        }
-      }
-
-      modeToggleEl.addEventListener("click", () => {
-        showRawJson = !showRawJson;
-        modeToggleEl.textContent = showRawJson ? "Show shelf" : "View JSON-LD";
-        renderBody();
+      const burger = document.querySelector(".navbar-burger");
+      if (!burger) return;
+      burger.addEventListener("click", () => {
+        const menu = document.getElementById(burger.dataset.target);
+        burger.classList.toggle("is-active");
+        if (menu) menu.classList.toggle("is-active");
+        burger.setAttribute("aria-expanded", burger.classList.contains("is-active") ? "true" : "false");
       });
-
-      tabEls.forEach((tab) => {
-        tab.addEventListener("click", () => {
-          const endpoint = tab.dataset.endpoint;
-          if (endpoint) loadEndpoint(endpoint);
-        });
-      });
-
-      previewEls.forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const endpoint = btn.getAttribute("data-preview");
-          if (endpoint) {
-            loadEndpoint(endpoint);
-            document.getElementById("live-folio").scrollIntoView({ behavior: "smooth", block: "nearest" });
-          }
-        });
-      });
-
-      loadEndpoint(activeEndpoint);
     })();
   </script>
 </body>
