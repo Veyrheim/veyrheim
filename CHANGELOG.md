@@ -8,6 +8,13 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### CLI
+- Added Symfony-style console UX with Veyrheim brand theming, categorized command output on bare `veyrheim` and `--help`, colon-segment and namespace prefix resolution, project-aware dynamic shell completions, interactive `inquire` wizards, AST-based in-place resource and entity updaters, and staged diff previews.
+- Enforced time-ordered UUID v7 primary keys (`id: Uuid`) across `make:resource` and `make:entity`, removing `--id-type`.
+- Removed in-memory database scaffolding (`--db none`, `store.rs`, `--orm`) and rejected `:memory:` SQLite URLs so only file-backed SQLite, PostgreSQL, and MySQL are supported.
+- Made starter resource creation optional in `veyrheim new` (no interactive resource prompt) and generated matching Docker `compose.yaml` files (`postgres:17` and `mysql:8.4`) alongside `.env`, `.env.example`, `dotenvy`, and non-in-memory tests targeting `veyrheim 0.2`.
+- Fixed MySQL `Uuid` DDL generation to `BINARY(16)` and emitted `Decimal(Some((19, 4)))` on generated entity columns, verified against live SQLite, PostgreSQL 17, and MySQL 8.4 databases.
+
 ## [v0.2.0] - 2026-12-05
 
 ### Framework
