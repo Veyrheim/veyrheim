@@ -3,7 +3,7 @@
 use std::io::{self, Write as _};
 use std::process::ExitCode;
 
-use clap::{CommandFactory, Parser};
+use clap::CommandFactory;
 use veyrheim_cli::prompt::TerminalPrompter;
 use veyrheim_cli::resolver;
 use veyrheim_cli::{Cli, ColorMode, Console, PromptCancelled, Theme, execute};
@@ -22,7 +22,7 @@ async fn main() -> ExitCode {
         Err(err) => return handle_error(&err, stderr_theme),
     };
 
-    let cli = Cli::parse_from(rewritten);
+    let cli = Cli::parse_from_styled(rewritten, color_mode);
     match execute(cli).await {
         Ok(output) => {
             if !output.is_empty() {

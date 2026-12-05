@@ -257,12 +257,17 @@ impl KeyValueSection {
     }
 }
 
-/// Renders a Symfony Console-style grouped command list.
-pub fn render_grouped_list(
-    title: &str,
-    version: &str,
-    groups: &[(&str, &[(&str, &str)])],
-) -> String {
+/// Renders categorized command groups with flush-left headings and vertically aligned descriptions
+/// (plain text).
+#[must_use]
+pub fn render_command_groups(groups: &[(&str, &[(&str, &str)])]) -> String {
+    render_command_groups_styled(groups, Theme::plain())
+}
+
+/// Renders categorized command groups with flush-left headings and vertically aligned descriptions
+/// styled with `theme`.
+#[must_use]
+pub fn render_command_groups_styled(groups: &[(&str, &[(&str, &str)])], theme: Theme) -> String {
     let max_cmd_width = groups
         .iter()
         .flat_map(|(_, cmds)| cmds.iter())
@@ -271,27 +276,55 @@ pub fn render_grouped_list(
         .unwrap_or(0);
 
     let mut out = String::new();
-    let _ = writeln!(out, "{title} {version}");
-    out.push('\n');
-    let _ = writeln!(out, "Available commands:");
+    let mut first_group = true;
 
     for (group_name, commands) in groups {
         if commands.is_empty() {
             continue;
         }
-        out.push('\n');
-        let _ = writeln!(out, " {group_name}");
+        if !first_group {
+            out.push('\n');
+        }
+        first_group = false;
+
+        if theme.is_enabled() {
+            let _ = writeln!(out, "{}", theme.heading(group_name));
+        } else {
+            let _ = writeln!(out, "{group_name}");
+        }
+
         for (name, desc) in *commands {
             let pad = max_cmd_width.saturating_sub(name.chars().count());
-            let _ = writeln!(out, "  {name}{}  {desc}", " ".repeat(pad));
+            if theme.is_enabled() {
+                let _ = writeln!(out, "  {}{}  {desc}", theme.command(name), " ".repeat(pad));
+            } else {
+                let _ = writeln!(out, "  {name}{}  {desc}", " ".repeat(pad));
+            }
         }
     }
 
     out
 }
 
+/// Renders a Symfony Console-style grouped command list.
+#[must_use]
+pub fn render_grouped_list(
+    title: &str,
+    version: &str,
+    groups: &[(&str, &[(&str, &str)])],
+) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{title} {version}");
+    out.push('\n');
+    let _ = writeln!(out, "Usage: veyrheim [OPTIONS] <command>");
+    out.push('\n');
+    out.push_str(&render_command_groups(groups));
+    out
+}
+
 /// Renders a Symfony Console-style grouped command list with Veyrheim brand styling when
 /// `theme.is_enabled()`, or delegates to [`render_grouped_list`] when color is disabled.
+#[must_use]
 pub fn render_grouped_list_styled(
     title: &str,
     version: &str,
@@ -302,13 +335,6 @@ pub fn render_grouped_list_styled(
         return render_grouped_list(title, version, groups);
     }
 
-    let max_cmd_width = groups
-        .iter()
-        .flat_map(|(_, cmds)| cmds.iter())
-        .map(|(name, _)| name.chars().count())
-        .max()
-        .unwrap_or(0);
-
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -318,20 +344,14 @@ pub fn render_grouped_list_styled(
         theme.muted(version)
     );
     out.push('\n');
-    let _ = writeln!(out, "{}", theme.heading("Available commands:"));
-
-    for (group_name, commands) in groups {
-        if commands.is_empty() {
-            continue;
-        }
-        out.push('\n');
-        let _ = writeln!(out, " {}", theme.accent(group_name));
-        for (name, desc) in *commands {
-            let pad = max_cmd_width.saturating_sub(name.chars().count());
-            let _ = writeln!(out, "  {}{}  {desc}", theme.command(name), " ".repeat(pad));
-        }
-    }
-
+    let _ = writeln!(
+        out,
+        "{} veyrheim [OPTIONS] {}",
+        theme.heading("Usage:"),
+        theme.path("<command>")
+    );
+    out.push('\n');
+    out.push_str(&render_command_groups_styled(groups, theme));
     out
 }
 
@@ -417,10 +437,12 @@ mod tests {
                 ("debug", &[("debug:router", "Display current routes")]),
             ],
         );
-        assert!(rendered.starts_with("Veyrheim CLI 0.1.0\n"));
-        assert!(rendered.contains(" make\n"));
+        assert!(
+            rendered.starts_with("Veyrheim CLI 0.1.0\n\nUsage: veyrheim [OPTIONS] <command>\n\n")
+        );
+        assert!(rendered.contains("\nmake\n"));
         assert!(rendered.contains("  make:resource  Generate a new API resource\n"));
-        assert!(rendered.contains(" debug\n"));
+        assert!(rendered.contains("\n\ndebug\n"));
         assert!(rendered.contains("  debug:router   Display current routes\n"));
     }
 
@@ -464,6 +486,7 @@ mod tests {
             Theme::plain(),
         );
         assert!(!list_plain.contains('\x1b'));
+        assert!(list_plain.contains("Usage: veyrheim [OPTIONS] <command>\n\nmake\n"));
 
         let list_styled = render_grouped_list_styled(
             "Veyrheim CLI",
@@ -472,6 +495,7 @@ mod tests {
             Theme::colored(),
         );
         assert!(list_styled.contains('\x1b'));
+        assert!(list_styled.contains("Usage:"));
         assert!(list_styled.contains("make:resource"));
     }
 }

@@ -306,7 +306,7 @@ fn every_listed_command_parses_in_clap() {
     let subcommand_names: std::collections::HashSet<&str> =
         cmd.get_subcommands().map(clap::Command::get_name).collect();
 
-    let mut checked = 0usize;
+    let mut listed_names = std::collections::HashSet::new();
     for line in listed.lines() {
         if let Some(rest) = line.strip_prefix("  ") {
             let Some(name) = rest.split_whitespace().next() else {
@@ -319,13 +319,22 @@ fn every_listed_command_parses_in_clap() {
                 subcommand_names.contains(name),
                 "command `{name}` listed in run_list() is not registered in Cli::command()"
             );
-            checked += 1;
+            assert!(
+                listed_names.insert(name),
+                "command `{name}` listed more than once in run_list()"
+            );
         }
     }
-    assert!(
-        checked >= 35,
-        "expected at least 35 listed commands, found {checked}"
-    );
+
+    for sub in &subcommand_names {
+        assert!(
+            listed_names.contains(sub),
+            "subcommand `{sub}` registered in Cli::command() is missing from run_list()"
+        );
+    }
+
+    assert_eq!(listed_names.len(), subcommand_names.len());
+    assert_eq!(listed_names.len(), 41);
 }
 
 #[tokio::test]
@@ -725,15 +734,93 @@ async fn cli_execute_db_and_migrations_end_to_end() {
 }
 
 #[tokio::test]
-async fn bare_veyrheim_non_interactive_renders_grouped_command_list() {
-    let cli = Cli::try_parse_from(["veyrheim", "--no-interaction"]).expect("parse bare cli");
-    assert!(cli.command.is_none());
-    let out = execute(cli).await.expect("execute bare cli");
-    assert!(out.contains("General"));
-    assert!(out.contains("Make (Code Generation)"));
-    assert!(out.contains("route:list"));
-    assert!(out.contains("make:resource"));
-    assert!(out.contains("migrations:migrate"));
+async fn bare_veyrheim_renders_grouped_command_list_with_and_without_no_interaction() {
+    let categories = [
+        "General",
+        "Lifecycle",
+        "Inspection & Debug",
+        "Make (Code Generation)",
+        "Database",
+        "Migrations",
+        "Codegen",
+    ];
+
+    for args in [
+        &["veyrheim", "--no-interaction", "--no-color"][..],
+        &["veyrheim", "--no-color"][..],
+        &["veyrheim", "--color", "always"][..],
+    ] {
+        let cli = Cli::try_parse_from(args).expect("parse bare cli");
+        assert!(cli.command.is_none());
+        let out = execute(cli).await.expect("execute bare cli");
+        for category in categories {
+            assert!(
+                out.contains(category),
+                "expected category `{category}` in bare output for {args:?}"
+            );
+        }
+        assert!(out.contains("route:list"));
+        assert!(out.contains("make:resource"));
+        assert!(out.contains("migrations:migrate"));
+        if args.contains(&"always") {
+            assert!(out.contains('\x1b'));
+        } else {
+            assert!(!out.contains('\x1b'));
+        }
+    }
+}
+
+#[test]
+fn root_help_renders_all_categories_and_subcommand_help_stays_scoped() {
+    let categories = [
+        "General",
+        "Lifecycle",
+        "Inspection & Debug",
+        "Make (Code Generation)",
+        "Database",
+        "Migrations",
+        "Codegen",
+    ];
+
+    let plain_help = Cli::command_with_help(veyrheim_cli::ColorMode::Never)
+        .render_help()
+        .to_string();
+    assert!(!plain_help.contains('\x1b'));
+    for category in categories {
+        assert!(
+            plain_help.contains(category),
+            "expected category `{category}` in plain --help"
+        );
+    }
+    assert!(plain_help.contains("make:resource"));
+    assert!(plain_help.contains("migrations:migrate"));
+    assert!(plain_help.contains("Options:"));
+
+    let colored_help = Cli::command_with_help(veyrheim_cli::ColorMode::Always)
+        .render_help()
+        .ansi()
+        .to_string();
+    assert!(colored_help.contains('\x1b'));
+    for category in categories {
+        assert!(
+            colored_help.contains(category),
+            "expected category `{category}` in colored --help"
+        );
+    }
+    assert!(colored_help.contains("make:resource"));
+    assert!(colored_help.contains("migrations:migrate"));
+    assert!(colored_help.contains("Options:"));
+
+    let sub_err = Cli::try_parse_from_styled(
+        ["veyrheim", "make:resource", "--help"],
+        veyrheim_cli::ColorMode::Never,
+    )
+    .unwrap_err();
+    assert_eq!(sub_err.kind(), clap::error::ErrorKind::DisplayHelp);
+    let sub_help = sub_err.to_string();
+    assert!(sub_help.contains("--fields"));
+    assert!(sub_help.contains("--orm"));
+    assert!(!sub_help.contains("Migrations"));
 }
 
 #[tokio::test]

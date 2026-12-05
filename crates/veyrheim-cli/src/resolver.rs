@@ -1,309 +1,332 @@
 //! Canonical command registry, Symfony Console-style abbreviation resolution, fuzzy typo
-//! suggestions, argv rewriting, and interactive command launcher.
+//! suggestions, and argv rewriting.
 
 use anyhow::{Result, bail};
 
-use crate::console::Console;
-use crate::project_index::ProjectIndex;
 use crate::prompt::{PromptCancelled, Prompter, SelectItem};
 use crate::theme::Theme;
+
+/// Canonical display category for a `veyrheim` CLI command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommandGroup {
+    /// General commands (`list`, `about`, `doctor`, `completions`).
+    General,
+    /// Project lifecycle commands (`new`, `serve`, `build`, `start`).
+    Lifecycle,
+    /// Application inspection, debugging, export, and cache commands.
+    Inspect,
+    /// Scaffolding and code-generation `make:*` commands.
+    Make,
+    /// Database management commands (`db:*`).
+    Database,
+    /// SQL migration commands (`migrations:*`).
+    Migrations,
+    /// Client code generation commands (`generate:*`).
+    Codegen,
+}
+
+impl CommandGroup {
+    /// All command groups in canonical display order.
+    pub const ALL: &'static [Self] = &[
+        Self::General,
+        Self::Lifecycle,
+        Self::Inspect,
+        Self::Make,
+        Self::Database,
+        Self::Migrations,
+        Self::Codegen,
+    ];
+
+    /// Returns the human-readable heading title for this command group.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Lifecycle => "Lifecycle",
+            Self::Inspect => "Inspection & Debug",
+            Self::Make => "Make (Code Generation)",
+            Self::Database => "Database",
+            Self::Migrations => "Migrations",
+            Self::Codegen => "Codegen",
+        }
+    }
+}
 
 /// Canonical metadata for a single `veyrheim` CLI command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandSpec {
     /// Canonical command name (for example `"make:resource"` or `"route:list"`).
     pub name: &'static str,
-    /// Display group heading used by `veyrheim list` and the interactive command launcher.
-    pub group: &'static str,
-    /// Concise single-line description shown in listings and pickers.
+    /// Display group used by `veyrheim`, `veyrheim list`, and `veyrheim --help`.
+    pub group: CommandGroup,
+    /// Concise single-line description shown in listings and help output.
     pub description: &'static str,
     /// Visible aliases accepted as exact matches alongside [`Self::name`].
     pub aliases: &'static [&'static str],
 }
-
-/// Ordered group headings for `veyrheim list`.
-const LIST_GROUP_ORDER: &[&str] = &[
-    "General",
-    "Lifecycle",
-    "Inspection & Debug",
-    "Make (Code Generation)",
-    "Database",
-    "Migrations",
-    "Codegen",
-];
-
-/// Group ordering and short tags for the interactive command palette (daily DX priority).
-const PALETTE_GROUP_ORDER: &[(&str, &str)] = &[
-    ("Make (Code Generation)", "make"),
-    ("Inspection & Debug", "inspect"),
-    ("Lifecycle", "lifecycle"),
-    ("Migrations", "migrations"),
-    ("Database", "database"),
-    ("General", "general"),
-    ("Codegen", "codegen"),
-];
 
 /// Single source of truth for all 41 `veyrheim` CLI commands across all 7 command groups.
 pub const COMMAND_SPECS: &[CommandSpec] = &[
     // General (4)
     CommandSpec {
         name: "list",
-        group: "General",
+        group: CommandGroup::General,
         description: "List all available commands",
         aliases: &[],
     },
     CommandSpec {
         name: "about",
-        group: "General",
+        group: CommandGroup::General,
         description: "Display application, project, and toolchain summary",
         aliases: &[],
     },
     CommandSpec {
         name: "doctor",
-        group: "General",
+        group: CommandGroup::General,
         description: "Run diagnostic checks on toolchain, app, and database",
         aliases: &["check"],
     },
     CommandSpec {
         name: "completions",
-        group: "General",
+        group: CommandGroup::General,
         description: "Generate shell completion scripts",
         aliases: &["completion"],
     },
     // Lifecycle (4)
     CommandSpec {
         name: "new",
-        group: "Lifecycle",
+        group: CommandGroup::Lifecycle,
         description: "Scaffold a new Veyrheim project",
         aliases: &[],
     },
     CommandSpec {
         name: "serve",
-        group: "Lifecycle",
+        group: CommandGroup::Lifecycle,
         description: "Run the development server with hot reload",
         aliases: &["dev"],
     },
     CommandSpec {
         name: "build",
-        group: "Lifecycle",
+        group: CommandGroup::Lifecycle,
         description: "Build the application binary",
         aliases: &[],
     },
     CommandSpec {
         name: "start",
-        group: "Lifecycle",
+        group: CommandGroup::Lifecycle,
         description: "Run the compiled production binary",
         aliases: &[],
     },
     // Inspection & Debug (8)
     CommandSpec {
         name: "route:list",
-        group: "Inspection & Debug",
+        group: CommandGroup::Inspect,
         description: "List all mounted HTTP routes",
         aliases: &["route-list", "debug:router", "debug-router"],
     },
     CommandSpec {
         name: "route:match",
-        group: "Inspection & Debug",
+        group: CommandGroup::Inspect,
         description: "Match an HTTP method and path against routes",
         aliases: &["route-match", "router:match", "router-match"],
     },
     CommandSpec {
         name: "debug:resource",
-        group: "Inspection & Debug",
+        group: CommandGroup::Inspect,
         description: "Inspect registered API resources",
         aliases: &["debug-resource"],
     },
     CommandSpec {
         name: "debug:security",
-        group: "Inspection & Debug",
+        group: CommandGroup::Inspect,
         description: "Inspect authenticator, voters, and security rules",
         aliases: &["debug-security"],
     },
     CommandSpec {
         name: "debug:state",
-        group: "Inspection & Debug",
+        group: CommandGroup::Inspect,
         description: "Inspect container state, hooks, and handler bindings",
         aliases: &["debug-state", "debug:container", "debug-container"],
     },
     CommandSpec {
         name: "openapi:export",
-        group: "Inspection & Debug",
+        group: CommandGroup::Inspect,
         description: "Export the OpenAPI 3.1 JSON specification",
         aliases: &["openapi-export", "api:openapi:export"],
     },
     CommandSpec {
         name: "hydra:export",
-        group: "Inspection & Debug",
+        group: CommandGroup::Inspect,
         description: "Export the Hydra ApiDocumentation JSON-LD document",
         aliases: &["hydra-export", "api:hydra:export"],
     },
     CommandSpec {
         name: "cache:purge",
-        group: "Inspection & Debug",
+        group: CommandGroup::Inspect,
         description: "Purge HTTP cache entries by IRI",
         aliases: &["cache-purge", "cache:clear", "cache-clear"],
     },
     // Make (Code Generation) (13)
     CommandSpec {
         name: "make:resource",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate a resource contract, provider, and processor",
         aliases: &["make-resource"],
     },
     CommandSpec {
         name: "make:entity",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate a SeaORM entity",
         aliases: &["make-entity"],
     },
     CommandSpec {
         name: "make:mapper",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate entity-to-resource and filterable column mappers",
         aliases: &["make-mapper"],
     },
     CommandSpec {
         name: "make:provider",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate a state provider skeleton",
         aliases: &["make-provider"],
     },
     CommandSpec {
         name: "make:processor",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate a state processor skeleton",
         aliases: &["make-processor"],
     },
     CommandSpec {
         name: "make:dto",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate a request or response DTO",
         aliases: &["make-dto"],
     },
     CommandSpec {
         name: "make:voter",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate a SecurityVoter skeleton",
         aliases: &["make-voter"],
     },
     CommandSpec {
         name: "make:authenticator",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate an Authenticator skeleton",
         aliases: &["make-authenticator"],
     },
     CommandSpec {
         name: "make:hook",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate a LifecycleHook skeleton",
         aliases: &["make-hook"],
     },
     CommandSpec {
         name: "make:filter",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate a custom Filter skeleton",
         aliases: &["make-filter"],
     },
     CommandSpec {
         name: "make:test",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate an integration test skeleton",
         aliases: &["make-test"],
     },
     CommandSpec {
         name: "make:seeder",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate a SQL or Rust database seeder",
         aliases: &["make-seeder"],
     },
     CommandSpec {
         name: "make:migration",
-        group: "Make (Code Generation)",
+        group: CommandGroup::Make,
         description: "Generate a new SQL migration file",
         aliases: &["make-migration"],
     },
     // Database (5)
     CommandSpec {
         name: "db:create",
-        group: "Database",
+        group: CommandGroup::Database,
         description: "Create the configured database",
         aliases: &["db-create"],
     },
     CommandSpec {
         name: "db:drop",
-        group: "Database",
+        group: CommandGroup::Database,
         description: "Drop the configured database",
         aliases: &["db-drop"],
     },
     CommandSpec {
         name: "db:query",
-        group: "Database",
+        group: CommandGroup::Database,
         description: "Execute an ad-hoc SQL query",
         aliases: &["db-query"],
     },
     CommandSpec {
         name: "db:seed",
-        group: "Database",
+        group: CommandGroup::Database,
         description: "Run database seeders",
         aliases: &["db-seed"],
     },
     CommandSpec {
         name: "db:schema:validate",
-        group: "Database",
+        group: CommandGroup::Database,
         description: "Validate database schema against SeaORM entities",
         aliases: &["db-schema-validate", "schema:validate"],
     },
     // Migrations (6)
     CommandSpec {
         name: "migrations:generate",
-        group: "Migrations",
+        group: CommandGroup::Migrations,
         description: "Generate a new SQL migration file",
         aliases: &["migrations-generate", "migration:generate"],
     },
     CommandSpec {
         name: "migrations:diff",
-        group: "Migrations",
+        group: CommandGroup::Migrations,
         description: "Generate a migration from SeaORM entity schema diff",
         aliases: &["migrations-diff", "migration:diff"],
     },
     CommandSpec {
         name: "migrations:migrate",
-        group: "Migrations",
+        group: CommandGroup::Migrations,
         description: "Apply pending database migrations",
         aliases: &["migrations-migrate", "migration:up"],
     },
     CommandSpec {
         name: "migrations:rollback",
-        group: "Migrations",
+        group: CommandGroup::Migrations,
         description: "Roll back applied database migrations",
         aliases: &["migrations-rollback", "migration:down"],
     },
     CommandSpec {
         name: "migrations:status",
-        group: "Migrations",
+        group: CommandGroup::Migrations,
         description: "Show applied and pending migrations",
         aliases: &["migrations-status", "migration:status"],
     },
     CommandSpec {
         name: "migrations:fresh",
-        group: "Migrations",
+        group: CommandGroup::Migrations,
         description: "Drop all tables and re-apply all migrations",
         aliases: &["migrations-fresh", "migration:fresh"],
     },
     // Codegen (1)
     CommandSpec {
         name: "generate:ts",
-        group: "Codegen",
+        group: CommandGroup::Codegen,
         description: "Generate TypeScript types and Hydra client from OpenAPI",
         aliases: &["generate-ts"],
     },
 ];
 
-/// Returns all commands grouped in canonical display order for `veyrheim list`.
+/// Returns all commands grouped in canonical display order for `veyrheim`, `veyrheim list`, and
+/// `veyrheim --help`.
 #[must_use]
 pub fn grouped_commands() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
-    LIST_GROUP_ORDER
+    CommandGroup::ALL
         .iter()
         .map(|&group| {
             let entries = COMMAND_SPECS
@@ -311,7 +334,7 @@ pub fn grouped_commands() -> Vec<(&'static str, Vec<(&'static str, &'static str)
                 .filter(|spec| spec.group == group)
                 .map(|spec| (spec.name, spec.description))
                 .collect();
-            (group, entries)
+            (group.title(), entries)
         })
         .collect()
 }
@@ -559,78 +582,6 @@ fn find_command_token_index(args: &[String]) -> Option<usize> {
         }
     }
     None
-}
-
-/// Launches the interactive command palette for bare `veyrheim` invocations on a TTY.
-///
-/// Renders the Veyrheim CLI banner with a concise project summary and prompts the user to select
-/// a command (or exit). Returns `Ok(None)` when `"exit"` is selected.
-///
-/// # Errors
-///
-/// Returns an error if the prompt fails or is cancelled ([`PromptCancelled`]).
-pub fn prompt_command_palette(
-    prompter: &mut dyn Prompter,
-    index: &ProjectIndex,
-    theme: Theme,
-) -> Result<Option<String>> {
-    let subtitle = format_project_subtitle(index);
-    let banner = Console::new(theme, true).render_banner(Some(&subtitle));
-    prompter.print_block(&banner);
-
-    let mut items = Vec::with_capacity(COMMAND_SPECS.len() + 1);
-    for &(group, tag) in PALETTE_GROUP_ORDER {
-        for spec in COMMAND_SPECS.iter().filter(|s| s.group == group) {
-            items.push(SelectItem::new(
-                spec.name,
-                format!("[{tag}] {}", spec.description),
-            ));
-        }
-    }
-    items.push(SelectItem::labeled(
-        "exit",
-        "Exit",
-        Some("Close interactive launcher".to_owned()),
-    ));
-
-    let picked = prompter.select_items("Select a command (type to filter)", &items, 0)?;
-    let chosen = &items[picked].value;
-    if chosen == "exit" {
-        Ok(None)
-    } else {
-        Ok(Some(chosen.clone()))
-    }
-}
-
-fn format_project_subtitle(index: &ProjectIndex) -> String {
-    let Some(pkg) = index.package_name.as_deref() else {
-        if index.project_root.is_some() {
-            let count = index.resources.len();
-            let res_label = if count == 1 {
-                "1 resource".to_owned()
-            } else {
-                format!("{count} resources")
-            };
-            return if index.has_orm {
-                format!("Workspace project · {res_label} · ORM")
-            } else {
-                format!("Workspace project · {res_label}")
-            };
-        }
-        return "No Cargo project in current directory".to_owned();
-    };
-
-    let count = index.resources.len();
-    let res_label = if count == 1 {
-        "1 resource".to_owned()
-    } else {
-        format!("{count} resources")
-    };
-    if index.has_orm {
-        format!("Project: {pkg} · {res_label} · ORM")
-    } else {
-        format!("Project: {pkg} · {res_label}")
-    }
 }
 
 fn is_subsequence(needle: &str, haystack: &str) -> bool {
@@ -927,28 +878,5 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.downcast_ref::<PromptCancelled>().is_some());
-    }
-
-    #[test]
-    fn command_palette_returns_selected_command_or_none_on_exit() {
-        let index = ProjectIndex {
-            package_name: Some("bookstore".to_owned()),
-            has_orm: true,
-            ..ProjectIndex::default()
-        };
-
-        let mut out = Vec::new();
-        let mut prompter = IoPrompter::new(Cursor::new("1\n"), &mut out, true);
-        let chosen = prompt_command_palette(&mut prompter, &index, Theme::plain()).unwrap();
-        assert_eq!(chosen.as_deref(), Some("make:resource"));
-        let printed = String::from_utf8(out).unwrap();
-        assert!(printed.contains("Project: bookstore · 0 resources · ORM"));
-
-        // Selecting the last item ("Exit") returns Ok(None).
-        let exit_idx = format!("{}\n", COMMAND_SPECS.len() + 1);
-        let mut out2 = Vec::new();
-        let mut prompter2 = IoPrompter::new(Cursor::new(exit_idx), &mut out2, true);
-        let exited = prompt_command_palette(&mut prompter2, &index, Theme::plain()).unwrap();
-        assert_eq!(exited, None);
     }
 }

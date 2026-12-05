@@ -55,8 +55,7 @@ use crate::naming::{to_kebab_case, to_pascal_case, to_snake_case};
 use crate::output::OutputFormat;
 use crate::project::ProjectContext;
 use crate::project_index::ProjectIndex;
-use crate::prompt::{Prompter, SelectItem, TerminalPrompter, TextPrompt};
-use crate::resolver;
+use crate::prompt::{Prompter, SelectItem, TerminalPrompter};
 use crate::scaffold_project::{create_project_for_spec, resolve_new_project_interactive};
 use crate::scaffold_resource::{ResourceResolution, plan_new_resource, resolve_resource_wizard};
 use crate::theme::{ColorMode, Theme};
@@ -83,9 +82,61 @@ pub struct Cli {
     #[arg(short = 'y', long, global = true)]
     pub yes: bool,
 
-    /// Subcommand to execute (launches the interactive command palette when omitted on a TTY).
+    /// Subcommand to execute (prints the categorized command list when omitted).
     #[command(subcommand)]
     pub command: Option<Command>,
+}
+
+impl Cli {
+    /// Builds the root [`clap::Command`] with categorized `--help` output styled for `color_mode`.
+    #[must_use]
+    pub fn command_with_help(color_mode: ColorMode) -> clap::Command {
+        let clap_color = match color_mode {
+            ColorMode::Auto => clap::ColorChoice::Auto,
+            ColorMode::Always => clap::ColorChoice::Always,
+            ColorMode::Never => clap::ColorChoice::Never,
+        };
+        let theme = Theme::detect(color_mode);
+        let categories = crate::inspect_cmds::render_command_categories_styled(theme)
+            .trim_end()
+            .to_owned();
+        let template = format!(
+            "{{about-with-newline}}\n{{usage-heading}} {{usage}}{{after-help}}\n\n{}\n{{options}}",
+            theme.heading("Options:")
+        );
+        Self::command()
+            .color(clap_color)
+            .after_help(categories)
+            .help_template(template)
+    }
+
+    /// Parses CLI arguments using the categorized root `--help` template, exiting on error or help.
+    #[must_use]
+    pub fn parse_from_styled<I, T>(args: I, color_mode: ColorMode) -> Self
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        match Self::try_parse_from_styled(args, color_mode) {
+            Ok(cli) => cli,
+            Err(err) => err.exit(),
+        }
+    }
+
+    /// Attempts to parse CLI arguments using the categorized root `--help` template.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`clap::Error`] when argument parsing fails or when `--help` / `--version` is
+    /// requested.
+    pub fn try_parse_from_styled<I, T>(args: I, color_mode: ColorMode) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let matches = Self::command_with_help(color_mode).try_get_matches_from(args)?;
+        <Self as clap::FromArgMatches>::from_arg_matches(&matches)
+    }
 }
 
 /// Shared flags for commands that introspect a Veyrheim application.
@@ -1092,7 +1143,6 @@ pub enum CodegenCommand {
 #[derive(Debug, Clone, Copy)]
 struct ExecContext {
     no_interaction: bool,
-    color_mode: ColorMode,
     theme: Theme,
     stderr_theme: Theme,
     interactive: bool,
@@ -1113,7 +1163,6 @@ impl ExecContext {
             && std::io::stdout().is_terminal();
         Self {
             no_interaction: cli.no_interaction,
-            color_mode,
             theme,
             stderr_theme,
             interactive,
@@ -1127,26 +1176,6 @@ impl ExecContext {
 
     fn prompter(self) -> TerminalPrompter {
         TerminalPrompter::detect_with_theme(self.no_interaction, self.stderr_theme)
-    }
-
-    fn push_global_flags(self, argv: &mut Vec<String>) {
-        if self.no_interaction {
-            argv.push("--no-interaction".to_owned());
-        }
-        match self.color_mode {
-            ColorMode::Auto => {}
-            ColorMode::Always => {
-                argv.push("--color".to_owned());
-                argv.push("always".to_owned());
-            }
-            ColorMode::Never => {
-                argv.push("--color".to_owned());
-                argv.push("never".to_owned());
-            }
-        }
-        if self.yes {
-            argv.push("--yes".to_owned());
-        }
     }
 }
 
@@ -1163,7 +1192,7 @@ pub async fn execute(cli: Cli) -> Result<String> {
 async fn execute_inner(cli: Cli) -> Result<String> {
     let ctx = ExecContext::from_cli(&cli);
     let Some(command) = cli.command else {
-        return Box::pin(dispatch_bare_invocation(ctx)).await;
+        return Ok(run_list_styled(ctx.theme));
     };
     match command {
         Command::General(cmd) => Box::pin(dispatch_general(*cmd, ctx)).await,
@@ -1174,54 +1203,6 @@ async fn execute_inner(cli: Cli) -> Result<String> {
         Command::Migrations(cmd) => Box::pin(dispatch_migrations(*cmd, ctx)).await,
         Command::Codegen(cmd) => Box::pin(dispatch_codegen(*cmd, ctx)).await,
     }
-}
-
-async fn dispatch_bare_invocation(ctx: ExecContext) -> Result<String> {
-    if !ctx.interactive {
-        return Ok(run_list_styled(ctx.theme));
-    }
-
-    let index = ProjectIndex::discover_cwd();
-    let mut prompter = ctx.prompter();
-    let Some(chosen) = resolver::prompt_command_palette(&mut prompter, &index, ctx.theme)? else {
-        return Ok(String::new());
-    };
-
-    let mut argv = vec!["veyrheim".to_owned()];
-    ctx.push_global_flags(&mut argv);
-    argv.push(chosen.clone());
-
-    match chosen.as_str() {
-        "route:match" => {
-            let methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
-            let method_idx = prompter.select("HTTP method", &methods, 0)?;
-            argv.push(methods[method_idx].to_owned());
-            let path = prompter.text_with_options(
-                TextPrompt::new("Request path")
-                    .placeholder("/api/books/1")
-                    .suggestions(&index.route_paths),
-            )?;
-            argv.push(path);
-        }
-        "cache:purge" => {
-            let iri = prompter.text_with_options(
-                TextPrompt::new("IRI to purge")
-                    .placeholder("/api/books/1")
-                    .suggestions(&index.route_paths),
-            )?;
-            argv.push(iri);
-        }
-        "db:query" => {
-            let sql = prompter.text_with_options(
-                TextPrompt::new("SQL query").placeholder("SELECT * FROM books LIMIT 10"),
-            )?;
-            argv.push(sql);
-        }
-        _ => {}
-    }
-
-    let sub_cli = Cli::try_parse_from(argv)?;
-    Box::pin(execute(sub_cli)).await
 }
 
 async fn dispatch_general(cmd: GeneralCommand, ctx: ExecContext) -> Result<String> {

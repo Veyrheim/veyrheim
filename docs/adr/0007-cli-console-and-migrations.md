@@ -31,7 +31,7 @@ Four constraints guide the design of `veyrheim-cli` and its framework hooks:
 
 ### 2. Colon-namespaced command taxonomy, abbreviations, styling, and dynamic completions
 
-`COMMAND_SPECS` in `crates/veyrheim-cli/src/resolver.rs` is the single registry for all 41 commands across 7 groups, shared by `Cli` and `Command` in `crates/veyrheim-cli/src/cli.rs`, `run_list_styled()` in `crates/veyrheim-cli/src/inspect_cmds.rs`, and the interactive command launcher:
+`COMMAND_SPECS` and `CommandGroup` in `crates/veyrheim-cli/src/resolver.rs` form the single registry for all 41 commands across 7 groups, shared by `Cli` and `Command` in `crates/veyrheim-cli/src/cli.rs`, `run_list_styled()` in `crates/veyrheim-cli/src/inspect_cmds.rs`, and the categorized `veyrheim --help` output:
 
 - General (4): `list`, `about`, `doctor`, `completions`.
 - Lifecycle (4): `new`, `serve`, `build`, `start`.
@@ -44,7 +44,7 @@ Four constraints guide the design of `veyrheim-cli` and its framework hooks:
 Command parsing, resolution, and rendering follow five shared rules:
 
 - Every colon-namespaced command defines a kebab-case alias (such as `route-list`, `make-resource`, `db-schema-validate`, `migrations-migrate`, and `generate-ts`). Additional aliases support common short names and alternate namespaces (`dev`, `check`, `completion`, `debug:router`, `router:match`, `debug:container`, `api:openapi:export`, `api:hydra:export`, `cache:clear`, `schema:validate`, `migration:generate`, `migration:diff`, `migration:up`, `migration:down`, `migration:status`, and `migration:fresh`).
-- Before `Cli::parse_from()`, `resolver::rewrite_argv()` resolves unambiguous Symfony-style colon-segment and prefix abbreviations (`r:l` to `route:list`, `ma:r` to `make:resource`, `db:s:v` to `db:schema:validate`), disambiguates ambiguous prefixes, and suggests close typos via Levenshtein and subsequence scoring. Running bare `veyrheim` on a TTY launches `resolver::prompt_command_palette()` with project metadata; piped or `--no-interaction` invocations print the grouped command list.
+- Before `Cli::parse_from_styled()`, `resolver::rewrite_argv()` resolves unambiguous Symfony-style colon-segment and prefix abbreviations (`r:l` to `route:list`, `ma:r` to `make:resource`, `db:s:v` to `db:schema:validate`), disambiguates ambiguous prefixes, and suggests close typos via Levenshtein and subsequence scoring. Running bare `veyrheim`, `veyrheim list`, or `veyrheim --help` prints the categorized command list from `COMMAND_SPECS`.
 - Global flags cover interactivity (`-n`/`--no-interaction`), ANSI styling (`--color auto|always|never` and `--no-color`, honoring `NO_COLOR`, `CLICOLOR`, and `CLICOLOR_FORCE`), and write confirmation (`-y`/`--yes` to auto-accept file edit previews without disabling interactive prompts).
 - `theme.rs` and `console.rs` apply the Veyrheim brand palette (`brand/tokens.json`), `comfy-table` styled tables, unified diffs, error chains, SQL highlighting, and stderr spinners (`indicatif`). Structured `--format json` output and `--no-color` runs emit zero ANSI escape sequences.
 - `main.rs` invokes `clap_complete::CompleteEnv::with_factory(Cli::command).complete()` as its first statement. `veyrheim completions <shell>` emits dynamic `COMPLETE=<shell>` registration by default, `--static` emits an offline script, and `--install` idempotently appends the registration snippet to the shell RC file. Dynamic value completers in `crates/veyrheim-cli/src/completions.rs` read `ProjectIndex` to complete live resource names, entity names, and route paths without compiling.

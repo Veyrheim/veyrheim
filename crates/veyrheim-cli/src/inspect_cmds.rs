@@ -15,9 +15,22 @@ use veyrheim_core::{
 
 use crate::console::Console;
 use crate::inspect::InspectResult;
-use crate::output::{KeyValueSection, OutputFormat, Table, render_grouped_list_styled};
+use crate::output::{
+    KeyValueSection, OutputFormat, Table, render_command_groups_styled, render_grouped_list_styled,
+};
 use crate::project::{ProjectContext, ToolchainInfo};
 use crate::theme::Theme;
+
+/// Renders all `veyrheim` CLI commands grouped by category with `theme`.
+#[must_use]
+pub fn render_command_categories_styled(theme: Theme) -> String {
+    let groups = crate::resolver::grouped_commands();
+    let group_slices: Vec<(&str, &[(&str, &str)])> = groups
+        .iter()
+        .map(|(name, cmds)| (*name, cmds.as_slice()))
+        .collect();
+    render_command_groups_styled(&group_slices, theme)
+}
 
 /// Renders a grouped listing of all `veyrheim` CLI commands (plain text).
 #[must_use]
@@ -37,7 +50,7 @@ pub fn run_list_styled(theme: Theme) -> String {
     if theme.is_enabled() {
         out.push('\n');
         out.push_str(&Console::new(theme, false).render_tip(
-            "use abbreviations like veyrheim r:l or veyrheim ma:r, or run veyrheim with no args for the interactive launcher",
+            "use abbreviations like veyrheim r:l or veyrheim ma:r, or run veyrheim <command> --help for details",
         ));
     }
     out
