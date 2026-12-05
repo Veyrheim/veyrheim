@@ -6,22 +6,8 @@
 //! 1. **JSON-LD + Hydra is the sole wire format.**
 //! 2. **API resources are pure contracts** — never persistence entities, with zero mapping
 //!    attributes.
-//! 3. **Explicit per-operation data access** via typed state providers (`ItemProvider`,
-//!    `CollectionProvider`) and state processors (`Processor`).
-//!
-//! # Crate re-exports
-//!
-//! This facade crate re-exports the core crates unconditionally and optional integration crates
-//! behind Cargo feature flags:
-//!
-//! - `axum` *(default)* — Axum HTTP transport and `App` builder (`veyrheim-axum`).
-//! - `openapi` *(default)* — OpenAPI 3.1 schema generation (`veyrheim-openapi`).
-//! - `swagger-ui`, `redoc`, `scalar` — interactive documentation UIs.
-//! - `seaorm` — SeaORM provider/processor helpers (`veyrheim-seaorm`).
-//! - `mercure` — Mercure real-time updates decorator (`veyrheim-mercure`).
-//! - `cache` — HTTP caching and IRI invalidation (`veyrheim-cache`).
-//! - `auto-discovery` — optional `inventory`-based resource registration.
-//! - `test-utils` — test client, JSON-LD/Hydra assertions, and in-memory fakes (`veyrheim-test`).
+//! 3. **Explicit per-operation data access** via typed state providers ([`ItemProvider`],
+//!    [`CollectionProvider`]) and state processors ([`Processor`]).
 //!
 //! # Examples
 //!
@@ -35,6 +21,13 @@ pub use veyrheim_core as core;
 pub use veyrheim_jsonld as jsonld;
 /// Procedural macros (`#[derive(ApiResource)]`, etc.).
 pub use veyrheim_macros as macros;
+
+pub use veyrheim_core::{
+    ApiError, ApiResource, CollectionContext, CollectionProvider, ConstraintViolation, ItemContext,
+    ItemProvider, Page, PageMode, PaginationConfig, PaginationInput, PatchField, Principal,
+    ProcessContext, Processor, ResourceMetadata, SingleId, StateRegistry, StatusCode,
+};
+pub use veyrheim_macros::ApiResource;
 
 /// Axum HTTP transport and `App` builder.
 #[cfg(feature = "axum")]

@@ -21,6 +21,10 @@ veyrheim-mercure = { workspace = true, optional = true }
 veyrheim-cache = { workspace = true, optional = true }
 veyrheim-test = { workspace = true, optional = true }
 
+[dev-dependencies]
+serde_json.workspace = true
+trybuild.workspace = true
+
 [features]
 default = ["axum", "openapi"]
 # Enables the Axum HTTP layer and `App` builder.

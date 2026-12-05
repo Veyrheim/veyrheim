@@ -1,0 +1,77 @@
+error: `#[derive(ApiResource)]` requires one field marked with `#[api(identifier)]`
+ --> tests/ui/fail_missing_identifier.rs:8:12
+  |
+8 | pub struct Book {
+  |            ^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_missing_identifier.rs:15:35
+   |
+15 |     async fn provide(&self, _ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
+   |                                   ^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_missing_identifier.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_missing_identifier.rs:15:58
+   |
+15 |     async fn provide(&self, _ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
+   |                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_missing_identifier.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+ --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+  |
+  |         ctx: &ItemContext<R, V>,
+  |              ^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `ApiResource` is not implemented for `Book`
+ --> tests/ui/fail_missing_identifier.rs:8:1
+  |
+8 | pub struct Book {
+  | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+ --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+  |
+  |     ) -> impl Future<Output = Result<Option<R>, ApiError>> + Send;
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `ApiResource` is not implemented for `Book`
+ --> tests/ui/fail_missing_identifier.rs:8:1
+  |
+8 | pub struct Book {
+  | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_missing_identifier.rs:14:6
+   |
+14 | impl ItemProvider<Book> for BookItemProvider {
+   |      ^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_missing_identifier.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_missing_identifier.rs:15:36
+   |
+15 |     async fn provide(&self, _ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
+   |                                    ^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_missing_identifier.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^

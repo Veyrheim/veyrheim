@@ -1,0 +1,77 @@
+error: operation `patch` requires a `processor = <Type>` declaration
+ --> tests/ui/fail_patch_missing_processor.rs:6:16
+  |
+6 |     operations(patch(provider = BookItemProvider)),
+  |                ^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_patch_missing_processor.rs:17:35
+   |
+17 |     async fn provide(&self, _ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
+   |                                   ^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_patch_missing_processor.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_patch_missing_processor.rs:17:58
+   |
+17 |     async fn provide(&self, _ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
+   |                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_patch_missing_processor.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+ --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+  |
+  |         ctx: &ItemContext<R, V>,
+  |              ^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `ApiResource` is not implemented for `Book`
+ --> tests/ui/fail_patch_missing_processor.rs:8:1
+  |
+8 | pub struct Book {
+  | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+ --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+  |
+  |     ) -> impl Future<Output = Result<Option<R>, ApiError>> + Send;
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `ApiResource` is not implemented for `Book`
+ --> tests/ui/fail_patch_missing_processor.rs:8:1
+  |
+8 | pub struct Book {
+  | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_patch_missing_processor.rs:16:6
+   |
+16 | impl ItemProvider<Book> for BookItemProvider {
+   |      ^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_patch_missing_processor.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_patch_missing_processor.rs:17:36
+   |
+17 |     async fn provide(&self, _ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
+   |                                    ^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_patch_missing_processor.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^

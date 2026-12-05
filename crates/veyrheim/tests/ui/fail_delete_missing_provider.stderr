@@ -1,0 +1,77 @@
+error: operation `delete` requires a `provider = <Type>` declaration to load the current resource
+ --> tests/ui/fail_delete_missing_provider.rs:6:16
+  |
+6 |     operations(delete(processor = DeleteBookProcessor)),
+  |                ^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_delete_missing_provider.rs:18:15
+   |
+18 |         _ctx: &ProcessContext<Book>,
+   |               ^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_delete_missing_provider.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_delete_missing_provider.rs:19:10
+   |
+19 |     ) -> Result<Option<Book>, ApiError> {
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_delete_missing_provider.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+ --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+  |
+  |         ctx: &ProcessContext<R, V>,
+  |              ^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `ApiResource` is not implemented for `Book`
+ --> tests/ui/fail_delete_missing_provider.rs:8:1
+  |
+8 | pub struct Book {
+  | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+ --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+  |
+  |     ) -> impl Future<Output = Result<Option<Output>, ApiError>> + Send;
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `ApiResource` is not implemented for `Book`
+ --> tests/ui/fail_delete_missing_provider.rs:8:1
+  |
+8 | pub struct Book {
+  | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_delete_missing_provider.rs:14:6
+   |
+14 | impl Processor<Book> for DeleteBookProcessor {
+   |      ^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_delete_missing_provider.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `Book: ApiResource` is not satisfied
+  --> tests/ui/fail_delete_missing_provider.rs:18:16
+   |
+18 |         _ctx: &ProcessContext<Book>,
+   |                ^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ApiResource` is not implemented for `Book`
+  --> tests/ui/fail_delete_missing_provider.rs:8:1
+   |
+ 8 | pub struct Book {
+   | ^^^^^^^^^^^^^^^

@@ -1,0 +1,5 @@
+error: operation `get_collection` requires a `provider = <Type>` declaration
+ --> tests/ui/fail_get_collection_missing_provider.rs:6:16
+  |
+6 |     operations(get_collection()),
+  |                ^^^^^^^^^^^^^^

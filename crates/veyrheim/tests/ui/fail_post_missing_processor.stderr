@@ -1,0 +1,5 @@
+error: operation `post` requires a `processor = <Type>` declaration
+ --> tests/ui/fail_post_missing_processor.rs:6:16
+  |
+6 |     operations(post()),
+  |                ^^^^

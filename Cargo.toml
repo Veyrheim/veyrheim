@@ -54,3 +54,11 @@ veyrheim-test = { path = "crates/veyrheim-test", version = "0.1.0" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
+
+# Proc-macro tooling
+syn = { version = "3.0.10", features = ["full", "extra-traits"] }
+quote = "1.0.47"
+proc-macro2 = "1.0.107"
+
+# Testing
+trybuild = "1.0.126"
