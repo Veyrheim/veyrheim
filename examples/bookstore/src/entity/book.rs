@@ -3,13 +3,13 @@
 use rust_decimal::Decimal;
 use sea_orm::entity::prelude::*;
 
-/// Database row model for a book.
+/// Database row model for a book using a time-ordered UUID v7 primary key.
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "books")]
 pub struct Model {
-    /// Auto-incrementing primary key.
-    #[sea_orm(primary_key)]
-    pub id: i32,
+    /// Time-ordered UUID v7 primary key generated in the write processor.
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
     /// Book title.
     pub title: String,
     /// Book price in store currency.

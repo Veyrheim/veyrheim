@@ -8,18 +8,18 @@ expression: collection
   "@type": "hydra:Collection",
   "hydra:member": [
     {
-      "@id": "/books/1",
+      "@id": "/books/[uuid-v7]",
       "@type": "https://schema.org/Book",
-      "id": 1,
+      "id": "[uuid-v7]",
       "price": "19.99",
       "published_year": 1965,
       "summary": "Desert planet epic",
       "title": "Dune"
     },
     {
-      "@id": "/books/2",
+      "@id": "/books/[uuid-v7]",
       "@type": "https://schema.org/Book",
-      "id": 2,
+      "id": "[uuid-v7]",
       "price": "15.5",
       "published_year": 1951,
       "summary": null,

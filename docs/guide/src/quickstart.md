@@ -10,7 +10,7 @@ object-mapper attributes on a resource:
 
 ```rust,ignore
 use rust_decimal::Decimal;
-use veyrheim::ApiResource;
+use veyrheim::{ApiResource, Uuid};
 
 #[derive(ApiResource, Default, Clone, Debug)]
 #[api(
@@ -28,7 +28,7 @@ use veyrheim::ApiResource;
 )]
 pub struct Book {
     #[api(read, identifier)]
-    pub id: i32,
+    pub id: Uuid,
     #[api(read, write, iri = "https://schema.org/name")]
     pub title: String,
     #[api(read, write)]
@@ -97,14 +97,16 @@ let router = veyrheim::App::new()
 If any operation references an unregistered provider or processor, `App::build()` fails
 immediately with a complete list of every missing binding.
 
-## 4. Run the Bookstore Example
+## 4. Run the Bookstore Dev Server in Your Browser
 
 ```bash
-make run-bookstore
+make dev
 ```
 
-Then try:
+This starts the seeded Bookstore API (pre-populated with sample books using UUID v7 primary keys)
+and opens Swagger UI in your browser automatically:
 - `GET http://127.0.0.1:3000/docs` — Swagger UI
 - `GET http://127.0.0.1:3000/docs.json` — OpenAPI 3.1 document
+- `GET http://127.0.0.1:3000/books` — JSON-LD / Hydra collection
 - `POST http://127.0.0.1:3000/books` with `Content-Type: application/ld+json`
-- `PATCH http://127.0.0.1:3000/books/1` with `Content-Type: application/merge-patch+json`
+- `PATCH http://127.0.0.1:3000/books/{id}` with `Content-Type: application/merge-patch+json`

@@ -3,6 +3,7 @@
 use rust_decimal::Decimal;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, QueryOrder};
+use uuid::Uuid;
 use veyrheim::seaorm::{SeaOrmResultExt, paginate};
 use veyrheim::{
     ApiError, ApiResource, CollectionContext, CollectionProvider, ItemContext, ItemProvider, Page,
@@ -31,9 +32,9 @@ use crate::entity;
     ),
 )]
 pub struct Book {
-    /// Canonical numeric book identifier.
+    /// Canonical time-ordered UUID v7 book identifier.
     #[api(read, identifier)]
-    pub id: i32,
+    pub id: Uuid,
 
     /// Book title.
     #[api(read, write, iri = "https://schema.org/name")]
@@ -62,7 +63,7 @@ fn to_book(model: entity::book::Model) -> Book {
     }
 }
 
-/// Loads a single [`Book`] by identifier from SeaORM.
+/// Loads a single [`Book`] by UUID v7 identifier from SeaORM.
 pub struct BookItemProvider {
     db: DatabaseConnection,
 }
@@ -84,7 +85,7 @@ impl ItemProvider<Book> for BookItemProvider {
     }
 }
 
-/// Loads a paginated collection of [`Book`] resources from SeaORM.
+/// Loads a paginated collection of [`Book`] resources from SeaORM ordered by UUID v7 creation time.
 pub struct BookCollectionProvider {
     db: DatabaseConnection,
 }
@@ -103,7 +104,7 @@ impl CollectionProvider<Book> for BookCollectionProvider {
     }
 }
 
-/// Persists a newly created [`Book`] via SeaORM.
+/// Persists a newly created [`Book`] via SeaORM, generating a fresh UUID v7 primary key.
 pub struct CreateBookProcessor {
     db: DatabaseConnection,
 }
@@ -122,11 +123,11 @@ impl Processor<Book> for CreateBookProcessor {
         _ctx: &ProcessContext<Book>,
     ) -> Result<Option<Book>, ApiError> {
         let saved = entity::book::ActiveModel {
+            id: Set(Uuid::now_v7()),
             title: Set(book.title),
             price: Set(book.price),
             summary: Set(book.summary),
             published_year: Set(book.published_year),
-            ..Default::default()
         }
         .insert(&self.db)
         .await

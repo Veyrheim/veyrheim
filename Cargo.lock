@@ -415,6 +415,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "veyrheim",
 ]
 
@@ -2329,6 +2330,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "url",
+ "uuid",
  "web-time",
 ]
 
@@ -2368,6 +2370,7 @@ dependencies = [
  "ordered-float",
  "rust_decimal",
  "sea-query-derive",
+ "uuid",
 ]
 
 [[package]]
@@ -2669,6 +2672,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
+ "uuid",
  "webpki-roots",
 ]
 
@@ -2735,6 +2739,7 @@ dependencies = [
  "sqlx-core",
  "thiserror",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2770,6 +2775,7 @@ dependencies = [
  "stringprep",
  "thiserror",
  "tracing",
+ "uuid",
  "whoami",
 ]
 
@@ -2795,6 +2801,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]

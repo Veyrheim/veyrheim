@@ -13,6 +13,7 @@ async fn main() -> Result<()> {
     let database_url =
         std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".to_owned());
     let db = bookstore::setup_database(&database_url).await?;
+    bookstore::seed_sample_books(&db).await?;
     let router = bookstore::build_app(&db)?.into_router();
 
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".to_owned());
@@ -20,6 +21,7 @@ async fn main() -> Result<()> {
     tracing::info!("Bookstore API listening on http://{addr}");
     tracing::info!("Swagger UI:   http://{addr}/docs");
     tracing::info!("OpenAPI JSON: http://{addr}/docs.json");
+    tracing::info!("Books JSON-LD: http://{addr}/books");
     axum::serve(listener, router).await?;
     Ok(())
 }

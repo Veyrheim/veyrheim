@@ -4,9 +4,9 @@ expression: created
 ---
 {
   "@context": "/contexts/Book",
-  "@id": "/books/1",
+  "@id": "/books/[uuid-v7]",
   "@type": "https://schema.org/Book",
-  "id": 1,
+  "id": "[uuid-v7]",
   "price": "19.99",
   "published_year": 1965,
   "summary": "Desert planet epic",

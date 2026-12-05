@@ -31,7 +31,7 @@ Declare API resources with `#[derive(ApiResource)]` and pair each operation with
 )]
 pub struct Book {
     #[api(read, identifier)]
-    pub id: i32,
+    pub id: Uuid,
     #[api(read, write, filter(search = "partial"), sortable, iri = "https://schema.org/name")]
     pub title: String,
     #[api(read, write, filter(range))]
