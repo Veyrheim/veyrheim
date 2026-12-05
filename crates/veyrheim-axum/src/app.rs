@@ -1,21 +1,33 @@
-//! Application builder (`App`), fail-fast startup validation (`BuildError`), and router assembly.
+//! Application builder (`App`), fail-fast startup validation (`BuildError`), Hydra endpoints
+//! (`/`, `/contexts/*`, `/docs.jsonld`), OpenAPI / JSON Schema endpoints, and router assembly.
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::MethodRouter;
+use axum::routing::{MethodRouter, get};
+use http::{HeaderMap, HeaderValue};
+use serde_json::Value;
 use thiserror::Error;
-use veyrheim_core::{MissingBinding, ResolveOperations, ResourceMetadata, StateRegistry};
-use veyrheim_jsonld::ContextMode;
+use veyrheim_core::{
+    MissingBinding, ResolveOperations, ResourceMetadata, StateRegistry, StatusCode,
+};
+use veyrheim_jsonld::{
+    ContextMode, HydraDocInfo, build_api_documentation,
+    build_constraint_violation_context_document, build_entrypoint,
+    build_entrypoint_context_document, build_error_context_document, build_hydra_link_header,
+    build_resource_context_document,
+};
 
 use crate::handlers::{RuntimeConfig, mount_resource_operations};
-use crate::negotiation::NegotiationConfig;
+use crate::negotiation::{NegotiationConfig, check_accept};
+use crate::response::{finish, jsonld_bytes_response};
 
 type ResourceBinder = Box<
     dyn FnOnce(
         &StateRegistry,
-        RuntimeConfig,
+        &RuntimeConfig,
         &mut BTreeMap<String, MethodRouter>,
     ) -> Result<(), Vec<MissingBinding>>,
 >;
@@ -49,8 +61,16 @@ impl fmt::Display for BuildError {
 /// Builder for assembling a Veyrheim JSON-LD / Hydra application on Axum.
 ///
 /// Register concrete state providers and processors with [`App::provider`] / [`App::processor`],
-/// register resources with [`App::resource`], optionally enable interactive docs with
-/// [`App::docs`], and call [`App::build`] to validate every binding at startup.
+/// register resources with [`App::resource`], optionally enable OpenAPI / Swagger UI / ReDoc /
+/// Scalar docs, and call [`App::build`] to validate every binding at startup.
+///
+/// Every built application automatically serves:
+/// - `GET /` — Hydra Entrypoint (configurable via [`App::entrypoint_path`] /
+///   [`App::disable_entrypoint`])
+/// - `GET /contexts/{ShortName}`, `/contexts/Entrypoint`, `/contexts/Error`,
+///   `/contexts/ConstraintViolation` — standalone JSON-LD `@context` documents
+/// - `GET /docs.jsonld` — Hydra `hydra:ApiDocumentation` (plus RFC 8288 `Link` headers on API
+///   responses)
 ///
 /// # Examples
 ///
@@ -66,8 +86,15 @@ pub struct App {
     binders: Vec<ResourceBinder>,
     negotiation: NegotiationConfig,
     context_mode: ContextMode,
+    entrypoint_path: Option<String>,
+    hydra_docs_path: Option<String>,
+    hydra_docs_info: Option<HydraDocInfo>,
     #[cfg(feature = "openapi")]
     docs_path: Option<String>,
+    #[cfg(feature = "redoc")]
+    redoc_path: Option<String>,
+    #[cfg(feature = "scalar")]
+    scalar_path: Option<String>,
     #[cfg(feature = "openapi")]
     openapi_info: veyrheim_openapi::OpenApiInfo,
 }
@@ -87,8 +114,15 @@ impl App {
             binders: Vec::new(),
             negotiation: NegotiationConfig::default(),
             context_mode: ContextMode::default(),
+            entrypoint_path: Some("/".to_owned()),
+            hydra_docs_path: None,
+            hydra_docs_info: None,
             #[cfg(feature = "openapi")]
             docs_path: None,
+            #[cfg(feature = "redoc")]
+            redoc_path: None,
+            #[cfg(feature = "scalar")]
+            scalar_path: None,
             #[cfg(feature = "openapi")]
             openapi_info: veyrheim_openapi::OpenApiInfo::default(),
         }
@@ -139,7 +173,36 @@ impl App {
         self
     }
 
-    /// Sets the OpenAPI 3.1 `info` metadata (title, version, description).
+    /// Overrides the HTTP path where the Hydra Entrypoint is served (defaults to `"/"`).
+    #[must_use]
+    pub fn entrypoint_path(mut self, path: impl Into<String>) -> Self {
+        self.entrypoint_path = Some(path.into());
+        self
+    }
+
+    /// Disables automatic mounting of the Hydra Entrypoint route (`GET /`).
+    #[must_use]
+    pub fn disable_entrypoint(mut self) -> Self {
+        self.entrypoint_path = None;
+        self
+    }
+
+    /// Overrides the HTTP path where `hydra:ApiDocumentation` is served (defaults to
+    /// `"{docs_path}.jsonld"` when [`App::docs`] is configured, or `"/docs.jsonld"` otherwise).
+    #[must_use]
+    pub fn hydra_docs_path(mut self, path: impl Into<String>) -> Self {
+        self.hydra_docs_path = Some(path.into());
+        self
+    }
+
+    /// Customizes the metadata embedded in the generated `hydra:ApiDocumentation` document.
+    #[must_use]
+    pub fn hydra_docs_info(mut self, info: HydraDocInfo) -> Self {
+        self.hydra_docs_info = Some(info);
+        self
+    }
+
+    /// Sets the OpenAPI 3.1 `info` metadata (title, version, description, security schemes).
     #[cfg(feature = "openapi")]
     #[must_use]
     pub fn openapi_info(mut self, info: veyrheim_openapi::OpenApiInfo) -> Self {
@@ -156,6 +219,22 @@ impl App {
         self
     }
 
+    /// Mounts the ReDoc interactive documentation UI at `path` (for example `"/redoc"`).
+    #[cfg(feature = "redoc")]
+    #[must_use]
+    pub fn redoc(mut self, path: impl Into<String>) -> Self {
+        self.redoc_path = Some(path.into());
+        self
+    }
+
+    /// Mounts the Scalar interactive documentation UI at `path` (for example `"/scalar"`).
+    #[cfg(feature = "scalar")]
+    #[must_use]
+    pub fn scalar(mut self, path: impl Into<String>) -> Self {
+        self.scalar_path = Some(path.into());
+        self
+    }
+
     /// Validates all provider/processor registrations across every registered resource, freezes
     /// resolved `Arc` handles into Axum route handlers, and builds the application.
     ///
@@ -163,17 +242,22 @@ impl App {
     ///
     /// Returns [`BuildError::MissingBindings`] listing **every** unregistered provider or
     /// processor referenced by any operation.
-    pub fn build(self) -> Result<BuiltApp, BuildError> {
+    pub fn build(mut self) -> Result<BuiltApp, BuildError> {
+        let hydra_docs_path = self.resolve_hydra_docs_path();
+        let hydra_doc_info = self.resolve_hydra_doc_info(&hydra_docs_path);
+        let hydra_link_header =
+            HeaderValue::from_str(&build_hydra_link_header(&hydra_docs_path)).ok();
         let runtime = RuntimeConfig {
             negotiation: self.negotiation,
             context_mode: self.context_mode,
+            hydra_link_header,
         };
 
         let mut route_table: BTreeMap<String, MethodRouter> = BTreeMap::new();
         let mut missing: Vec<MissingBinding> = Vec::new();
 
-        for binder in self.binders {
-            if let Err(mut errs) = binder(&self.registry, runtime, &mut route_table) {
+        for binder in std::mem::take(&mut self.binders) {
+            if let Err(mut errs) = binder(&self.registry, &runtime, &mut route_table) {
                 missing.append(&mut errs);
             }
         }
@@ -182,30 +266,274 @@ impl App {
             return Err(BuildError::MissingBindings(missing));
         }
 
+        let hydra_docs = build_api_documentation(&hydra_doc_info, &self.resources);
+
         let mut router = Router::new();
+        let occupied_paths: Vec<String> = route_table.keys().cloned().collect();
         for (path, method_router) in route_table {
             router = router.route(&path, method_router);
         }
 
+        router = mount_hydra_routes(
+            router,
+            &self.resources,
+            self.entrypoint_path.as_deref(),
+            &hydra_docs_path,
+            &hydra_docs,
+            &occupied_paths,
+            &runtime,
+        );
+
         #[cfg(feature = "openapi")]
-        let openapi = if let Some(docs_path) = self.docs_path {
-            let trimmed = docs_path.trim_end_matches('/');
-            let ui_path = if trimmed.is_empty() { "/docs" } else { trimmed };
-            let spec_path = format!("{ui_path}.json");
-            let spec = veyrheim_openapi::build_openapi(&self.openapi_info, &self.resources);
-            router = mount_openapi_routes(router, ui_path, &spec_path, spec.clone());
-            Some(spec)
-        } else {
-            None
+        let openapi = {
+            let (updated_router, spec) = self.mount_openapi_and_schemas(router, &runtime);
+            router = updated_router;
+            spec
         };
 
         Ok(BuiltApp {
             router,
             resources: self.resources,
+            hydra_docs,
             #[cfg(feature = "openapi")]
             openapi,
         })
     }
+
+    fn resolve_hydra_docs_path(&self) -> String {
+        if let Some(explicit) = &self.hydra_docs_path {
+            return explicit.clone();
+        }
+        #[cfg(feature = "openapi")]
+        if let Some(docs_path) = &self.docs_path {
+            let trimmed = docs_path.trim_end_matches('/');
+            let base = if trimmed.is_empty() { "/docs" } else { trimmed };
+            return format!("{base}.jsonld");
+        }
+        "/docs.jsonld".to_owned()
+    }
+
+    fn resolve_hydra_doc_info(&self, hydra_docs_path: &str) -> HydraDocInfo {
+        if let Some(explicit) = &self.hydra_docs_info {
+            return explicit.clone();
+        }
+        let entrypoint = self
+            .entrypoint_path
+            .clone()
+            .unwrap_or_else(|| "/".to_owned());
+
+        #[cfg(feature = "openapi")]
+        {
+            let mut info = HydraDocInfo::new(self.openapi_info.title.clone(), hydra_docs_path);
+            info.description.clone_from(&self.openapi_info.description);
+            info.entrypoint_path = entrypoint;
+            info
+        }
+
+        #[cfg(not(feature = "openapi"))]
+        {
+            let mut info = HydraDocInfo::new("Veyrheim API", hydra_docs_path);
+            info.entrypoint_path = entrypoint;
+            info
+        }
+    }
+
+    #[cfg(feature = "openapi")]
+    fn mount_openapi_and_schemas(
+        &self,
+        mut router: Router,
+        runtime: &RuntimeConfig,
+    ) -> (Router, Option<veyrheim_openapi::utoipa::openapi::OpenApi>) {
+        router = mount_json_schema_routes(router, &self.resources, runtime);
+
+        let needs_spec = self.docs_path.is_some() || self.has_redoc() || self.has_scalar();
+
+        if !needs_spec {
+            return (router, None);
+        }
+
+        let spec = veyrheim_openapi::build_openapi(&self.openapi_info, &self.resources);
+
+        if let Some(docs_path) = &self.docs_path {
+            let trimmed = docs_path.trim_end_matches('/');
+            let ui_path = if trimmed.is_empty() { "/docs" } else { trimmed };
+            let spec_path = format!("{ui_path}.json");
+            router = mount_openapi_routes(router, ui_path, &spec_path, spec.clone());
+        }
+
+        #[cfg(feature = "redoc")]
+        if let Some(redoc_path) = &self.redoc_path {
+            use utoipa_redoc::{Redoc, Servable};
+            router = router.merge(Redoc::with_url(redoc_path.clone(), spec.clone()));
+        }
+
+        #[cfg(feature = "scalar")]
+        if let Some(scalar_path) = &self.scalar_path {
+            use utoipa_scalar::{Scalar, Servable};
+            router = router.merge(Scalar::with_url(scalar_path.clone(), spec.clone()));
+        }
+
+        (router, Some(spec))
+    }
+
+    #[cfg(feature = "openapi")]
+    fn has_redoc(&self) -> bool {
+        #[cfg(feature = "redoc")]
+        {
+            self.redoc_path.is_some()
+        }
+        #[cfg(not(feature = "redoc"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(feature = "openapi")]
+    fn has_scalar(&self) -> bool {
+        #[cfg(feature = "scalar")]
+        {
+            self.scalar_path.is_some()
+        }
+        #[cfg(not(feature = "scalar"))]
+        {
+            false
+        }
+    }
+}
+
+fn mount_hydra_routes(
+    mut router: Router,
+    resources: &[&'static ResourceMetadata],
+    entrypoint_path: Option<&str>,
+    hydra_docs_path: &str,
+    hydra_docs: &Value,
+    occupied_paths: &[String],
+    runtime: &RuntimeConfig,
+) -> Router {
+    if let Some(entry_path) = entrypoint_path
+        && !occupied_paths.iter().any(|p| p == entry_path)
+    {
+        let doc = build_entrypoint(resources);
+        router = mount_static_jsonld(router, entry_path, &doc, runtime);
+    }
+
+    router = mount_static_jsonld(
+        router,
+        "/contexts/Entrypoint",
+        &build_entrypoint_context_document(resources, hydra_docs_path),
+        runtime,
+    );
+    router = mount_static_jsonld(
+        router,
+        "/contexts/Error",
+        &build_error_context_document(hydra_docs_path),
+        runtime,
+    );
+    router = mount_static_jsonld(
+        router,
+        "/contexts/ConstraintViolation",
+        &build_constraint_violation_context_document(hydra_docs_path),
+        runtime,
+    );
+
+    for resource in resources {
+        let path = format!("/contexts/{}", resource.short_name);
+        let doc = build_resource_context_document(resource, hydra_docs_path);
+        router = mount_static_jsonld(router, &path, &doc, runtime);
+    }
+
+    if !occupied_paths.iter().any(|p| p == hydra_docs_path) {
+        router = mount_static_jsonld(router, hydra_docs_path, hydra_docs, runtime);
+    }
+
+    router
+}
+
+fn mount_static_jsonld(router: Router, path: &str, doc: &Value, runtime: &RuntimeConfig) -> Router {
+    let bytes: Arc<[u8]> = Arc::from(serde_json::to_vec(doc).unwrap_or_else(|_| b"{}".to_vec()));
+    let negotiation = runtime.negotiation;
+    let link_header = runtime.hydra_link_header.clone();
+
+    router.route(
+        path,
+        get(move |headers: HeaderMap| {
+            let bytes = Arc::clone(&bytes);
+            let link_header = link_header.clone();
+            async move {
+                let res = check_accept(&headers, negotiation)
+                    .map(|()| jsonld_bytes_response(StatusCode::OK, bytes.to_vec()));
+                finish(res, link_header.as_ref())
+            }
+        }),
+    )
+}
+
+#[cfg(feature = "openapi")]
+fn mount_json_schema_routes(
+    mut router: Router,
+    resources: &[&'static ResourceMetadata],
+    runtime: &RuntimeConfig,
+) -> Router {
+    use veyrheim_openapi::{
+        SchemaTarget, build_constraint_violation_json_schema, build_hydra_error_json_schema,
+        build_resource_json_schema,
+    };
+
+    for resource in resources {
+        let path = format!("/schemas/{}.json", resource.short_name);
+        let doc = build_resource_json_schema(resource, SchemaTarget::Item);
+        router = mount_static_schema_json(router, &path, &doc, runtime);
+    }
+
+    router = mount_static_schema_json(
+        router,
+        "/schemas/HydraError.json",
+        &build_hydra_error_json_schema(),
+        runtime,
+    );
+    router = mount_static_schema_json(
+        router,
+        "/schemas/ConstraintViolation.json",
+        &build_constraint_violation_json_schema(),
+        runtime,
+    );
+
+    router
+}
+
+#[cfg(feature = "openapi")]
+fn mount_static_schema_json(
+    router: Router,
+    path: &str,
+    doc: &Value,
+    runtime: &RuntimeConfig,
+) -> Router {
+    use axum::response::IntoResponse;
+
+    use crate::response::apply_hydra_link_header;
+
+    let bytes: Arc<[u8]> = Arc::from(serde_json::to_vec(doc).unwrap_or_else(|_| b"{}".to_vec()));
+    let link_header = runtime.hydra_link_header.clone();
+
+    router.route(
+        path,
+        get(move || {
+            let bytes = Arc::clone(&bytes);
+            let link_header = link_header.clone();
+            async move {
+                let mut resp = (
+                    [(
+                        http::header::CONTENT_TYPE,
+                        "application/schema+json; charset=utf-8",
+                    )],
+                    bytes.to_vec(),
+                )
+                    .into_response();
+                apply_hydra_link_header(&mut resp, link_header.as_ref());
+                resp
+            }
+        }),
+    )
 }
 
 #[cfg(feature = "openapi")]
@@ -229,7 +557,7 @@ fn mount_openapi_routes(
         let json_bytes = serde_json::to_vec(&spec).unwrap_or_else(|_| b"{}".to_vec());
         router.route(
             spec_path,
-            axum::routing::get(move || {
+            get(move || {
                 let bytes = json_bytes.clone();
                 async move { ([(http::header::CONTENT_TYPE, "application/json")], bytes) }
             }),
@@ -241,6 +569,7 @@ fn mount_openapi_routes(
 pub struct BuiltApp {
     router: Router,
     resources: Vec<&'static ResourceMetadata>,
+    hydra_docs: Value,
     #[cfg(feature = "openapi")]
     openapi: Option<veyrheim_openapi::utoipa::openapi::OpenApi>,
 }
@@ -256,9 +585,28 @@ impl BuiltApp {
         &self.resources
     }
 
-    /// Returns the generated OpenAPI 3.1 specification if `.docs(...)` was configured.
+    /// Returns the generated `hydra:ApiDocumentation` JSON-LD document.
+    pub const fn hydra_docs(&self) -> &Value {
+        &self.hydra_docs
+    }
+
+    /// Returns the generated OpenAPI 3.1 specification if OpenAPI docs/UIs were configured.
     #[cfg(feature = "openapi")]
     pub const fn openapi(&self) -> Option<&veyrheim_openapi::utoipa::openapi::OpenApi> {
         self.openapi.as_ref()
+    }
+
+    /// Builds a standalone JSON Schema Draft 2020-12 document for the registered resource named
+    /// `short_name` and representation `target`.
+    #[cfg(feature = "openapi")]
+    pub fn json_schema(
+        &self,
+        short_name: &str,
+        target: veyrheim_openapi::SchemaTarget,
+    ) -> Option<Value> {
+        self.resources
+            .iter()
+            .find(|r| r.short_name == short_name)
+            .map(|meta| veyrheim_openapi::build_resource_json_schema(meta, target))
     }
 }

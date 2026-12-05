@@ -5,10 +5,14 @@
 //!
 //! - Application builder ([`App`], [`BuiltApp`], [`BuildError`]) with fail-fast provider/processor
 //!   registration validation at [`App::build`].
+//! - Automatic Hydra Entrypoint (`/`), standalone JSON-LD contexts (`/contexts/*`), Hydra
+//!   `ApiDocumentation` (`/docs.jsonld`), and RFC 8288 `Link` headers.
 //! - Strict JSON-LD content negotiation (`406 Not Acceptable` / `415 Unsupported Media Type`) with
 //!   optional `application/json` compatibility alias (ADR 0002).
-//! - End-to-end request pipelines for `GET` item, `GET` collection, `POST`, `PATCH`, and `DELETE`.
-//! - Optional OpenAPI 3.1 JSON endpoint and Swagger UI mounting.
+//! - End-to-end request pipelines for `GET`, `GetCollection`, subresources, `POST`, `PUT`,
+//!   `PATCH`, and `DELETE`, honoring status code, `Deprecation`, and `Sunset` operation overrides.
+//! - Optional OpenAPI 3.1, JSON Schema Draft 2020-12 (`/schemas/*.json`), Swagger UI, ReDoc, and
+//!   Scalar mounting.
 
 pub mod app;
 pub mod handlers;

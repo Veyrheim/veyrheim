@@ -18,6 +18,8 @@ thiserror.workspace = true
 veyrheim-core.workspace = true
 veyrheim-jsonld.workspace = true
 veyrheim-openapi = { workspace = true, optional = true }
+utoipa-redoc = { workspace = true, optional = true }
+utoipa-scalar = { workspace = true, optional = true }
 utoipa-swagger-ui = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -33,10 +35,10 @@ default = ["openapi"]
 openapi = ["dep:veyrheim-openapi"]
 # Enables Swagger UI route mounting via `utoipa-swagger-ui`.
 swagger-ui = ["openapi", "veyrheim-openapi/swagger-ui", "dep:utoipa-swagger-ui"]
-# Enables ReDoc route mounting (Phase 3).
-redoc = ["openapi", "veyrheim-openapi/redoc"]
-# Enables Scalar route mounting (Phase 3).
-scalar = ["openapi", "veyrheim-openapi/scalar"]
+# Enables ReDoc route mounting via `utoipa-redoc`.
+redoc = ["openapi", "veyrheim-openapi/redoc", "dep:utoipa-redoc"]
+# Enables Scalar route mounting via `utoipa-scalar`.
+scalar = ["openapi", "veyrheim-openapi/scalar", "dep:utoipa-scalar"]
 # Enables optional `inventory`-based resource auto-discovery (Phase 4).
 auto-discovery = ["veyrheim-core/auto-discovery"]
 

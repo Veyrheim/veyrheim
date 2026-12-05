@@ -1,0 +1,5 @@
+error: invalid HTTP status code `999`; expected a value between 100 and 599
+ --> tests/ui/fail_invalid_status_code.rs:8:49
+  |
+8 |         post(processor = BadProcessor, status = 999),
+  |                                                 ^^^

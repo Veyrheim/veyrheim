@@ -5,6 +5,7 @@ fn api_resource_macro_ui() {
     let t = trybuild::TestCases::new();
     t.pass("tests/ui/pass_basic.rs");
     t.pass("tests/ui/pass_phase2_full.rs");
+    t.pass("tests/ui/pass_phase3_overrides.rs");
     t.compile_fail("tests/ui/fail_get_missing_provider.rs");
     t.compile_fail("tests/ui/fail_get_collection_missing_provider.rs");
     t.compile_fail("tests/ui/fail_post_with_provider.rs");
@@ -21,4 +22,5 @@ fn api_resource_macro_ui() {
     t.compile_fail("tests/ui/fail_missing_identifier.rs");
     t.compile_fail("tests/ui/fail_order_not_sortable.rs");
     t.compile_fail("tests/ui/fail_subresource_missing_uri_var.rs");
+    t.compile_fail("tests/ui/fail_invalid_status_code.rs");
 }
