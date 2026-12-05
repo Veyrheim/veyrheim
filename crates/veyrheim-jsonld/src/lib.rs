@@ -9,17 +9,29 @@
 //! - `hydra:Collection` responses (`hydra:member`, `hydra:totalItems`, query-preserving
 //!   `hydra:view`, and `hydra:search` `hydra:IriTemplate`) via [`serialize_collection`] /
 //!   [`serialize_collection_with_options`].
+//! - External `@context` documents (`/contexts/{ShortName}`, `/contexts/Entrypoint`,
+//!   `/contexts/Error`, `/contexts/ConstraintViolation`).
+//! - Hydra API Entrypoint (`/`) via [`build_entrypoint`] and `hydra:ApiDocumentation`
+//!   (`/docs.jsonld`) via [`build_api_documentation`].
 //! - Hydra error responses (`hydra:Error` and `ConstraintViolation` with RFC 9457 fields) via
 //!   [`serialize_error`].
 
 pub mod collection;
 pub mod context;
+pub mod docs;
+pub mod entrypoint;
 pub mod error;
 pub mod item;
 pub mod search;
 
 pub use collection::{serialize_collection, serialize_collection_with_options};
-pub use context::{ContextMode, HYDRA_VOCAB, build_inline_context_map, build_resource_context};
+pub use context::{
+    ContextMode, HYDRA_API_DOCS_LINK_REL, HYDRA_VOCAB, build_constraint_violation_context_document,
+    build_entrypoint_context_document, build_error_context_document, build_hydra_link_header,
+    build_inline_context_map, build_resource_context, build_resource_context_document,
+};
+pub use docs::{HydraDocInfo, build_api_documentation};
+pub use entrypoint::{build_entrypoint, entrypoint_property_name};
 pub use error::serialize_error;
 pub use item::{
     SerializeOptions, serialize_item, serialize_item_with_options, serialize_member_item,

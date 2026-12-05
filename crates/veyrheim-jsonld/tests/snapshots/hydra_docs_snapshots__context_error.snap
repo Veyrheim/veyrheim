@@ -1,0 +1,14 @@
+---
+source: crates/veyrheim-jsonld/tests/hydra_docs_snapshots.rs
+expression: "build_error_context_document(\"/docs.jsonld\")"
+---
+{
+  "@context": {
+    "@vocab": "/docs.jsonld#",
+    "hydra": "http://www.w3.org/ns/hydra/core#",
+    "title": "hydra:title",
+    "detail": "hydra:description",
+    "status": "Error/status",
+    "type": "Error/type"
+  }
+}

@@ -1,0 +1,17 @@
+---
+source: crates/veyrheim-jsonld/tests/hydra_docs_snapshots.rs
+expression: "build_constraint_violation_context_document(\"/docs.jsonld\")"
+---
+{
+  "@context": {
+    "@vocab": "/docs.jsonld#",
+    "hydra": "http://www.w3.org/ns/hydra/core#",
+    "title": "hydra:title",
+    "detail": "hydra:description",
+    "status": "ConstraintViolation/status",
+    "type": "ConstraintViolation/type",
+    "violations": "ConstraintViolation/violations",
+    "propertyPath": "ConstraintViolation/propertyPath",
+    "message": "ConstraintViolation/message"
+  }
+}
