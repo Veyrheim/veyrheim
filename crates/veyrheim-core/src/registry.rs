@@ -353,6 +353,8 @@ fn deserialize_typed_input<Input: DeserializeOwned>(body: &[u8]) -> Result<Input
 pub struct StateRegistry {
     instances: HashMap<TypeId, Arc<dyn Any + Send + Sync>>,
     states: HashMap<TypeId, Arc<dyn Any + Send + Sync>>,
+    instance_type_names: Vec<&'static str>,
+    state_type_names: Vec<&'static str>,
 }
 
 impl StateRegistry {
@@ -365,7 +367,14 @@ impl StateRegistry {
     ///
     /// Re-registering the same concrete type replaces the previously stored instance.
     pub fn insert<T: Send + Sync + 'static>(&mut self, instance: T) {
-        self.instances.insert(TypeId::of::<T>(), Arc::new(instance));
+        let name = type_name::<T>();
+        if self
+            .instances
+            .insert(TypeId::of::<T>(), Arc::new(instance))
+            .is_none()
+        {
+            self.instance_type_names.push(name);
+        }
     }
 
     /// Registers a shared application dependency (such as a database connection pool or HTTP
@@ -373,7 +382,26 @@ impl StateRegistry {
     ///
     /// Re-registering the same type replaces the previously stored value.
     pub fn insert_state<S: Send + Sync + 'static>(&mut self, state: S) {
-        self.states.insert(TypeId::of::<S>(), Arc::new(state));
+        let name = type_name::<S>();
+        if self
+            .states
+            .insert(TypeId::of::<S>(), Arc::new(state))
+            .is_none()
+        {
+            self.state_type_names.push(name);
+        }
+    }
+
+    /// Returns the Rust type names of all registered provider/processor instances in registration
+    /// order.
+    pub fn instance_type_names(&self) -> &[&'static str] {
+        &self.instance_type_names
+    }
+
+    /// Returns the Rust type names of all registered shared state dependencies in registration
+    /// order.
+    pub fn state_type_names(&self) -> &[&'static str] {
+        &self.state_type_names
     }
 
     /// Looks up a previously registered concrete provider/processor instance by type.

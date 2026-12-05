@@ -30,6 +30,7 @@ pub mod enum_resource;
 pub mod error;
 pub mod filter;
 pub mod hooks;
+pub mod manifest;
 pub mod metadata;
 pub mod pagination;
 pub mod patch;
@@ -53,6 +54,12 @@ pub use garde;
 pub use hooks::{
     AsyncDispatchProcessor, AsyncMessage, ErasedLifecycleHook, HookEvent, HookRegistry, HookStage,
     LifecycleHook, MessageDispatcher,
+};
+pub use manifest::{
+    AppManifest, CacheManifest, ContainerManifest, EndpointsManifest, FilterManifest, MANIFEST_ARG,
+    MANIFEST_BEGIN_MARKER, MANIFEST_END_MARKER, MANIFEST_ENV_VAR, MANIFEST_FRAMED_ENV_VAR,
+    MANIFEST_SCHEMA_VERSION, ManifestSource, OperationManifest, PURGE_IRIS_ARG, PURGE_IRIS_ENV_VAR,
+    PropertyManifest, ResourceManifest, RouteKind, RouteManifest, SecurityManifest,
 };
 pub use metadata::{
     CacheHeadersConfig, FilterKind, FilterMetadata, HttpMethod, OperationKind, OperationMetadata,

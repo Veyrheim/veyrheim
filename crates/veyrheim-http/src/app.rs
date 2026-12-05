@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::Write as _;
 use std::sync::Arc;
 
 use axum::Router;
@@ -11,10 +12,13 @@ use http::{HeaderMap, HeaderValue};
 use serde_json::Value;
 use thiserror::Error;
 use veyrheim_core::{
-    ApiResource, Authenticator, CacheHeadersConfig, ErasedAuthenticator, ErasedCollectionProvider,
-    ErasedItemProvider, ErasedProcessor, HookRegistry, LifecycleHook, MissingBinding,
-    ResolveOperations, ResourceMetadata, SecurityEvaluator, SecurityVoter, StateRegistry,
-    StatusCode,
+    ApiResource, AppManifest, Authenticator, CacheHeadersConfig, CacheManifest, ContainerManifest,
+    EndpointsManifest, ErasedAuthenticator, ErasedCollectionProvider, ErasedItemProvider,
+    ErasedProcessor, HookRegistry, LifecycleHook, MANIFEST_ARG, MANIFEST_BEGIN_MARKER,
+    MANIFEST_END_MARKER, MANIFEST_ENV_VAR, MANIFEST_FRAMED_ENV_VAR, MANIFEST_SCHEMA_VERSION,
+    ManifestSource, MissingBinding, OperationKind, PURGE_IRIS_ARG, PURGE_IRIS_ENV_VAR,
+    ResolveOperations, ResourceManifest, ResourceMetadata, RouteKind, RouteManifest,
+    SecurityEvaluator, SecurityManifest, SecurityVoter, StateRegistry, StatusCode,
 };
 use veyrheim_jsonld::{
     ContextMode, HydraDocInfo, build_api_documentation,
@@ -97,6 +101,7 @@ pub struct App {
     binders: Vec<ResourceBinder>,
     decorators: DecoratorRegistry,
     authenticator: Option<Arc<dyn ErasedAuthenticator>>,
+    authenticator_type: Option<&'static str>,
     security: SecurityEvaluator,
     hooks: HookRegistry,
     negotiation: NegotiationConfig,
@@ -105,6 +110,8 @@ pub struct App {
     default_cache_headers: Option<CacheHeadersConfig>,
     #[cfg(feature = "cache")]
     cache_purger: Option<Arc<dyn veyrheim_cache::ErasedCachePurger>>,
+    #[cfg(feature = "cache")]
+    cache_purger_type: Option<&'static str>,
     entrypoint_path: Option<String>,
     entrypoint_disabled: bool,
     hydra_docs_path: Option<String>,
@@ -134,6 +141,7 @@ impl App {
             binders: Vec::new(),
             decorators: DecoratorRegistry::new(),
             authenticator: None,
+            authenticator_type: None,
             security: SecurityEvaluator::new(),
             hooks: HookRegistry::new(),
             negotiation: NegotiationConfig::default(),
@@ -142,6 +150,8 @@ impl App {
             default_cache_headers: None,
             #[cfg(feature = "cache")]
             cache_purger: None,
+            #[cfg(feature = "cache")]
+            cache_purger_type: None,
             entrypoint_path: None,
             entrypoint_disabled: false,
             hydra_docs_path: None,
@@ -162,6 +172,7 @@ impl App {
     #[must_use]
     pub fn authenticator<A: Authenticator>(mut self, authenticator: A) -> Self {
         self.authenticator = Some(Arc::new(authenticator));
+        self.authenticator_type = Some(std::any::type_name::<A>());
         self
     }
 
@@ -331,6 +342,7 @@ impl App {
     #[must_use]
     pub fn cache_purger<P: veyrheim_cache::CachePurger>(mut self, purger: P) -> Self {
         self.cache_purger = Some(Arc::new(purger));
+        self.cache_purger_type = Some(std::any::type_name::<P>());
         self
     }
 
@@ -421,6 +433,7 @@ impl App {
     ///
     /// Returns [`BuildError::MissingBindings`] listing **every** unregistered provider or
     /// processor referenced by any operation.
+    #[allow(clippy::too_many_lines)]
     pub fn build(mut self) -> Result<BuiltApp, BuildError> {
         let resolved_entrypoint = self.resolve_entrypoint_path();
         let hydra_docs_path = self.resolve_hydra_docs_path();
@@ -485,11 +498,95 @@ impl App {
         );
 
         #[cfg(feature = "openapi")]
-        let openapi = {
+        let (openapi, openapi_spec_path, swagger_ui_path, redoc_path, scalar_path) = {
             let (updated_router, spec) =
                 self.mount_openapi_and_schemas(router, resolved_entrypoint.as_deref(), &runtime);
             router = updated_router;
-            spec
+            let (spec_path, ui_path) = if let Some(docs_path) = &self.docs_path {
+                let prefixed = join_prefix(&self.api_prefix, docs_path);
+                let trimmed = prefixed.trim_end_matches('/');
+                let ui = if trimmed.is_empty() {
+                    join_prefix(&self.api_prefix, "/docs")
+                } else {
+                    trimmed.to_owned()
+                };
+                let spec_p = format!("{ui}.json");
+                #[cfg(feature = "swagger-ui")]
+                let ui_opt = Some(ui);
+                #[cfg(not(feature = "swagger-ui"))]
+                let ui_opt = None;
+                (Some(spec_p), ui_opt)
+            } else {
+                (None, None)
+            };
+            #[cfg(feature = "redoc")]
+            let redoc_p = self
+                .redoc_path
+                .as_deref()
+                .map(|p| join_prefix(&self.api_prefix, p));
+            #[cfg(not(feature = "redoc"))]
+            let redoc_p: Option<String> = None;
+            #[cfg(feature = "scalar")]
+            let scalar_p = self
+                .scalar_path
+                .as_deref()
+                .map(|p| join_prefix(&self.api_prefix, p));
+            #[cfg(not(feature = "scalar"))]
+            let scalar_p: Option<String> = None;
+            (spec, spec_path, ui_path, redoc_p, scalar_p)
+        };
+
+        #[cfg(not(feature = "openapi"))]
+        let (openapi_spec_path, swagger_ui_path, redoc_path, scalar_path): (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) = (None, None, None, None);
+
+        let mounted_entrypoint =
+            resolved_entrypoint.filter(|entry| !occupied_paths.iter().any(|p| p == entry));
+        let hydra_docs_mounted = !occupied_paths.iter().any(|p| p == &hydra_docs_path);
+
+        #[cfg(feature = "openapi")]
+        let (title, version, description) = (
+            self.openapi_info.title.clone(),
+            self.openapi_info.version.clone(),
+            self.openapi_info.description.clone(),
+        );
+        #[cfg(not(feature = "openapi"))]
+        let (title, version, description) = (
+            hydra_doc_info.title.clone(),
+            veyrheim_core::VERSION.to_owned(),
+            hydra_doc_info.description.clone(),
+        );
+
+        #[cfg(feature = "cache")]
+        let cache_purger_type = self.cache_purger_type;
+        #[cfg(not(feature = "cache"))]
+        let cache_purger_type: Option<&'static str> = None;
+
+        let introspection = AppIntrospection {
+            title,
+            version,
+            description,
+            context_mode: self.context_mode,
+            allow_json_media_type_alias: self.negotiation.allow_json_media_type_alias,
+            default_cache_headers: self.default_cache_headers,
+            api_prefix: self.api_prefix,
+            entrypoint_path: mounted_entrypoint,
+            hydra_docs_path,
+            hydra_docs_mounted,
+            openapi_spec_path,
+            swagger_ui_path,
+            redoc_path,
+            scalar_path,
+            authenticator_type: self.authenticator_type,
+            voter_type_names: self.security.voter_type_names().to_vec(),
+            state_type_names: self.registry.state_type_names().to_vec(),
+            instance_type_names: self.registry.instance_type_names().to_vec(),
+            hook_type_names: self.hooks.hook_type_names().to_vec(),
+            cache_purger_type,
         };
 
         Ok(BuiltApp {
@@ -498,6 +595,9 @@ impl App {
             hydra_docs,
             #[cfg(feature = "openapi")]
             openapi,
+            #[cfg(feature = "cache")]
+            cache_purger: self.cache_purger,
+            introspection,
         })
     }
 
@@ -890,6 +990,29 @@ pub struct DiscoveredResource {
 #[cfg(feature = "auto-discovery")]
 inventory::collect!(DiscoveredResource);
 
+struct AppIntrospection {
+    title: String,
+    version: String,
+    description: Option<String>,
+    context_mode: ContextMode,
+    allow_json_media_type_alias: bool,
+    default_cache_headers: Option<CacheHeadersConfig>,
+    api_prefix: String,
+    entrypoint_path: Option<String>,
+    hydra_docs_path: String,
+    hydra_docs_mounted: bool,
+    openapi_spec_path: Option<String>,
+    swagger_ui_path: Option<String>,
+    redoc_path: Option<String>,
+    scalar_path: Option<String>,
+    authenticator_type: Option<&'static str>,
+    voter_type_names: Vec<&'static str>,
+    state_type_names: Vec<&'static str>,
+    instance_type_names: Vec<&'static str>,
+    hook_type_names: Vec<&'static str>,
+    cache_purger_type: Option<&'static str>,
+}
+
 /// Validated, ready-to-serve Veyrheim application.
 pub struct BuiltApp {
     router: Router,
@@ -897,6 +1020,9 @@ pub struct BuiltApp {
     hydra_docs: Value,
     #[cfg(feature = "openapi")]
     openapi: Option<veyrheim_openapi::utoipa::openapi::OpenApi>,
+    #[cfg(feature = "cache")]
+    cache_purger: Option<Arc<dyn veyrheim_cache::ErasedCachePurger>>,
+    introspection: AppIntrospection,
 }
 
 impl BuiltApp {
@@ -933,5 +1059,434 @@ impl BuiltApp {
             .iter()
             .find(|r| r.short_name == short_name)
             .map(|meta| veyrheim_openapi::build_resource_json_schema(meta, target))
+    }
+
+    /// Builds a complete compile-time [`AppManifest`] describing this application's resources,
+    /// routes, security configuration, container dependencies, Hydra documentation, and OpenAPI
+    /// specification.
+    ///
+    /// Built lazily on demand so normal HTTP server startup incurs zero manifest allocation.
+    #[allow(clippy::too_many_lines)]
+    pub fn manifest(&self) -> AppManifest {
+        let info = &self.introspection;
+        let context_mode = match info.context_mode {
+            ContextMode::External => "external",
+            ContextMode::Inline => "inline",
+        };
+
+        let mut routes = Vec::new();
+        for resource in &self.resources {
+            for op in resource.operations {
+                let kind = if op.is_subresource {
+                    RouteKind::Subresource
+                } else if op.kind == OperationKind::Custom {
+                    RouteKind::CustomOperation
+                } else {
+                    RouteKind::ResourceOperation
+                };
+                routes.push(RouteManifest {
+                    method: op.method.as_str().to_owned(),
+                    path: op.uri_template.to_owned(),
+                    name: op.name.to_owned(),
+                    kind,
+                    resource: Some(resource.short_name.to_owned()),
+                    handler: op
+                        .processor_type
+                        .or(op.provider_type)
+                        .map(ToOwned::to_owned),
+                    security: op.security.or(resource.security).map(ToString::to_string),
+                    deprecated: op.deprecated,
+                    status_code: op.status_code.as_u16(),
+                    summary: op.summary.map(ToOwned::to_owned),
+                });
+            }
+        }
+
+        if let Some(entry_path) = &info.entrypoint_path {
+            routes.push(framework_get_route(
+                entry_path.clone(),
+                "hydra_entrypoint".to_owned(),
+                RouteKind::HydraEntrypoint,
+                None,
+                Some("Hydra API Entrypoint".to_owned()),
+            ));
+        }
+
+        routes.push(framework_get_route(
+            join_prefix(&info.api_prefix, "/contexts/Entrypoint"),
+            "hydra_context_entrypoint".to_owned(),
+            RouteKind::HydraContext,
+            None,
+            Some("JSON-LD @context for Entrypoint".to_owned()),
+        ));
+        routes.push(framework_get_route(
+            join_prefix(&info.api_prefix, "/contexts/Error"),
+            "hydra_context_error".to_owned(),
+            RouteKind::HydraContext,
+            None,
+            Some("JSON-LD @context for Error".to_owned()),
+        ));
+        routes.push(framework_get_route(
+            join_prefix(&info.api_prefix, "/contexts/ConstraintViolation"),
+            "hydra_context_constraint_violation".to_owned(),
+            RouteKind::HydraContext,
+            None,
+            Some("JSON-LD @context for ConstraintViolation".to_owned()),
+        ));
+
+        for resource in &self.resources {
+            routes.push(framework_get_route(
+                join_prefix(
+                    &info.api_prefix,
+                    &format!("/contexts/{}", resource.short_name),
+                ),
+                format!("hydra_context_{}", resource.short_name.to_ascii_lowercase()),
+                RouteKind::HydraContext,
+                Some(resource.short_name.to_owned()),
+                Some(format!("JSON-LD @context for {}", resource.short_name)),
+            ));
+        }
+
+        if info.hydra_docs_mounted {
+            routes.push(framework_get_route(
+                info.hydra_docs_path.clone(),
+                "hydra_docs".to_owned(),
+                RouteKind::HydraDocs,
+                None,
+                Some("Hydra ApiDocumentation".to_owned()),
+            ));
+        }
+
+        #[cfg(feature = "openapi")]
+        {
+            for resource in &self.resources {
+                routes.push(framework_get_route(
+                    join_prefix(
+                        &info.api_prefix,
+                        &format!("/schemas/{}.json", resource.short_name),
+                    ),
+                    format!("json_schema_{}", resource.short_name.to_ascii_lowercase()),
+                    RouteKind::JsonSchema,
+                    Some(resource.short_name.to_owned()),
+                    Some(format!("JSON Schema for {}", resource.short_name)),
+                ));
+            }
+            routes.push(framework_get_route(
+                join_prefix(&info.api_prefix, "/schemas/HydraError.json"),
+                "json_schema_hydra_error".to_owned(),
+                RouteKind::JsonSchema,
+                None,
+                Some("JSON Schema for HydraError".to_owned()),
+            ));
+            routes.push(framework_get_route(
+                join_prefix(&info.api_prefix, "/schemas/ConstraintViolation.json"),
+                "json_schema_constraint_violation".to_owned(),
+                RouteKind::JsonSchema,
+                None,
+                Some("JSON Schema for ConstraintViolation".to_owned()),
+            ));
+        }
+
+        if let Some(spec_path) = &info.openapi_spec_path {
+            routes.push(framework_get_route(
+                spec_path.clone(),
+                "openapi_spec".to_owned(),
+                RouteKind::OpenApiSpec,
+                None,
+                Some("OpenAPI 3.1 JSON specification".to_owned()),
+            ));
+        }
+        if let Some(ui_path) = &info.swagger_ui_path {
+            routes.push(framework_get_route(
+                ui_path.clone(),
+                "swagger_ui".to_owned(),
+                RouteKind::DocsUi,
+                None,
+                Some("Swagger UI".to_owned()),
+            ));
+        }
+        if let Some(redoc_path) = &info.redoc_path {
+            routes.push(framework_get_route(
+                redoc_path.clone(),
+                "redoc_ui".to_owned(),
+                RouteKind::DocsUi,
+                None,
+                Some("ReDoc UI".to_owned()),
+            ));
+        }
+        if let Some(scalar_path) = &info.scalar_path {
+            routes.push(framework_get_route(
+                scalar_path.clone(),
+                "scalar_ui".to_owned(),
+                RouteKind::DocsUi,
+                None,
+                Some("Scalar UI".to_owned()),
+            ));
+        }
+
+        #[cfg(feature = "openapi")]
+        let openapi = self
+            .openapi
+            .as_ref()
+            .and_then(|spec| serde_json::to_value(spec).ok());
+        #[cfg(not(feature = "openapi"))]
+        let openapi = None;
+
+        AppManifest {
+            schema_version: MANIFEST_SCHEMA_VERSION,
+            source: ManifestSource::AppHook,
+            veyrheim_version: veyrheim_core::VERSION.to_owned(),
+            title: info.title.clone(),
+            version: info.version.clone(),
+            description: info.description.clone(),
+            context_mode: context_mode.to_owned(),
+            allow_json_media_type_alias: info.allow_json_media_type_alias,
+            default_cache_headers: info.default_cache_headers.map(CacheManifest::from),
+            endpoints: EndpointsManifest {
+                api_prefix: info.api_prefix.clone(),
+                entrypoint: info.entrypoint_path.clone(),
+                hydra_docs: info.hydra_docs_path.clone(),
+                openapi_spec: info.openapi_spec_path.clone(),
+                swagger_ui: info.swagger_ui_path.clone(),
+                redoc: info.redoc_path.clone(),
+                scalar: info.scalar_path.clone(),
+            },
+            security: SecurityManifest {
+                authenticator: info.authenticator_type.map(ToOwned::to_owned),
+                voters: info
+                    .voter_type_names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+            },
+            container: ContainerManifest {
+                states: info
+                    .state_type_names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+                instances: info
+                    .instance_type_names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+                hooks: info
+                    .hook_type_names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+                cache_purger: info.cache_purger_type.map(ToOwned::to_owned),
+            },
+            resources: self
+                .resources
+                .iter()
+                .map(|meta| ResourceManifest::from(*meta))
+                .collect(),
+            routes,
+            hydra_docs: Some(self.hydra_docs.clone()),
+            openapi,
+        }
+    }
+
+    /// Checks whether CLI inspection (`--veyrheim-inspect` or `VEYRHEIM_INSPECT=1`) was
+    /// requested. When triggered, writes the serialized [`AppManifest`] JSON to stdout, flushes
+    /// it, and returns `Ok(true)` so the binary can exit cleanly before binding a socket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`std::io::Error`] if serializing or writing to stdout fails.
+    pub fn handle_inspect_cli(&self) -> std::io::Result<bool> {
+        let triggered =
+            std::env::args().any(|arg| arg == MANIFEST_ARG) || env_flag_enabled(MANIFEST_ENV_VAR);
+        if !triggered {
+            return Ok(false);
+        }
+
+        let manifest = self.manifest();
+        let json = serde_json::to_string_pretty(&manifest).map_err(std::io::Error::other)?;
+        let mut stdout = std::io::stdout().lock();
+        if env_flag_enabled(MANIFEST_FRAMED_ENV_VAR) {
+            writeln!(stdout, "{MANIFEST_BEGIN_MARKER}")?;
+            writeln!(stdout, "{json}")?;
+            writeln!(stdout, "{MANIFEST_END_MARKER}")?;
+        } else {
+            writeln!(stdout, "{json}")?;
+        }
+        stdout.flush()?;
+        Ok(true)
+    }
+
+    /// Handles opt-in `veyrheim-cli` introspection and cache-purge hooks before starting the HTTP
+    /// server.
+    ///
+    /// Returns `Ok(true)` when a CLI hook was executed and the caller should exit immediately, or
+    /// `Ok(false)` when normal server startup should proceed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`std::io::Error`] if manifest output fails, cache purging fails, or cache purging
+    /// was requested without a configured purger.
+    pub async fn handle_cli_hook(&self) -> std::io::Result<bool> {
+        if self.handle_inspect_cli()? {
+            return Ok(true);
+        }
+
+        let Some(raw_iris) = read_purge_iris_arg_or_env() else {
+            return Ok(false);
+        };
+
+        let iris: Vec<String> = raw_iris
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+
+        #[cfg(feature = "cache")]
+        {
+            let Some(purger) = &self.cache_purger else {
+                return Err(std::io::Error::other(
+                    "No cache purger is configured on this Veyrheim application.",
+                ));
+            };
+            purger
+                .purge_erased(&iris)
+                .await
+                .map_err(|err| std::io::Error::other(err.to_string()))?;
+            let summary = serde_json::json!({
+                "purged": iris,
+                "purger": self.introspection.cache_purger_type,
+            });
+            let mut stdout = std::io::stdout().lock();
+            writeln!(
+                stdout,
+                "{}",
+                serde_json::to_string_pretty(&summary).map_err(std::io::Error::other)?
+            )?;
+            stdout.flush()?;
+            Ok(true)
+        }
+
+        #[cfg(not(feature = "cache"))]
+        {
+            let _ = iris;
+            Err(std::io::Error::other(
+                "Cache purging requires the `cache` feature on `veyrheim-http`.",
+            ))
+        }
+    }
+}
+
+fn framework_get_route(
+    path: String,
+    name: String,
+    kind: RouteKind,
+    resource: Option<String>,
+    summary: Option<String>,
+) -> RouteManifest {
+    RouteManifest {
+        method: "GET".to_owned(),
+        path,
+        name,
+        kind,
+        resource,
+        handler: None,
+        security: None,
+        deprecated: false,
+        status_code: 200,
+        summary,
+    }
+}
+
+fn env_flag_enabled(var: &str) -> bool {
+    std::env::var(var).is_ok_and(|val| val == "1" || val.eq_ignore_ascii_case("true"))
+}
+
+fn read_purge_iris_arg_or_env() -> Option<String> {
+    let mut args = std::env::args();
+    while let Some(arg) = args.next() {
+        if arg == PURGE_IRIS_ARG {
+            return args.next();
+        }
+        if let Some(rest) = arg.strip_prefix(&format!("{PURGE_IRIS_ARG}=")) {
+            return Some(rest.to_owned());
+        }
+    }
+    std::env::var(PURGE_IRIS_ENV_VAR)
+        .ok()
+        .filter(|val| !val.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use veyrheim_core::{AuthRequest, HookEvent, Principal};
+
+    struct DummyAuth;
+
+    impl Authenticator for DummyAuth {
+        fn authenticate(
+            &self,
+            _request: &AuthRequest,
+        ) -> impl std::future::Future<Output = Result<Option<Principal>, veyrheim_core::ApiError>> + Send
+        {
+            std::future::ready(Ok(None))
+        }
+    }
+
+    struct DummyHook;
+
+    impl LifecycleHook for DummyHook {
+        fn on_event(
+            &self,
+            _event: &HookEvent<'_>,
+        ) -> impl std::future::Future<Output = Result<(), veyrheim_core::ApiError>> + Send {
+            std::future::ready(Ok(()))
+        }
+    }
+
+    #[derive(Clone)]
+    struct DummyState;
+
+    #[test]
+    fn built_app_manifest_captures_security_container_and_routes() {
+        let built = App::new()
+            .prefix("/api")
+            .authenticator(DummyAuth)
+            .hook(DummyHook)
+            .state(DummyState)
+            .build()
+            .expect("build app");
+
+        let manifest = built.manifest();
+        assert_eq!(manifest.schema_version, MANIFEST_SCHEMA_VERSION);
+        assert_eq!(manifest.source, ManifestSource::AppHook);
+        assert_eq!(manifest.endpoints.api_prefix, "/api");
+        assert_eq!(manifest.endpoints.entrypoint.as_deref(), Some("/api"));
+        assert_eq!(manifest.endpoints.hydra_docs, "/api/docs.jsonld");
+        assert!(
+            manifest
+                .security
+                .authenticator
+                .as_deref()
+                .is_some_and(|s| s.ends_with("DummyAuth"))
+        );
+        assert_eq!(manifest.container.hooks.len(), 1);
+        assert!(manifest.container.hooks[0].ends_with("DummyHook"));
+        assert_eq!(manifest.container.states.len(), 1);
+        assert!(manifest.container.states[0].ends_with("DummyState"));
+        assert!(
+            manifest
+                .routes
+                .iter()
+                .any(|r| r.kind == RouteKind::HydraEntrypoint && r.path == "/api")
+        );
+        assert!(
+            manifest
+                .routes
+                .iter()
+                .any(|r| r.kind == RouteKind::HydraDocs && r.path == "/api/docs.jsonld")
+        );
+        assert!(manifest.hydra_docs.is_some());
     }
 }

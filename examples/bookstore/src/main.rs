@@ -1,6 +1,8 @@
 //! Binary entry point for the Veyrheim bookstore example.
 
 use anyhow::Result;
+use axum::Router;
+use axum::routing::get;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -12,8 +14,15 @@ async fn main() -> Result<()> {
     let database_url =
         std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".to_owned());
     let db = bookstore::setup_database(&database_url).await?;
+    let app = bookstore::build_app(&db)?;
+    if app.handle_cli_hook().await? {
+        return Ok(());
+    }
+
     bookstore::seed_sample_data(&db).await?;
-    let router = bookstore::build_router(&db)?;
+    let router = Router::new()
+        .route("/", get(bookstore::landing::index))
+        .merge(app.into_router());
 
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".to_owned());
     let listener = TcpListener::bind(&addr).await?;

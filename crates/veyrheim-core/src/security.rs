@@ -3,7 +3,8 @@
 //!
 //! See ADR 0005 for architectural rationale.
 
-use std::any::Any;
+use std::any::{Any, type_name};
+use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -38,6 +39,20 @@ pub enum SecurityExpr {
     Or(&'static Self, &'static Self),
     /// Logical negation (`!inner`).
     Not(&'static Self),
+}
+
+impl fmt::Display for SecurityExpr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AllowAll => f.write_str("true"),
+            Self::DenyAll => f.write_str("false"),
+            Self::IsAuthenticated => f.write_str("is_authenticated()"),
+            Self::IsGranted(attr) => write!(f, "is_granted('{attr}')"),
+            Self::And(l, r) => write!(f, "({l} && {r})"),
+            Self::Or(l, r) => write!(f, "({l} || {r})"),
+            Self::Not(inner) => write!(f, "!{inner}"),
+        }
+    }
 }
 
 /// Typed context passed to Rust guard functions (`security_fn` / `security_post_denormalize_fn`).
@@ -199,6 +214,7 @@ impl<A: Authenticator> ErasedAuthenticator for A {
 #[derive(Clone, Default)]
 pub struct SecurityEvaluator {
     voters: Vec<Arc<dyn ErasedSecurityVoter>>,
+    voter_type_names: Vec<&'static str>,
 }
 
 impl SecurityEvaluator {
@@ -211,6 +227,12 @@ impl SecurityEvaluator {
     /// Registers an additional [`SecurityVoter`].
     pub fn add_voter<V: SecurityVoter>(&mut self, voter: V) {
         self.voters.push(Arc::new(voter));
+        self.voter_type_names.push(type_name::<V>());
+    }
+
+    /// Returns the Rust type names of all registered [`SecurityVoter`]s in registration order.
+    pub fn voter_type_names(&self) -> &[&'static str] {
+        &self.voter_type_names
     }
 
     /// Evaluates `expr` against the active caller, optional subject, and registered voters.
@@ -448,5 +470,33 @@ mod tests {
             pinned.as_mut().poll(&mut cx),
             std::task::Poll::Ready(())
         ));
+        assert_eq!(evaluator.voter_type_names().len(), 1);
+        assert!(evaluator.voter_type_names()[0].ends_with("OwnerVoter"));
+    }
+
+    #[test]
+    fn formats_security_expressions_for_display() {
+        const COMPLEX: SecurityExpr = SecurityExpr::And(
+            &SecurityExpr::IsAuthenticated,
+            &SecurityExpr::Or(
+                &SecurityExpr::IsGranted("ROLE_ADMIN"),
+                &SecurityExpr::Not(&SecurityExpr::IsGranted("ROLE_BANNED")),
+            ),
+        );
+
+        assert_eq!(SecurityExpr::AllowAll.to_string(), "true");
+        assert_eq!(SecurityExpr::DenyAll.to_string(), "false");
+        assert_eq!(
+            SecurityExpr::IsAuthenticated.to_string(),
+            "is_authenticated()"
+        );
+        assert_eq!(
+            SecurityExpr::IsGranted("ROLE_ADMIN").to_string(),
+            "is_granted('ROLE_ADMIN')"
+        );
+        assert_eq!(
+            COMPLEX.to_string(),
+            "(is_authenticated() && (is_granted('ROLE_ADMIN') || !is_granted('ROLE_BANNED')))"
+        );
     }
 }

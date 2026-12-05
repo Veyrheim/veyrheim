@@ -76,6 +76,7 @@ impl<H: LifecycleHook> ErasedLifecycleHook for H {
 #[derive(Clone, Default)]
 pub struct HookRegistry {
     hooks: Vec<Arc<dyn ErasedLifecycleHook>>,
+    hook_type_names: Vec<&'static str>,
 }
 
 impl HookRegistry {
@@ -87,6 +88,12 @@ impl HookRegistry {
     /// Registers a [`LifecycleHook`] (executed in registration order).
     pub fn push<H: LifecycleHook>(&mut self, hook: H) {
         self.hooks.push(Arc::new(hook));
+        self.hook_type_names.push(std::any::type_name::<H>());
+    }
+
+    /// Returns the Rust type names of all registered [`LifecycleHook`]s in registration order.
+    pub fn hook_type_names(&self) -> &[&'static str] {
+        &self.hook_type_names
     }
 
     /// Returns `true` when no hooks are registered (enables a fast no-op path).
