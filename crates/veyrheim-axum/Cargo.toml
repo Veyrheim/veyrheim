@@ -25,6 +25,7 @@ utoipa-swagger-ui = { workspace = true, optional = true }
 
 [dev-dependencies]
 garde.workspace = true
+serde.workspace = true
 tokio.workspace = true
 tower.workspace = true
 uuid.workspace = true

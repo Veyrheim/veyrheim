@@ -95,13 +95,20 @@ impl fmt::Display for MissingBinding {
 }
 
 /// Optional compile-time type-checked Rust security guards attached to an operation.
-#[derive(Clone, Copy)]
 pub struct OperationGuards<R> {
     /// Optional pre-execution / post-read guard (`security_fn = ...`).
     pub security_fn: Option<TypedSecurityGuard<R>>,
     /// Optional post-denormalize guard (`security_post_denormalize_fn = ...`).
     pub security_post_denormalize_fn: Option<TypedSecurityGuard<R>>,
 }
+
+impl<R> Clone for OperationGuards<R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R> Copy for OperationGuards<R> {}
 
 impl<R> OperationGuards<R> {
     /// Empty guard set (no Rust guard functions attached).

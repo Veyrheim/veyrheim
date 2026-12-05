@@ -11,7 +11,9 @@ use http::{HeaderMap, HeaderValue};
 use serde_json::Value;
 use thiserror::Error;
 use veyrheim_core::{
-    MissingBinding, ResolveOperations, ResourceMetadata, StateRegistry, StatusCode,
+    ApiResource, Authenticator, ErasedAuthenticator, ErasedCollectionProvider, ErasedItemProvider,
+    ErasedProcessor, HookRegistry, LifecycleHook, MissingBinding, ResolveOperations,
+    ResourceMetadata, SecurityEvaluator, SecurityVoter, StateRegistry, StatusCode,
 };
 use veyrheim_jsonld::{
     ContextMode, HydraDocInfo, build_api_documentation,
@@ -20,6 +22,7 @@ use veyrheim_jsonld::{
     build_resource_context_document,
 };
 
+use crate::decorate::DecoratorRegistry;
 use crate::handlers::{RuntimeConfig, mount_resource_operations};
 use crate::negotiation::{NegotiationConfig, check_accept};
 use crate::response::{finish, jsonld_bytes_response};
@@ -27,6 +30,7 @@ use crate::response::{finish, jsonld_bytes_response};
 type ResourceBinder = Box<
     dyn FnOnce(
         &StateRegistry,
+        &DecoratorRegistry,
         &RuntimeConfig,
         &mut BTreeMap<String, MethodRouter>,
     ) -> Result<(), Vec<MissingBinding>>,
@@ -84,6 +88,10 @@ pub struct App {
     registry: StateRegistry,
     resources: Vec<&'static ResourceMetadata>,
     binders: Vec<ResourceBinder>,
+    decorators: DecoratorRegistry,
+    authenticator: Option<Arc<dyn ErasedAuthenticator>>,
+    security: SecurityEvaluator,
+    hooks: HookRegistry,
     negotiation: NegotiationConfig,
     context_mode: ContextMode,
     entrypoint_path: Option<String>,
@@ -112,6 +120,10 @@ impl App {
             registry: StateRegistry::new(),
             resources: Vec::new(),
             binders: Vec::new(),
+            decorators: DecoratorRegistry::new(),
+            authenticator: None,
+            security: SecurityEvaluator::new(),
+            hooks: HookRegistry::new(),
             negotiation: NegotiationConfig::default(),
             context_mode: ContextMode::default(),
             entrypoint_path: Some("/".to_owned()),
@@ -126,6 +138,77 @@ impl App {
             #[cfg(feature = "openapi")]
             openapi_info: veyrheim_openapi::OpenApiInfo::default(),
         }
+    }
+
+    /// Registers a pluggable [`Authenticator`] extracting an optional [`veyrheim_core::Principal`]
+    /// from incoming HTTP headers.
+    #[must_use]
+    pub fn authenticator<A: Authenticator>(mut self, authenticator: A) -> Self {
+        self.authenticator = Some(Arc::new(authenticator));
+        self
+    }
+
+    /// Registers a custom [`SecurityVoter`] consulted by `is_granted('ATTR')` security rules.
+    #[must_use]
+    pub fn voter<V: SecurityVoter>(mut self, voter: V) -> Self {
+        self.security.add_voter(voter);
+        self
+    }
+
+    /// Registers a [`LifecycleHook`] invoked across pipeline stages (`PreRead` .. `PostProcess`).
+    #[must_use]
+    pub fn hook<H: LifecycleHook>(mut self, hook: H) -> Self {
+        self.hooks.push(hook);
+        self
+    }
+
+    /// Decorates every resolved [`veyrheim_core::ItemProvider`] for resource `R` at startup
+    /// without modifying `R`'s `#[derive(ApiResource)]` declaration.
+    #[must_use]
+    pub fn decorate_item_provider<R, F>(mut self, decorator: F) -> Self
+    where
+        R: ApiResource,
+        F: Fn(
+                Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
+            ) -> Arc<dyn ErasedItemProvider<R, R::UriVariables>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.decorators.add_item_provider::<R, F>(decorator);
+        self
+    }
+
+    /// Decorates every resolved [`veyrheim_core::CollectionProvider`] for resource `R` at startup
+    /// without modifying `R`'s `#[derive(ApiResource)]` declaration.
+    #[must_use]
+    pub fn decorate_collection_provider<R, F>(mut self, decorator: F) -> Self
+    where
+        R: ApiResource,
+        F: Fn(Arc<dyn ErasedCollectionProvider<R, ()>>) -> Arc<dyn ErasedCollectionProvider<R, ()>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.decorators.add_collection_provider::<R, F>(decorator);
+        self
+    }
+
+    /// Decorates every resolved [`veyrheim_core::Processor`] for resource `R` at startup without
+    /// modifying `R`'s `#[derive(ApiResource)]` declaration.
+    #[must_use]
+    pub fn decorate_processor<R, F>(mut self, decorator: F) -> Self
+    where
+        R: ApiResource,
+        F: Fn(
+                Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
+            ) -> Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.decorators.add_processor::<R, F>(decorator);
+        self
     }
 
     /// Registers a shared application dependency (such as a database connection pool or HTTP
@@ -169,11 +252,13 @@ impl App {
             return self;
         }
         self.resources.push(R::METADATA);
-        self.binders.push(Box::new(|registry, runtime, routes| {
-            let resolved = R::resolve_operations(registry)?;
-            mount_resource_operations(resolved, runtime, routes);
-            Ok(())
-        }));
+        self.binders
+            .push(Box::new(|registry, decorators, runtime, routes| {
+                let mut resolved = R::resolve_operations(registry)?;
+                decorators.apply(&mut resolved);
+                mount_resource_operations(resolved, runtime, routes);
+                Ok(())
+            }));
         self
     }
 
@@ -289,13 +374,18 @@ impl App {
             negotiation: self.negotiation,
             context_mode: self.context_mode,
             hydra_link_header,
+            authenticator: self.authenticator.clone(),
+            security: self.security.clone(),
+            hooks: self.hooks.clone(),
         };
 
         let mut route_table: BTreeMap<String, MethodRouter> = BTreeMap::new();
         let mut missing: Vec<MissingBinding> = Vec::new();
 
         for binder in std::mem::take(&mut self.binders) {
-            if let Err(mut errs) = binder(&self.registry, &runtime, &mut route_table) {
+            if let Err(mut errs) =
+                binder(&self.registry, &self.decorators, &runtime, &mut route_table)
+            {
                 missing.append(&mut errs);
             }
         }

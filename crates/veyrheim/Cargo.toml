@@ -22,9 +22,13 @@ veyrheim-cache = { workspace = true, optional = true }
 veyrheim-test = { workspace = true, optional = true }
 
 [dev-dependencies]
+axum.workspace = true
 garde.workspace = true
+http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
+tower.workspace = true
 trybuild.workspace = true
 
 [features]

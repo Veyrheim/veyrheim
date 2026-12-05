@@ -15,6 +15,8 @@
 //!   Scalar mounting.
 
 pub mod app;
+pub mod custom_handlers;
+pub mod decorate;
 pub mod handlers;
 pub mod negotiation;
 pub mod response;
