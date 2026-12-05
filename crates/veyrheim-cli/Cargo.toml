@@ -18,15 +18,23 @@ doc = false
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
+dotenvy.workspace = true
+notify.workspace = true
 reqwest.workspace = true
+sea-orm = { workspace = true, features = ["sqlx-all", "runtime-tokio-rustls", "with-json", "with-chrono", "with-rust_decimal", "with-uuid"] }
+serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+syn.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "process", "signal", "time", "sync"] }
+toml.workspace = true
+veyrheim-core.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
 uuid.workspace = true
-veyrheim-core.workspace = true
 veyrheim-macros.workspace = true
 veyrheim-openapi.workspace = true
 

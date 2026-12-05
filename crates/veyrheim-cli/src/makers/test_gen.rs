@@ -1,0 +1,155 @@
+//! Generator for `veyrheim make:test`.
+
+use std::path::PathBuf;
+
+use anyhow::{Result, bail};
+
+use crate::makers::{MakerOutput, format_maker_summary};
+use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
+use crate::scaffold_resource::{GeneratedFile, write_generated_files};
+
+/// Options for `veyrheim make:test`.
+#[derive(Debug, Clone)]
+pub struct MakeTestOptions {
+    /// Resource name in `PascalCase` (e.g. `Article`).
+    pub resource: String,
+    /// Crate identifier to import from (e.g. `my_api`).
+    pub crate_name: String,
+    /// Optional explicit base route path (defaults to `/<plural-kebab>`).
+    pub path: Option<String>,
+    /// Output directory for integration tests (defaults to `tests`).
+    pub dir: PathBuf,
+    /// Whether the target project uses ORM (`init_db` + `build_app(db)`).
+    pub orm: bool,
+    /// Overwrite existing files if present.
+    pub force: bool,
+}
+
+/// Renders an end-to-end `veyrheim_test::TestClient` integration test without touching disk.
+///
+/// # Errors
+///
+/// Returns an error if the resource or crate name is invalid.
+pub fn generate_test_files(opts: &MakeTestOptions) -> Result<Vec<GeneratedFile>> {
+    let pascal = to_pascal_case(&opts.resource);
+    if !is_valid_rust_ident(&pascal) {
+        bail!("invalid resource name `{}`", opts.resource);
+    }
+    let crate_ident = to_snake_case(&opts.crate_name);
+    if !is_valid_rust_ident(&crate_ident) {
+        bail!("invalid crate name `{}`", opts.crate_name);
+    }
+    let snake = to_snake_case(&pascal);
+    let base_path = opts
+        .path
+        .clone()
+        .unwrap_or_else(|| format!("/{}", pluralize(&to_kebab_case(&pascal))));
+
+    let build_app_lines = if opts.orm {
+        format!(
+            r#"    let db = {crate_ident}::init_db("sqlite::memory:").await.expect("init sqlite");
+    let app = {crate_ident}::build_app(db).expect("build app");"#
+        )
+    } else {
+        format!("    let app = {crate_ident}::build_app().expect(\"build app\");")
+    };
+
+    let contents = format!(
+        r#"//! End-to-end JSON-LD / Hydra HTTP integration tests for [`{pascal}`].
+
+use serde_json::json;
+use veyrheim_test::TestClient;
+use {crate_ident}::{snake}::{pascal};
+
+#[tokio::test]
+async fn {snake}_crud_and_hydra_round_trip() {{
+{build_app_lines}
+    let client = TestClient::from_app(app);
+
+    let created = client
+        .post("{base_path}", &json!({{ "name": "Sample {pascal}" }}))
+        .await;
+    created
+        .assert_created()
+        .assert_jsonld_content_type()
+        .assert_matches_resource_schema::<{pascal}>();
+
+    let iri = created.json()["@id"]
+        .as_str()
+        .expect("created resource @id")
+        .to_owned();
+
+    client
+        .get("{base_path}")
+        .await
+        .assert_ok()
+        .assert_matches_collection_schema::<{pascal}>();
+
+    client
+        .get(&iri)
+        .await
+        .assert_ok()
+        .assert_matches_resource_schema::<{pascal}>();
+
+    client.delete(&iri).await.assert_no_content();
+    client.get(&iri).await.assert_hydra_error(404);
+}}
+"#
+    );
+
+    Ok(vec![GeneratedFile {
+        relative_path: PathBuf::from(format!("{snake}_http.rs")),
+        contents,
+    }])
+}
+
+/// Writes the generated integration test file to `opts.dir`.
+///
+/// # Errors
+///
+/// Returns an error if validation or writing fails.
+pub fn create_test(opts: &MakeTestOptions) -> Result<MakerOutput> {
+    let files = generate_test_files(opts)?;
+    let written = write_generated_files(&opts.dir, &files, opts.force)?;
+    let snake = to_snake_case(&to_pascal_case(&opts.resource));
+    let mut output = MakerOutput {
+        written,
+        wire_report: None,
+        summary: String::new(),
+    };
+    output.summary = format_maker_summary(
+        &output,
+        &[format!(
+            "Run `cargo test --test {snake}_http` to execute the suite."
+        )],
+    );
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn generates_http_integration_test() {
+        let files = generate_test_files(&MakeTestOptions {
+            resource: "Article".to_owned(),
+            crate_name: "demo-api".to_owned(),
+            path: None,
+            dir: PathBuf::from("tests"),
+            orm: false,
+            force: false,
+        })
+        .unwrap();
+        assert_eq!(files[0].relative_path, Path::new("article_http.rs"));
+        assert!(files[0].contents.contains("use veyrheim_test::TestClient;"));
+        assert!(
+            files[0]
+                .contents
+                .contains("use demo_api::article::Article;")
+        );
+        assert!(files[0].contents.contains(".post(\"/articles\""));
+    }
+}

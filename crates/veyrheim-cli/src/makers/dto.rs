@@ -1,0 +1,175 @@
+//! Generator for `veyrheim make:dto`.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use anyhow::{Result, bail};
+
+use crate::makers::{MakerOutput, format_maker_summary};
+use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
+use crate::scaffold_resource::{FieldSpec, GeneratedFile, write_generated_files};
+
+/// Kind of DTO structs to generate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DtoKind {
+    /// Deserialized & validated input DTO (`Deserialize`, `garde::Validate`).
+    Input,
+    /// Serialized output DTO (`Serialize`).
+    Output,
+    /// Both input and output DTOs in one module.
+    #[default]
+    Both,
+}
+
+impl DtoKind {
+    /// Parses a DTO kind string (`input`, `output`, or `both`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `raw` is not recognized.
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "input" | "in" => Ok(Self::Input),
+            "output" | "out" => Ok(Self::Output),
+            "both" | "all" => Ok(Self::Both),
+            other => bail!("unknown DTO kind `{other}`; expected `input`, `output`, or `both`"),
+        }
+    }
+}
+
+/// Options for `veyrheim make:dto`.
+#[derive(Debug, Clone)]
+pub struct MakeDtoOptions {
+    /// Base DTO name in `PascalCase` (e.g. `Discount` -> `DiscountInput` / `DiscountOutput`).
+    pub name: String,
+    /// Optional target resource folder (`src/<resource>/dto/<name>.rs`), or `src/dto/<name>.rs`.
+    pub resource: Option<String>,
+    /// Whether to generate input, output, or both DTOs.
+    pub kind: DtoKind,
+    /// Fields to include on the generated DTO struct(s).
+    pub fields: Vec<FieldSpec>,
+    /// Parent source directory (defaults to `src`).
+    pub dir: PathBuf,
+    /// Overwrite existing files if present.
+    pub force: bool,
+}
+
+/// Renders the DTO source file without touching disk.
+///
+/// # Errors
+///
+/// Returns an error if `opts.name` is not a valid Rust identifier.
+pub fn generate_dto_files(opts: &MakeDtoOptions) -> Result<Vec<GeneratedFile>> {
+    let pascal = to_pascal_case(&opts.name);
+    if !is_valid_rust_ident(&pascal) {
+        bail!("invalid DTO name `{}`", opts.name);
+    }
+    let snake = to_snake_case(&pascal);
+    let fields = if opts.fields.is_empty() {
+        vec![FieldSpec {
+            name: "value".to_owned(),
+            rust_type: "String".to_owned(),
+        }]
+    } else {
+        opts.fields.clone()
+    };
+
+    let mut s = format!("//! Typed DTOs for `{pascal}`.\n\n");
+    match opts.kind {
+        DtoKind::Input => s.push_str("use serde::Deserialize;\n\n"),
+        DtoKind::Output => s.push_str("use serde::Serialize;\n\n"),
+        DtoKind::Both => s.push_str("use serde::{Deserialize, Serialize};\n\n"),
+    }
+
+    if matches!(opts.kind, DtoKind::Input | DtoKind::Both) {
+        let _ = writeln!(s, "/// Validated input DTO for `{pascal}`.");
+        s.push_str("#[derive(Debug, Clone, Deserialize, garde::Validate)]\n");
+        s.push_str("#[garde(allow_unvalidated)]\n");
+        let _ = writeln!(s, "pub struct {pascal}Input {{");
+        for field in &fields {
+            let _ = writeln!(s, "    /// `{}` field.", field.name);
+            if field.rust_type == "String" {
+                s.push_str("    #[garde(length(min = 1))]\n");
+            }
+            let _ = writeln!(s, "    pub {}: {},", field.name, field.rust_type);
+        }
+        s.push_str("}\n");
+    }
+
+    if opts.kind == DtoKind::Both {
+        s.push('\n');
+    }
+
+    if matches!(opts.kind, DtoKind::Output | DtoKind::Both) {
+        let _ = writeln!(s, "/// Serialized output DTO for `{pascal}`.");
+        s.push_str("#[derive(Debug, Clone, Serialize)]\n");
+        let _ = writeln!(s, "pub struct {pascal}Output {{");
+        for field in &fields {
+            let _ = writeln!(s, "    /// `{}` field.", field.name);
+            let _ = writeln!(s, "    pub {}: {},", field.name, field.rust_type);
+        }
+        s.push_str("}\n");
+    }
+
+    let relative_path = if let Some(res) = &opts.resource {
+        let res_snake = to_snake_case(&to_pascal_case(res));
+        PathBuf::from(format!("{res_snake}/dto/{snake}.rs"))
+    } else {
+        PathBuf::from(format!("dto/{snake}.rs"))
+    };
+
+    Ok(vec![GeneratedFile {
+        relative_path,
+        contents: s,
+    }])
+}
+
+/// Writes the generated DTO file to `opts.dir`.
+///
+/// # Errors
+///
+/// Returns an error if validation or writing fails.
+pub fn create_dto(opts: &MakeDtoOptions) -> Result<MakerOutput> {
+    let files = generate_dto_files(opts)?;
+    let written = write_generated_files(&opts.dir, &files, opts.force)?;
+    let mut output = MakerOutput {
+        written,
+        wire_report: None,
+        summary: String::new(),
+    };
+    output.summary = format_maker_summary(
+        &output,
+        &["Bind the DTO in a custom operation via `input = ...` / `output = ...`.".to_owned()],
+    );
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn generates_input_and_output_dtos() {
+        let files = generate_dto_files(&MakeDtoOptions {
+            name: "Discount".to_owned(),
+            resource: Some("Book".to_owned()),
+            kind: DtoKind::Both,
+            fields: FieldSpec::parse_csv("percent:u8,reason:String").unwrap(),
+            dir: PathBuf::from("src"),
+            force: false,
+        })
+        .unwrap();
+        assert_eq!(files[0].relative_path, Path::new("book/dto/discount.rs"));
+        assert!(files[0].contents.contains("pub struct DiscountInput"));
+        assert!(files[0].contents.contains("garde::Validate"));
+        assert!(files[0].contents.contains("pub struct DiscountOutput"));
+        assert!(
+            files[0].contents.contains("serde::Serialize")
+                || files[0]
+                    .contents
+                    .contains("use serde::{Deserialize, Serialize};")
+        );
+    }
+}

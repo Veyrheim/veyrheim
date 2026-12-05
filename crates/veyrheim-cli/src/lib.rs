@@ -1,22 +1,44 @@
 //! Library backing the `veyrheim` CLI.
 //!
-//! Commands:
+//! Command groups:
 //!
-//! - `veyrheim new` — scaffold a new Veyrheim project (`scaffold_project`).
-//! - `veyrheim make:resource` — generate a pure API resource contract plus explicit provider and
-//!   processor skeletons (with optional `--orm` entity/mapper/query helpers)
-//!   (`scaffold_resource`).
-//! - `veyrheim generate:ts` — generate TypeScript interfaces and a typed JSON-LD / Hydra `fetch`
-//!   client from an OpenAPI 3.1 JSON document (`ts_codegen`).
+//! - **General**: `list`, `about`, `doctor`, `completions`.
+//! - **Lifecycle**: `new`, `serve`, `build`, `start`.
+//! - **Inspection & Debug**: `route:list`, `route:match`, `debug:resource`, `debug:security`,
+//!   `debug:state`, `openapi:export`, `hydra:export`, `cache:purge`.
+//! - **Make (Code Generation)**: `make:resource`, `make:entity`, `make:mapper`, `make:provider`,
+//!   `make:processor`, `make:dto`, `make:voter`, `make:authenticator`, `make:hook`, `make:filter`,
+//!   `make:test`, `make:seeder`, `make:migration`.
+//! - **Database**: `db:create`, `db:drop`, `db:query`, `db:seed`, `db:schema:validate`.
+//! - **Migrations**: `migrations:generate`, `migrations:diff`, `migrations:migrate`,
+//!   `migrations:rollback`, `migrations:status`, `migrations:fresh`.
+//! - **Codegen**: `generate:ts`.
 
 pub mod cli;
+pub mod completions;
+pub mod db;
+pub mod inspect;
+pub mod inspect_cmds;
+pub mod lifecycle;
+pub mod makers;
 pub mod naming;
+pub mod output;
+pub mod project;
+pub mod prompt;
 pub mod scaffold_project;
 pub mod scaffold_resource;
 pub mod ts_codegen;
+pub mod wiring;
 
-pub use cli::{Cli, Command, execute};
-pub use scaffold_project::{NewProjectOptions, create_project, generate_project_files};
+pub use cli::{Cli, Command, DbArgs, InspectArgs, execute};
+pub use completions::{CompletionShell, generate_completions};
+pub use inspect::{InspectOptions, InspectResult, inspect_project, inspect_static};
+pub use output::OutputFormat;
+pub use project::{ProjectContext, ToolchainInfo};
+pub use scaffold_project::{
+    DbKind, NewProjectOptions, ProjectScaffoldSpec, create_project, create_project_for_spec,
+    generate_project_files, generate_project_files_for_spec,
+};
 pub use scaffold_resource::{
     FieldSpec, GeneratedFile, IdType, MakeResourceOptions, OperationKind, create_resource,
     generate_resource_files,

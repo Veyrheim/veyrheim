@@ -1,0 +1,169 @@
+//! Generator for `veyrheim make:seeder`.
+
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Result, bail};
+
+use crate::makers::{MakerOutput, format_maker_summary};
+use crate::naming::{is_valid_rust_ident, pluralize, to_pascal_case, to_snake_case};
+use crate::scaffold_resource::{GeneratedFile, write_generated_files};
+
+/// Format of seeder to generate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SeederFormat {
+    /// SQL seed script under `seeds/<timestamp>_<snake>.sql`.
+    #[default]
+    Sql,
+    /// Rust idempotent seeder module under `src/seeders/<snake>.rs`.
+    Rust,
+    /// Both SQL and Rust seeder files.
+    Both,
+}
+
+impl SeederFormat {
+    /// Parses a seeder format string (`sql`, `rust`, or `both`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `raw` is not recognized.
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "sql" => Ok(Self::Sql),
+            "rust" | "rs" => Ok(Self::Rust),
+            "both" | "all" => Ok(Self::Both),
+            other => bail!("unknown seeder format `{other}`; expected `sql`, `rust`, or `both`"),
+        }
+    }
+}
+
+/// Options for `veyrheim make:seeder`.
+#[derive(Debug, Clone)]
+pub struct MakeSeederOptions {
+    /// Seeder name (e.g. `Books` or `InitialCatalog`).
+    pub name: String,
+    /// Optional explicit SQL table name (defaults to pluralized snake-case seeder name).
+    pub table: Option<String>,
+    /// Output format (`sql`, `rust`, or `both`).
+    pub format: SeederFormat,
+    /// Project root directory (where `seeds/` and `src/` live).
+    pub project_dir: PathBuf,
+    /// Optional explicit timestamp prefix for SQL seed filenames (defaults to Unix epoch seconds).
+    pub timestamp: Option<String>,
+    /// Overwrite existing files if present.
+    pub force: bool,
+}
+
+/// Renders SQL and/or Rust seeder files without touching disk.
+///
+/// # Errors
+///
+/// Returns an error if `opts.name` is not a valid Rust identifier.
+pub fn generate_seeder_files(opts: &MakeSeederOptions) -> Result<Vec<GeneratedFile>> {
+    let pascal = to_pascal_case(&opts.name);
+    if !is_valid_rust_ident(&pascal) {
+        bail!("invalid seeder name `{}`", opts.name);
+    }
+    let snake = to_snake_case(&pascal);
+    let table = opts.table.clone().unwrap_or_else(|| pluralize(&snake));
+    let ts = opts.timestamp.clone().unwrap_or_else(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+            .to_string()
+    });
+
+    let mut files = Vec::new();
+
+    if matches!(opts.format, SeederFormat::Sql | SeederFormat::Both) {
+        let sql = format!(
+            r"-- Idempotent seed data for `{table}`.
+INSERT INTO {table} (id, name)
+SELECT '01950000-0000-7000-8000-000000000001', 'Sample {pascal}'
+WHERE NOT EXISTS (
+    SELECT 1 FROM {table} WHERE id = '01950000-0000-7000-8000-000000000001'
+);
+"
+        );
+        files.push(GeneratedFile {
+            relative_path: PathBuf::from(format!("seeds/{ts}_{snake}.sql")),
+            contents: sql,
+        });
+    }
+
+    if matches!(opts.format, SeederFormat::Rust | SeederFormat::Both) {
+        let rs = format!(
+            r#"//! Idempotent Rust database seeder for `{pascal}`.
+
+use sea_orm::{{ConnectionTrait, DatabaseConnection, DbErr, Statement}};
+
+/// Runs the `{snake}` seeder idempotently.
+///
+/// # Errors
+///
+/// Returns an error if the database query fails.
+pub async fn seed_{snake}(db: &DatabaseConnection) -> Result<(), DbErr> {{
+    let backend = db.get_database_backend();
+    let stmt = Statement::from_string(
+        backend,
+        "INSERT INTO {table} (id, name) SELECT '01950000-0000-7000-8000-000000000001', 'Sample {pascal}' WHERE NOT EXISTS (SELECT 1 FROM {table} WHERE id = '01950000-0000-7000-8000-000000000001')".to_owned(),
+    );
+    db.execute_raw(stmt).await?;
+    Ok(())
+}}
+"#
+        );
+        files.push(GeneratedFile {
+            relative_path: PathBuf::from(format!("src/seeders/{snake}.rs")),
+            contents: rs,
+        });
+    }
+
+    Ok(files)
+}
+
+/// Writes the generated seeder file(s) to `opts.project_dir`.
+///
+/// # Errors
+///
+/// Returns an error if validation or writing fails.
+pub fn create_seeder(opts: &MakeSeederOptions) -> Result<MakerOutput> {
+    let files = generate_seeder_files(opts)?;
+    let written = write_generated_files(&opts.project_dir, &files, opts.force)?;
+    let mut output = MakerOutput {
+        written,
+        wire_report: None,
+        summary: String::new(),
+    };
+    output.summary = format_maker_summary(
+        &output,
+        &["Run `veyrheim db:seed` to execute SQL seed scripts.".to_owned()],
+    );
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn generates_sql_and_rust_seeders() {
+        let files = generate_seeder_files(&MakeSeederOptions {
+            name: "Book".to_owned(),
+            table: None,
+            format: SeederFormat::Both,
+            project_dir: PathBuf::from("."),
+            timestamp: Some("20260101".to_owned()),
+            force: false,
+        })
+        .unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].relative_path, Path::new("seeds/20260101_book.sql"));
+        assert!(files[0].contents.contains("WHERE NOT EXISTS"));
+        assert_eq!(files[1].relative_path, Path::new("src/seeders/book.rs"));
+        assert!(files[1].contents.contains("pub async fn seed_book"));
+        assert!(files[1].contents.contains("db.execute_raw(stmt).await?"));
+    }
+}

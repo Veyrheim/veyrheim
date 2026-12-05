@@ -1,0 +1,893 @@
+//! `syn`-based `SeaORM` entity scanner, live database schema introspection, SQL diff
+//! generation (`migrations:diff`), and schema validation (`db:schema:validate`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use sea_orm::{ConnectionTrait, Database, FromQueryResult, JsonValue, Statement};
+use serde::Serialize;
+use syn::{Attribute, Expr, Fields, GenericArgument, Item, Lit, PathArguments, Type};
+
+use crate::db::migrations::generate_migration;
+use crate::db::{DbBackendKind, quote_ident, redact_database_url};
+use crate::output::{OutputFormat, Table};
+use crate::project::ProjectContext;
+
+/// Column specification extracted from a `SeaORM` `DeriveEntityModel` struct field.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EntityColumnSpec {
+    /// Database column name.
+    pub name: String,
+    /// Normalized Rust field type string (e.g. `Uuid`, `Option<String>`).
+    pub rust_type: String,
+    /// Dialect-specific SQL type string (e.g. `TEXT`, `UUID`, `INTEGER`).
+    pub sql_type: String,
+    /// Whether the column is part of the primary key.
+    pub primary_key: bool,
+    /// Whether the column uses auto-increment (defaults to `true` for integer PKs unless disabled).
+    pub auto_increment: bool,
+    /// Whether the column allows `NULL` values.
+    pub nullable: bool,
+    /// Whether the column has a `UNIQUE` constraint.
+    pub unique: bool,
+}
+
+/// Table specification extracted from a `SeaORM` `DeriveEntityModel` struct.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EntityTableSpec {
+    /// Database table name from `#[sea_orm(table_name = "...")]`.
+    pub table_name: String,
+    /// Rust struct name (typically `Model`).
+    pub struct_name: String,
+    /// Source file where the entity struct was defined.
+    pub source_file: PathBuf,
+    /// Columns declared on the entity struct in declaration order.
+    pub columns: Vec<EntityColumnSpec>,
+}
+
+/// Scans all `.rs` files under `src_dir` for `SeaORM` `DeriveEntityModel` structs.
+///
+/// Maps Rust field types and `#[sea_orm(...)]` attributes into dialect-accurate SQL column
+/// definitions for `backend`.
+///
+/// # Errors
+///
+/// Returns an error if a `.rs` file cannot be read or parsed with `syn`.
+pub fn scan_sea_orm_entities(
+    src_dir: &Path,
+    backend: DbBackendKind,
+) -> Result<Vec<EntityTableSpec>> {
+    if !src_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let mut rust_files = Vec::new();
+    collect_rs_files(src_dir, &mut rust_files);
+    rust_files.sort();
+
+    let mut tables = Vec::new();
+    for file in rust_files {
+        let content = fs::read_to_string(&file)
+            .with_context(|| format!("failed to read `{}`", file.display()))?;
+        let parsed = syn::parse_file(&content)
+            .with_context(|| format!("failed to parse Rust file `{}`", file.display()))?;
+        extract_entities_from_items(&parsed.items, &file, backend, &mut tables);
+    }
+
+    tables.sort_by(|a, b| a.table_name.cmp(&b.table_name));
+    Ok(tables)
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn extract_entities_from_items(
+    items: &[Item],
+    source_file: &Path,
+    backend: DbBackendKind,
+    out: &mut Vec<EntityTableSpec>,
+) {
+    for item in items {
+        match item {
+            Item::Struct(item_struct) => {
+                if !has_derive_entity_model(&item_struct.attrs) {
+                    continue;
+                }
+                let Some(table_name) = extract_table_name(&item_struct.attrs) else {
+                    continue;
+                };
+                let Fields::Named(named) = &item_struct.fields else {
+                    continue;
+                };
+
+                let mut columns = Vec::new();
+                for field in &named.named {
+                    let Some(ident) = &field.ident else {
+                        continue;
+                    };
+                    let field_attrs = parse_field_sea_orm_attrs(&field.attrs);
+                    let col_name = field_attrs.column_name.unwrap_or_else(|| ident.to_string());
+                    let (inner_type, is_option) = unwrap_option_type(&field.ty);
+                    let rust_type = format_type_string(&field.ty);
+                    let sql_type = map_rust_type_to_sql(inner_type, backend);
+                    let nullable = is_option || field_attrs.nullable;
+                    let is_int = is_integer_type(inner_type);
+                    let auto_increment = field_attrs
+                        .auto_increment
+                        .unwrap_or(field_attrs.primary_key && is_int);
+
+                    columns.push(EntityColumnSpec {
+                        name: col_name,
+                        rust_type,
+                        sql_type,
+                        primary_key: field_attrs.primary_key,
+                        auto_increment,
+                        nullable,
+                        unique: field_attrs.unique,
+                    });
+                }
+
+                out.push(EntityTableSpec {
+                    table_name,
+                    struct_name: item_struct.ident.to_string(),
+                    source_file: source_file.to_path_buf(),
+                    columns,
+                });
+            }
+            Item::Mod(item_mod) => {
+                if let Some((_, mod_items)) = &item_mod.content {
+                    extract_entities_from_items(mod_items, source_file, backend, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn has_derive_entity_model(attrs: &[Attribute]) -> bool {
+    for attr in attrs {
+        if !attr.path().is_ident("derive") {
+            continue;
+        }
+        let mut found = false;
+        let _ = attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("DeriveEntityModel")
+                || meta
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|seg| seg.ident == "DeriveEntityModel")
+            {
+                found = true;
+            }
+            Ok(())
+        });
+        if found {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_table_name(attrs: &[Attribute]) -> Option<String> {
+    for attr in attrs {
+        if !attr.path().is_ident("sea_orm") {
+            continue;
+        }
+        let mut table_name = None;
+        let _ = attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("table_name")
+                && let Ok(val) = meta.value()
+                && let Ok(Expr::Lit(expr_lit)) = val.parse::<Expr>()
+                && let Lit::Str(lit_str) = expr_lit.lit
+            {
+                table_name = Some(lit_str.value());
+            }
+            Ok(())
+        });
+        if table_name.is_some() {
+            return table_name;
+        }
+    }
+    None
+}
+
+#[derive(Default)]
+struct FieldSeaOrmAttrs {
+    primary_key: bool,
+    auto_increment: Option<bool>,
+    column_name: Option<String>,
+    unique: bool,
+    nullable: bool,
+}
+
+fn parse_field_sea_orm_attrs(attrs: &[Attribute]) -> FieldSeaOrmAttrs {
+    let mut parsed = FieldSeaOrmAttrs::default();
+    for attr in attrs {
+        if !attr.path().is_ident("sea_orm") {
+            continue;
+        }
+        let _ = attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("primary_key") {
+                parsed.primary_key = true;
+            } else if meta.path.is_ident("unique") {
+                parsed.unique = true;
+            } else if meta.path.is_ident("nullable") {
+                parsed.nullable = true;
+            } else if meta.path.is_ident("auto_increment") {
+                if let Ok(val) = meta.value()
+                    && let Ok(Expr::Lit(expr_lit)) = val.parse::<Expr>()
+                    && let Lit::Bool(lit_bool) = expr_lit.lit
+                {
+                    parsed.auto_increment = Some(lit_bool.value());
+                }
+            } else if meta.path.is_ident("column_name") {
+                if let Ok(val) = meta.value()
+                    && let Ok(Expr::Lit(expr_lit)) = val.parse::<Expr>()
+                    && let Lit::Str(lit_str) = expr_lit.lit
+                {
+                    parsed.column_name = Some(lit_str.value());
+                }
+            } else if meta.input.peek(syn::Token![=]) {
+                let _ = meta
+                    .value()
+                    .and_then(syn::parse::ParseBuffer::parse::<Expr>);
+            }
+            Ok(())
+        });
+    }
+    parsed
+}
+
+fn unwrap_option_type(ty: &Type) -> (&Type, bool) {
+    if let Type::Path(type_path) = ty
+        && let Some(last) = type_path.path.segments.last()
+        && last.ident == "Option"
+        && let PathArguments::AngleBracketed(args) = &last.arguments
+        && let Some(GenericArgument::Type(inner)) = args.args.first()
+    {
+        return (inner, true);
+    }
+    (ty, false)
+}
+
+fn format_type_string(ty: &Type) -> String {
+    let Type::Path(type_path) = ty else {
+        return "Unknown".to_owned();
+    };
+    let Some(last) = type_path.path.segments.last() else {
+        return "Unknown".to_owned();
+    };
+    let name = last.ident.to_string();
+    match &last.arguments {
+        PathArguments::AngleBracketed(args) => {
+            let inner: Vec<String> = args
+                .args
+                .iter()
+                .filter_map(|arg| match arg {
+                    GenericArgument::Type(t) => Some(format_type_string(t)),
+                    _ => None,
+                })
+                .collect();
+            if inner.is_empty() {
+                name
+            } else {
+                format!("{name}<{}>", inner.join(", "))
+            }
+        }
+        _ => name,
+    }
+}
+
+fn is_integer_type(ty: &Type) -> bool {
+    matches!(
+        format_type_string(ty).as_str(),
+        "i16" | "i32" | "i64" | "u16" | "u32" | "u64"
+    )
+}
+
+fn map_rust_type_to_sql(ty: &Type, backend: DbBackendKind) -> String {
+    let name = format_type_string(ty);
+    match name.as_str() {
+        "Uuid" => match backend {
+            DbBackendKind::Sqlite => "TEXT",
+            DbBackendKind::Postgres => "UUID",
+            DbBackendKind::Mysql => "CHAR(36)",
+        },
+        "i16" | "i32" | "u16" | "u32" => match backend {
+            DbBackendKind::Sqlite | DbBackendKind::Postgres => "INTEGER",
+            DbBackendKind::Mysql => "INT",
+        },
+        "i64" | "u64" => match backend {
+            DbBackendKind::Sqlite => "INTEGER",
+            DbBackendKind::Postgres | DbBackendKind::Mysql => "BIGINT",
+        },
+        "f32" => match backend {
+            DbBackendKind::Sqlite | DbBackendKind::Postgres => "REAL",
+            DbBackendKind::Mysql => "FLOAT",
+        },
+        "f64" => match backend {
+            DbBackendKind::Sqlite => "REAL",
+            DbBackendKind::Postgres => "DOUBLE PRECISION",
+            DbBackendKind::Mysql => "DOUBLE",
+        },
+        "bool" => match backend {
+            DbBackendKind::Sqlite => "INTEGER",
+            DbBackendKind::Postgres | DbBackendKind::Mysql => "BOOLEAN",
+        },
+        "Decimal" => match backend {
+            DbBackendKind::Sqlite => "TEXT",
+            DbBackendKind::Postgres | DbBackendKind::Mysql => "DECIMAL(19, 4)",
+        },
+        "DateTime<Utc>" | "DateTimeWithTimeZone" | "DateTimeUtc" => match backend {
+            DbBackendKind::Sqlite => "TEXT",
+            DbBackendKind::Postgres => "TIMESTAMPTZ",
+            DbBackendKind::Mysql => "DATETIME(6)",
+        },
+        "NaiveDate" | "Date" => match backend {
+            DbBackendKind::Sqlite => "TEXT",
+            DbBackendKind::Postgres | DbBackendKind::Mysql => "DATE",
+        },
+        "NaiveDateTime" | "DateTime" => match backend {
+            DbBackendKind::Sqlite => "TEXT",
+            DbBackendKind::Postgres => "TIMESTAMP",
+            DbBackendKind::Mysql => "DATETIME",
+        },
+        "Json" | "Value" => match backend {
+            DbBackendKind::Sqlite => "TEXT",
+            DbBackendKind::Postgres => "JSONB",
+            DbBackendKind::Mysql => "JSON",
+        },
+        "Vec<u8>" => match backend {
+            DbBackendKind::Sqlite | DbBackendKind::Mysql => "BLOB",
+            DbBackendKind::Postgres => "BYTEA",
+        },
+        _ => "TEXT",
+    }
+    .to_owned()
+}
+
+/// Column metadata introspected from a live database table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DbColumnInfo {
+    /// Column name.
+    pub name: String,
+    /// Raw SQL data type reported by the database.
+    pub data_type: String,
+    /// Whether the column accepts `NULL`.
+    pub nullable: bool,
+    /// Whether the column is part of the primary key.
+    pub primary_key: bool,
+}
+
+/// Table metadata introspected from a live database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DbTableInfo {
+    /// Table name.
+    pub name: String,
+    /// Columns in the table.
+    pub columns: Vec<DbColumnInfo>,
+}
+
+/// Introspects all user tables and columns from the live database at `database_url`.
+///
+/// Excludes internal tables (`sqlite_*`, `_veyrheim_migrations`).
+///
+/// # Errors
+///
+/// Returns an error if connecting to the database or querying schema metadata fails.
+pub async fn introspect_database_schema(database_url: &str) -> Result<Vec<DbTableInfo>> {
+    let backend = DbBackendKind::from_url(database_url)?;
+    let db = Database::connect(database_url).await.with_context(|| {
+        format!(
+            "failed to connect to database `{}`",
+            redact_database_url(database_url)
+        )
+    })?;
+
+    let tables = match backend {
+        DbBackendKind::Sqlite => introspect_sqlite(&db).await?,
+        DbBackendKind::Postgres => introspect_postgres(&db).await?,
+        DbBackendKind::Mysql => introspect_mysql(&db).await?,
+    };
+
+    let _ = db.close().await;
+    Ok(tables)
+}
+
+async fn introspect_sqlite(db: &sea_orm::DatabaseConnection) -> Result<Vec<DbTableInfo>> {
+    let table_rows = db
+        .query_all_raw(Statement::from_string(
+            sea_orm::DatabaseBackend::Sqlite,
+            "SELECT name FROM sqlite_master \
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '_veyrheim_migrations' \
+             ORDER BY name ASC",
+        ))
+        .await
+        .context("failed to query SQLite tables")?;
+
+    let mut tables = Vec::new();
+    for qr in &table_rows {
+        let val = JsonValue::from_query_result(qr, "")?;
+        let Some(table_name) = val.get("name").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let pragma_sql = format!(
+            "PRAGMA table_info({})",
+            quote_ident(table_name, DbBackendKind::Sqlite)
+        );
+        let col_rows = db
+            .query_all_raw(Statement::from_string(
+                sea_orm::DatabaseBackend::Sqlite,
+                pragma_sql,
+            ))
+            .await
+            .with_context(|| format!("failed to inspect SQLite table `{table_name}`"))?;
+
+        let mut columns = Vec::new();
+        for cqr in &col_rows {
+            let cval = JsonValue::from_query_result(cqr, "")?;
+            let name = cval
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let data_type = cval
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let notnull = cval
+                .get("notnull")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let pk = cval
+                .get("pk")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            columns.push(DbColumnInfo {
+                name,
+                data_type,
+                nullable: notnull == 0 && pk == 0,
+                primary_key: pk > 0,
+            });
+        }
+
+        tables.push(DbTableInfo {
+            name: table_name.to_owned(),
+            columns,
+        });
+    }
+
+    Ok(tables)
+}
+
+async fn introspect_postgres(db: &sea_orm::DatabaseConnection) -> Result<Vec<DbTableInfo>> {
+    let rows = db
+        .query_all_raw(Statement::from_string(
+            sea_orm::DatabaseBackend::Postgres,
+            "SELECT table_name, column_name, data_type, is_nullable \
+             FROM information_schema.columns \
+             WHERE table_schema = 'public' AND table_name != '_veyrheim_migrations' \
+             ORDER BY table_name ASC, ordinal_position ASC",
+        ))
+        .await
+        .context("failed to query PostgreSQL `information_schema.columns`")?;
+
+    group_info_schema_rows(&rows)
+}
+
+async fn introspect_mysql(db: &sea_orm::DatabaseConnection) -> Result<Vec<DbTableInfo>> {
+    let rows = db
+        .query_all_raw(Statement::from_string(
+            sea_orm::DatabaseBackend::MySql,
+            "SELECT table_name, column_name, data_type, is_nullable, column_key \
+             FROM information_schema.columns \
+             WHERE table_schema = DATABASE() AND table_name != '_veyrheim_migrations' \
+             ORDER BY table_name ASC, ordinal_position ASC",
+        ))
+        .await
+        .context("failed to query MySQL `information_schema.columns`")?;
+
+    group_info_schema_rows(&rows)
+}
+
+fn group_info_schema_rows(rows: &[sea_orm::QueryResult]) -> Result<Vec<DbTableInfo>> {
+    let mut by_table: BTreeMap<String, Vec<DbColumnInfo>> = BTreeMap::new();
+    for qr in rows {
+        let val = JsonValue::from_query_result(qr, "")?;
+        let table_name = get_ci_str(&val, "table_name").unwrap_or_default();
+        let col_name = get_ci_str(&val, "column_name").unwrap_or_default();
+        let data_type = get_ci_str(&val, "data_type").unwrap_or_default();
+        let is_nullable = get_ci_str(&val, "is_nullable").unwrap_or_default();
+        let col_key = get_ci_str(&val, "column_key").unwrap_or_default();
+
+        if table_name.is_empty() || col_name.is_empty() {
+            continue;
+        }
+
+        by_table.entry(table_name).or_default().push(DbColumnInfo {
+            name: col_name,
+            data_type,
+            nullable: is_nullable.eq_ignore_ascii_case("YES"),
+            primary_key: col_key.eq_ignore_ascii_case("PRI"),
+        });
+    }
+
+    Ok(by_table
+        .into_iter()
+        .map(|(name, columns)| DbTableInfo { name, columns })
+        .collect())
+}
+
+fn get_ci_str(val: &serde_json::Value, key: &str) -> Option<String> {
+    val.get(key)
+        .or_else(|| val.get(key.to_ascii_uppercase()))
+        .and_then(serde_json::Value::as_str)
+        .map(ToOwned::to_owned)
+}
+
+/// Difference between `SeaORM` entities in source code and the live database schema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SchemaDiff {
+    /// Entity tables missing from the live database.
+    pub tables_to_create: Vec<EntityTableSpec>,
+    /// `(table_name, column)` pairs present on entities but missing from the live database.
+    pub columns_to_add: Vec<(String, EntityColumnSpec)>,
+    /// Tables present in the live database that have no matching entity.
+    pub extra_db_tables: Vec<String>,
+    /// `(table_name, column_name)` pairs present in the live database but absent from entities.
+    pub extra_db_columns: Vec<(String, String)>,
+}
+
+impl SchemaDiff {
+    /// Returns `true` when entities and the live database schema have no differences.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.tables_to_create.is_empty()
+            && self.columns_to_add.is_empty()
+            && self.extra_db_tables.is_empty()
+            && self.extra_db_columns.is_empty()
+    }
+}
+
+/// Computes the structural diff between scanned `SeaORM` `entities` and live `db_tables`.
+#[must_use]
+pub fn compute_schema_diff(entities: &[EntityTableSpec], db_tables: &[DbTableInfo]) -> SchemaDiff {
+    let db_map: BTreeMap<&str, &DbTableInfo> =
+        db_tables.iter().map(|t| (t.name.as_str(), t)).collect();
+    let entity_names: BTreeSet<&str> = entities.iter().map(|e| e.table_name.as_str()).collect();
+
+    let mut tables_to_create = Vec::new();
+    let mut columns_to_add = Vec::new();
+    let mut extra_db_columns = Vec::new();
+
+    for entity in entities {
+        if let Some(db_table) = db_map.get(entity.table_name.as_str()) {
+            let db_col_names: BTreeSet<&str> =
+                db_table.columns.iter().map(|c| c.name.as_str()).collect();
+            let entity_col_names: BTreeSet<&str> =
+                entity.columns.iter().map(|c| c.name.as_str()).collect();
+
+            for col in &entity.columns {
+                if !db_col_names.contains(col.name.as_str()) {
+                    columns_to_add.push((entity.table_name.clone(), col.clone()));
+                }
+            }
+            for db_col in &db_table.columns {
+                if !entity_col_names.contains(db_col.name.as_str()) {
+                    extra_db_columns.push((entity.table_name.clone(), db_col.name.clone()));
+                }
+            }
+        } else {
+            tables_to_create.push(entity.clone());
+        }
+    }
+
+    let extra_db_tables: Vec<String> = db_tables
+        .iter()
+        .filter(|t| !entity_names.contains(t.name.as_str()))
+        .map(|t| t.name.clone())
+        .collect();
+
+    SchemaDiff {
+        tables_to_create,
+        columns_to_add,
+        extra_db_tables,
+        extra_db_columns,
+    }
+}
+
+/// Renders `(up_sql, down_sql)` statements for applying and reverting `diff` on `backend`.
+#[must_use]
+pub fn render_diff_sql(diff: &SchemaDiff, backend: DbBackendKind) -> (String, String) {
+    let mut up = String::new();
+    let mut down = String::new();
+
+    for table in &diff.tables_to_create {
+        let tbl_ident = quote_ident(&table.table_name, backend);
+        let _ = writeln!(up, "CREATE TABLE {tbl_ident} (");
+
+        let pk_cols: Vec<&EntityColumnSpec> =
+            table.columns.iter().filter(|c| c.primary_key).collect();
+        let composite_pk = pk_cols.len() > 1;
+
+        let mut lines = Vec::new();
+        for col in &table.columns {
+            lines.push(format!(
+                "    {}",
+                render_column_def(col, backend, !composite_pk)
+            ));
+        }
+        if composite_pk {
+            let pk_list: Vec<String> = pk_cols
+                .iter()
+                .map(|c| quote_ident(&c.name, backend))
+                .collect();
+            lines.push(format!("    PRIMARY KEY ({})", pk_list.join(", ")));
+        }
+
+        let _ = writeln!(up, "{}\n);\n", lines.join(",\n"));
+        let _ = writeln!(down, "DROP TABLE IF EXISTS {tbl_ident};");
+    }
+
+    for (table_name, col) in &diff.columns_to_add {
+        let tbl_ident = quote_ident(table_name, backend);
+        let col_ident = quote_ident(&col.name, backend);
+        let col_def = render_column_def(col, backend, false);
+        let _ = writeln!(up, "ALTER TABLE {tbl_ident} ADD COLUMN {col_def};");
+        let _ = writeln!(down, "ALTER TABLE {tbl_ident} DROP COLUMN {col_ident};");
+    }
+
+    (up.trim().to_owned(), down.trim().to_owned())
+}
+
+fn render_column_def(col: &EntityColumnSpec, backend: DbBackendKind, inline_pk: bool) -> String {
+    let ident = quote_ident(&col.name, backend);
+    let mut parts = vec![ident, col.sql_type.clone()];
+
+    if inline_pk && col.primary_key {
+        parts.push("PRIMARY KEY".to_owned());
+        if col.auto_increment && backend == DbBackendKind::Sqlite {
+            parts.push("AUTOINCREMENT".to_owned());
+        } else if col.auto_increment && backend == DbBackendKind::Mysql {
+            parts.push("AUTO_INCREMENT".to_owned());
+        }
+    }
+
+    if !(col.nullable || inline_pk && col.primary_key) {
+        parts.push("NOT NULL".to_owned());
+    }
+
+    if col.unique {
+        parts.push("UNIQUE".to_owned());
+    }
+
+    parts.join(" ")
+}
+
+/// Scans `SeaORM` entities in `project`, diffs them against `database_url`, and either writes a
+/// timestamped migration file or prints the generated SQL when `dry_run` is `true`.
+///
+/// # Errors
+///
+/// Returns an error if entity scanning, database introspection, or writing the migration fails.
+pub async fn generate_diff_migration(
+    project: &ProjectContext,
+    database_url: &str,
+    name: Option<&str>,
+    dry_run: bool,
+) -> Result<String> {
+    let backend = DbBackendKind::from_url(database_url)?;
+    let entities = scan_sea_orm_entities(&project.src_dir, backend)?;
+    let db_tables = introspect_database_schema(database_url).await?;
+    let diff = compute_schema_diff(&entities, &db_tables);
+
+    if diff.tables_to_create.is_empty() && diff.columns_to_add.is_empty() {
+        return Ok("Schema is already in sync with entities; no migration generated.".to_owned());
+    }
+
+    let (up_sql, down_sql) = render_diff_sql(&diff, backend);
+    if dry_run {
+        return Ok(format!(
+            "-- Dry run: generated migration SQL\n\n-- migrate:up\n{up_sql}\n\n-- migrate:down\n{down_sql}\n"
+        ));
+    }
+
+    let mig_name = name.unwrap_or("schema_diff");
+    let path = generate_migration(
+        &project.migrations_dir,
+        mig_name,
+        Some(&up_sql),
+        Some(&down_sql),
+    )?;
+    Ok(format!("Generated diff migration at `{}`.", path.display()))
+}
+
+/// Compares `SeaORM` entities in `project` against the live database at `database_url`.
+///
+/// Returns `(rendered_output, is_valid)` where `is_valid` is `true` iff [`SchemaDiff::is_empty`].
+///
+/// # Errors
+///
+/// Returns an error if entity scanning, database introspection, or JSON serialization fails.
+pub async fn validate_schema(
+    project: &ProjectContext,
+    database_url: &str,
+    format: OutputFormat,
+) -> Result<(String, bool)> {
+    let backend = DbBackendKind::from_url(database_url)?;
+    let entities = scan_sea_orm_entities(&project.src_dir, backend)?;
+    let db_tables = introspect_database_schema(database_url).await?;
+    let diff = compute_schema_diff(&entities, &db_tables);
+    let is_valid = diff.is_empty();
+
+    let rendered = match format {
+        OutputFormat::Json => serde_json::to_string_pretty(&serde_json::json!({
+            "valid": is_valid,
+            "entities_scanned": entities.len(),
+            "db_tables_inspected": db_tables.len(),
+            "diff": diff,
+        }))
+        .context("failed to serialize schema validation report as JSON")?,
+        OutputFormat::Table => {
+            if is_valid {
+                format!(
+                    "Schema is valid ({} entity table(s) match the live database).",
+                    entities.len()
+                )
+            } else {
+                let mut table = Table::new(["Issue", "Table", "Detail"]);
+                for tbl in &diff.tables_to_create {
+                    table.add_row([
+                        "missing_table",
+                        tbl.table_name.as_str(),
+                        "defined in entity, missing in database",
+                    ]);
+                }
+                for (tbl, col) in &diff.columns_to_add {
+                    table.add_row([
+                        "missing_column",
+                        tbl.as_str(),
+                        &format!(
+                            "column `{}` ({}) missing in database",
+                            col.name, col.sql_type
+                        ),
+                    ]);
+                }
+                for tbl in &diff.extra_db_tables {
+                    table.add_row([
+                        "extra_table",
+                        tbl.as_str(),
+                        "present in database, no matching entity",
+                    ]);
+                }
+                for (tbl, col) in &diff.extra_db_columns {
+                    table.add_row([
+                        "extra_column",
+                        tbl.as_str(),
+                        &format!("column `{col}` present in database, absent from entity"),
+                    ]);
+                }
+                table.render()
+            }
+        }
+    };
+
+    Ok((rendered, is_valid))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{create_database, migrations};
+
+    #[test]
+    fn scans_bookstore_sea_orm_entities() {
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let bookstore_src = workspace_root.join("examples/bookstore/src");
+        let entities = scan_sea_orm_entities(&bookstore_src, DbBackendKind::Sqlite).unwrap();
+
+        let names: Vec<&str> = entities.iter().map(|e| e.table_name.as_str()).collect();
+        assert_eq!(names, vec!["authors", "books", "reviews"]);
+
+        let authors = &entities[0];
+        let author_cols: Vec<&str> = authors.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(author_cols, vec!["id", "name", "bio"]);
+        assert!(authors.columns[0].primary_key);
+        assert!(!authors.columns[0].auto_increment);
+        assert!(authors.columns[2].nullable);
+
+        let books = &entities[1];
+        let book_cols: Vec<&str> = books.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            book_cols,
+            vec![
+                "id",
+                "title",
+                "price",
+                "summary",
+                "published_year",
+                "author_id",
+                "published_at"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn diff_and_validate_against_real_sqlite_db() {
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let mut project =
+            ProjectContext::discover(Some(workspace_root), Some("bookstore")).unwrap();
+
+        let temp_root = std::env::temp_dir().join(format!(
+            "veyrheim_cli_diff_{}_{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        let mig_dir = temp_root.join("migrations");
+        fs::create_dir_all(&mig_dir).unwrap();
+        project.migrations_dir = mig_dir.clone();
+
+        let db_path = temp_root.join("bookstore.db");
+        let url = format!("sqlite://{}?mode=rwc", db_path.display());
+        create_database(&url, false).await.unwrap();
+
+        // Initially invalid because tables do not exist yet.
+        let (report_before, valid_before) = validate_schema(&project, &url, OutputFormat::Table)
+            .await
+            .unwrap();
+        assert!(!valid_before);
+        assert!(report_before.contains("missing_table"));
+        assert!(report_before.contains("books"));
+
+        // Generate diff migration and apply it.
+        let gen_msg = generate_diff_migration(&project, &url, Some("init_bookstore"), false)
+            .await
+            .unwrap();
+        assert!(gen_msg.contains("Generated diff migration"));
+
+        let run = migrations::migrate_up(&url, &mig_dir, None, false)
+            .await
+            .unwrap();
+        assert_eq!(run.executed.len(), 1);
+
+        // Now schema should validate cleanly.
+        let (report_after, valid_after) = validate_schema(&project, &url, OutputFormat::Table)
+            .await
+            .unwrap();
+        assert!(valid_after, "expected valid schema, got:\n{report_after}");
+        assert!(report_after.contains("Schema is valid"));
+
+        // Running diff again should report already in sync.
+        let sync_msg = generate_diff_migration(&project, &url, None, false)
+            .await
+            .unwrap();
+        assert!(sync_msg.contains("already in sync"));
+
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+}

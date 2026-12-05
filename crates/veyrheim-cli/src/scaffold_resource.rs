@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
+use crate::prompt::Prompter;
 
 /// Supported primary identifier types for generated resources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -35,7 +36,8 @@ impl IdType {
         }
     }
 
-    const fn rust_type(self) -> &'static str {
+    /// Returns the Rust type name for this identifier kind.
+    pub const fn rust_type(self) -> &'static str {
         match self {
             Self::Uuid => "Uuid",
             Self::I32 => "i32",
@@ -149,6 +151,206 @@ impl FieldSpec {
     fn is_option(&self) -> bool {
         self.rust_type.starts_with("Option<")
     }
+
+    /// Returns the inner resource type if this field is `Iri<T>`.
+    pub fn iri_target(&self) -> Option<&str> {
+        self.rust_type
+            .strip_prefix("Iri<")
+            .and_then(|rest| rest.strip_suffix('>'))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Returns `true` if this field is `Embedded<T>`.
+    pub fn is_embedded(&self) -> bool {
+        self.rust_type.starts_with("Embedded<") && self.rust_type.ends_with('>')
+    }
+
+    /// Returns `true` if this field is `DateTime<Utc>`.
+    pub fn is_datetime(&self) -> bool {
+        self.rust_type == "DateTime<Utc>" || self.rust_type == "chrono::DateTime<chrono::Utc>"
+    }
+
+    /// Returns `true` if this field is `Decimal`.
+    pub fn is_decimal(&self) -> bool {
+        self.rust_type == "Decimal" || self.rust_type == "rust_decimal::Decimal"
+    }
+
+    /// Returns `true` if this field is `bool`.
+    pub fn is_bool(&self) -> bool {
+        self.rust_type == "bool"
+    }
+
+    /// Returns `true` if this field is a standard integer type (`i32`, `i64`, `u32`, `u64`).
+    pub fn is_integer(&self) -> bool {
+        matches!(self.rust_type.as_str(), "i32" | "i64" | "u32" | "u64")
+    }
+
+    /// Returns the ORM column field name (appending `_id` for `Iri<T>` fields).
+    pub fn orm_column_name(&self) -> String {
+        if self.iri_target().is_some() {
+            format!("{}_id", self.name)
+        } else {
+            self.name.clone()
+        }
+    }
+
+    /// Returns the ORM column Rust type (`Uuid` for `Iri<T>` fields, otherwise `rust_type`).
+    pub fn orm_column_type(&self) -> &str {
+        if self.iri_target().is_some() {
+            "Uuid"
+        } else {
+            &self.rust_type
+        }
+    }
+}
+
+/// Default values used when resolving [`MakeResourceOptions`] interactively.
+#[derive(Debug, Clone)]
+pub struct ResourcePromptDefaults {
+    /// Default target directory (usually `src`).
+    pub dir: PathBuf,
+    /// Default primary identifier type.
+    pub id_type: IdType,
+    /// Default operations.
+    pub operations: Vec<OperationKind>,
+    /// Whether ORM scaffolding is enabled by default.
+    pub orm: bool,
+}
+
+impl Default for ResourcePromptDefaults {
+    fn default() -> Self {
+        Self {
+            dir: PathBuf::from("src"),
+            id_type: IdType::Uuid,
+            operations: OperationKind::ALL.to_vec(),
+            orm: false,
+        }
+    }
+}
+
+/// Resolves [`MakeResourceOptions`] and an optional resource-level `security` expression,
+/// prompting interactively via `prompter` when `prompter.is_interactive()` is `true` and CLI
+/// arguments are omitted.
+///
+/// # Errors
+///
+/// Returns an error if required values are missing in non-interactive mode or any value fails
+/// validation.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_resource_options_interactive(
+    prompter: &mut dyn Prompter,
+    name: Option<String>,
+    path: Option<String>,
+    dir: PathBuf,
+    id_type: Option<String>,
+    operations: Option<String>,
+    fields: Option<String>,
+    orm: Option<bool>,
+    security: Option<String>,
+    force: bool,
+) -> Result<(MakeResourceOptions, Option<String>)> {
+    let resolved_name = match name {
+        Some(n) => n,
+        None => prompter.text("Resource name (PascalCase, e.g. Article)", None)?,
+    };
+
+    let resolved_id_type = match id_type {
+        Some(raw) => IdType::parse(&raw)?,
+        None if prompter.is_interactive() => {
+            let idx = prompter.select("Primary identifier type", &["uuid", "i32", "string"], 0)?;
+            match idx {
+                1 => IdType::I32,
+                2 => IdType::String,
+                _ => IdType::Uuid,
+            }
+        }
+        None => IdType::Uuid,
+    };
+
+    let resolved_ops = match operations {
+        Some(csv) => OperationKind::parse_csv(&csv)?,
+        None if prompter.is_interactive() => {
+            let choices = ["get", "get_collection", "post", "put", "patch", "delete"];
+            let selected = prompter.multi_select("Operations", &choices, &[0, 1, 2, 3, 4, 5])?;
+            let ops: Vec<OperationKind> = selected
+                .into_iter()
+                .filter_map(|i| OperationKind::ALL.get(i).copied())
+                .collect();
+            if ops.is_empty() {
+                bail!("at least one operation must be selected");
+            }
+            ops
+        }
+        None => OperationKind::ALL.to_vec(),
+    };
+
+    let resolved_fields = match fields {
+        Some(csv) => FieldSpec::parse_csv(&csv)?,
+        None if prompter.is_interactive() => {
+            let mut collected = Vec::new();
+            loop {
+                let entry = prompter.text(
+                    "Add field (`name:Type`, or leave empty to finish)",
+                    Some(""),
+                )?;
+                let trimmed = entry.trim();
+                if trimmed.is_empty() {
+                    break;
+                }
+                let mut parsed = FieldSpec::parse_csv(trimmed)?;
+                collected.append(&mut parsed);
+            }
+            collected
+        }
+        None => Vec::new(),
+    };
+
+    let resolved_orm = match orm {
+        Some(v) => v,
+        None if prompter.is_interactive() => {
+            prompter.confirm("Generate SeaORM entity, mapper, and DB providers?", false)?
+        }
+        None => false,
+    };
+
+    let resolved_security = match security {
+        Some(rule) => {
+            let trimmed = rule.trim().to_owned();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        }
+        None if prompter.is_interactive() => {
+            let rule = prompter.text(
+                "Optional security rule (e.g. `is_granted('ROLE_USER')`, blank for none)",
+                Some(""),
+            )?;
+            let trimmed = rule.trim().to_owned();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        }
+        None => None,
+    };
+
+    Ok((
+        MakeResourceOptions {
+            name: resolved_name,
+            path,
+            dir,
+            id_type: resolved_id_type,
+            operations: resolved_ops,
+            fields: resolved_fields,
+            orm: resolved_orm,
+            force,
+        },
+        resolved_security,
+    ))
 }
 
 /// Configuration for `veyrheim make:resource`.
@@ -187,6 +389,19 @@ pub struct GeneratedFile {
 ///
 /// Returns an error if the resource name is not a valid Rust identifier.
 pub fn generate_resource_files(opts: &MakeResourceOptions) -> Result<Vec<GeneratedFile>> {
+    generate_resource_files_with_security(opts, None)
+}
+
+/// Renders all files for a new resource vertical slice with an optional resource-level `security`
+/// rule (e.g. `is_granted('ROLE_USER')`).
+///
+/// # Errors
+///
+/// Returns an error if the resource name is not a valid Rust identifier.
+pub fn generate_resource_files_with_security(
+    opts: &MakeResourceOptions,
+    security: Option<&str>,
+) -> Result<Vec<GeneratedFile>> {
     let pascal = to_pascal_case(&opts.name);
     if !is_valid_rust_ident(&pascal) {
         bail!("invalid resource name `{}`", opts.name);
@@ -210,7 +425,7 @@ pub fn generate_resource_files(opts: &MakeResourceOptions) -> Result<Vec<Generat
     let root = PathBuf::from(&snake);
     let mut files = vec![GeneratedFile {
         relative_path: root.join("mod.rs"),
-        contents: render_resource_mod(&pascal, &snake, &base_path, opts, &fields),
+        contents: render_resource_mod(&pascal, &snake, &base_path, opts, &fields, security),
     }];
 
     if opts.orm {
@@ -245,7 +460,20 @@ pub fn generate_resource_files(opts: &MakeResourceOptions) -> Result<Vec<Generat
 /// Returns an error if validation fails, a target file already exists (without `--force`), or
 /// writing fails.
 pub fn create_resource(opts: &MakeResourceOptions) -> Result<Vec<PathBuf>> {
-    let files = generate_resource_files(opts)?;
+    create_resource_with_security(opts, None)
+}
+
+/// Generates and writes a vertical resource slice with an optional resource-level `security` rule.
+///
+/// # Errors
+///
+/// Returns an error if validation fails, a target file already exists (without `--force`), or
+/// writing fails.
+pub fn create_resource_with_security(
+    opts: &MakeResourceOptions,
+    security: Option<&str>,
+) -> Result<Vec<PathBuf>> {
+    let files = generate_resource_files_with_security(opts, security)?;
     write_generated_files(&opts.dir, &files, opts.force)
 }
 
@@ -312,12 +540,14 @@ fn has_delete(ops: &[OperationKind]) -> bool {
     ops.contains(&OperationKind::Delete)
 }
 
+#[allow(clippy::too_many_lines)]
 fn render_resource_mod(
     pascal: &str,
     snake: &str,
     base_path: &str,
     opts: &MakeResourceOptions,
     fields: &[FieldSpec],
+    security: Option<&str>,
 ) -> String {
     let mut s =
         format!("//! `{pascal}` resource slice: API contract, providers, and processors.\n\n");
@@ -335,10 +565,32 @@ fn render_resource_mod(
     }
     s.push('\n');
 
+    let needs_chrono = fields.iter().any(FieldSpec::is_datetime);
+    let needs_decimal = fields.iter().any(FieldSpec::is_decimal);
+    let needs_iri = fields.iter().any(|f| f.iri_target().is_some());
+    let needs_embedded = fields.iter().any(FieldSpec::is_embedded);
+
+    if needs_chrono {
+        s.push_str("use chrono::{DateTime, Utc};\n");
+    }
+    if needs_decimal {
+        s.push_str("use rust_decimal::Decimal;\n");
+    }
     if opts.id_type == IdType::Uuid {
         s.push_str("use uuid::Uuid;\n");
     }
-    s.push_str("use veyrheim::ApiResource;\n\n");
+    let mut veyrheim_imports = vec!["ApiResource"];
+    if needs_embedded {
+        veyrheim_imports.push("Embedded");
+    }
+    if needs_iri {
+        veyrheim_imports.push("Iri");
+    }
+    if veyrheim_imports.len() == 1 {
+        s.push_str("use veyrheim::ApiResource;\n\n");
+    } else {
+        let _ = writeln!(s, "use veyrheim::{{{}}};\n", veyrheim_imports.join(", "));
+    }
     append_state_imports(&mut s, pascal, &opts.operations);
 
     let _ = writeln!(s, "/// Public API contract for `{pascal}`.");
@@ -347,6 +599,10 @@ fn render_resource_mod(
     let _ = writeln!(s, "    short_name = \"{pascal}\",");
     let _ = writeln!(s, "    path = \"{base_path}\",");
     let _ = writeln!(s, "    description = \"{pascal} API resource.\",");
+    if let Some(rule) = security.filter(|r| !r.trim().is_empty()) {
+        let escaped = rule.replace('\\', "\\\\").replace('"', "\\\"");
+        let _ = writeln!(s, "    security = \"{escaped}\",");
+    }
     s.push_str("    validate,\n    operations(\n");
     for op in &opts.operations {
         let line = match op {
@@ -377,7 +633,19 @@ fn render_resource_mod(
     for field in fields {
         s.push('\n');
         let _ = writeln!(s, "    /// `{}` property.", field.name);
-        if field.is_string() {
+        if field.iri_target().is_some() {
+            s.push_str("    #[api(read, write, filter(exact))]\n");
+        } else if field.is_embedded() {
+            s.push_str("    #[api(read, write)]\n");
+        } else if field.is_datetime() {
+            s.push_str("    #[api(read, filter(date), sortable)]\n");
+        } else if field.is_decimal() {
+            s.push_str("    #[api(read, write, filter(range), sortable)]\n");
+        } else if field.is_bool() {
+            s.push_str("    #[api(read, write, filter(boolean))]\n");
+        } else if field.is_integer() {
+            s.push_str("    #[api(read, write, filter(numeric), sortable)]\n");
+        } else if field.is_string() {
             s.push_str(
                 "    #[api(read, write, filter(search = \"partial\", case_insensitive), sortable)]\n",
             );
@@ -741,16 +1009,17 @@ fn render_orm_entity(
     id_type: IdType,
     fields: &[FieldSpec],
 ) -> String {
-    let mut s = format!(
-        r#"//! ORM entity for the `{table_name}` table.
-
-use sea_orm::entity::prelude::*;
-
-/// Database row model for [`super::{pascal}`].
-#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
-#[sea_orm(table_name = "{table_name}")]
-pub struct Model {{
-"#
+    let mut s = format!("//! ORM entity for the `{table_name}` table.\n\n");
+    if fields.iter().any(FieldSpec::is_datetime) {
+        s.push_str("use chrono::{DateTime, Utc};\n");
+    }
+    if fields.iter().any(FieldSpec::is_decimal) {
+        s.push_str("use rust_decimal::Decimal;\n");
+    }
+    s.push_str("use sea_orm::entity::prelude::*;\n\n");
+    let _ = writeln!(
+        s,
+        "/// Database row model for [`super::{pascal}`].\n#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]\n#[sea_orm(table_name = \"{table_name}\")]\npub struct Model {{"
     );
     if id_type == IdType::I32 {
         s.push_str("    /// Auto-increment primary key.\n    #[sea_orm(primary_key)]\n");
@@ -761,8 +1030,10 @@ pub struct Model {{
     }
     let _ = writeln!(s, "    pub id: {},", id_type.rust_type());
     for field in fields {
-        let _ = writeln!(s, "    /// `{}` column.", field.name);
-        let _ = writeln!(s, "    pub {}: {},", field.name, field.rust_type);
+        let col_name = field.orm_column_name();
+        let col_type = field.orm_column_type();
+        let _ = writeln!(s, "    /// `{col_name}` column.");
+        let _ = writeln!(s, "    pub {col_name}: {col_type},");
     }
     s.push_str("}\n\n");
     let _ = writeln!(s, "/// Relations for `{table_name}`.");
@@ -772,10 +1043,16 @@ pub struct Model {{
 }
 
 fn render_orm_mapper(pascal: &str, snake: &str, fields: &[FieldSpec]) -> String {
+    let has_iri = fields.iter().any(|f| f.iri_target().is_some());
+    let iri_import = if has_iri {
+        "use veyrheim::Iri;\n\n"
+    } else {
+        ""
+    };
     let mut s = format!(
         r"//! Explicit mapping between ORM models/columns and [`{pascal}`].
 
-use super::{{{pascal}, {pascal}Filterable, entity}};
+{iri_import}use super::{{{pascal}, {pascal}Filterable, entity}};
 
 /// Maps an ORM [`entity::Model`] into a [`{pascal}`] API resource.
 pub fn to_{snake}(model: entity::Model) -> {pascal} {{
@@ -784,7 +1061,16 @@ pub fn to_{snake}(model: entity::Model) -> {pascal} {{
 "
     );
     for field in fields {
-        let _ = writeln!(s, "        {name}: model.{name},", name = field.name);
+        if field.iri_target().is_some() {
+            let col = field.orm_column_name();
+            let _ = writeln!(
+                s,
+                "        {name}: Iri::from_id(model.{col}),",
+                name = field.name
+            );
+        } else {
+            let _ = writeln!(s, "        {name}: model.{name},", name = field.name);
+        }
     }
     let _ = writeln!(
         s,
@@ -796,10 +1082,14 @@ pub const fn {snake}_column(prop: {pascal}Filterable) -> entity::Column {{
     match prop {{"
     );
     for field in fields {
+        if field.is_embedded() {
+            continue;
+        }
         let variant = to_pascal_case(&field.name);
+        let col_variant = to_pascal_case(&field.orm_column_name());
         let _ = writeln!(
             s,
-            "        {pascal}Filterable::{variant} => entity::Column::{variant},"
+            "        {pascal}Filterable::{variant} => entity::Column::{col_variant},"
         );
     }
     s.push_str("    }\n}\n");
@@ -912,11 +1202,20 @@ fn append_orm_processors(
 
     let mut set_fields = String::new();
     for field in fields {
-        let _ = writeln!(
-            set_fields,
-            "            {name}: Set({snake}.{name}),",
-            name = field.name
-        );
+        if field.iri_target().is_some() {
+            let col = field.orm_column_name();
+            let _ = writeln!(
+                set_fields,
+                "            {col}: Set({snake}.{name}.extract()?),",
+                name = field.name
+            );
+        } else {
+            let _ = writeln!(
+                set_fields,
+                "            {name}: Set({snake}.{name}),",
+                name = field.name
+            );
+        }
     }
 
     if want_create {
@@ -1044,4 +1343,143 @@ impl Processor<{pascal}> for Create{pascal}Processor {{
 }}
 "
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use crate::prompt::{IoPrompter, NonInteractivePrompter};
+
+    use super::*;
+
+    #[test]
+    fn generates_rich_veyrheim_types_for_contract_entity_mapper_and_processors() {
+        let fields = FieldSpec::parse_csv(
+            "author:Iri<Author>,tag:Embedded<Tag>,published_at:DateTime<Utc>,price:Decimal,in_stock:bool,pages:i32",
+        )
+        .unwrap();
+
+        let opts = MakeResourceOptions {
+            name: "Book".to_owned(),
+            path: None,
+            dir: PathBuf::from("src"),
+            id_type: IdType::Uuid,
+            operations: OperationKind::ALL.to_vec(),
+            fields,
+            orm: true,
+            force: false,
+        };
+
+        let files =
+            generate_resource_files_with_security(&opts, Some("is_granted('ROLE_USER')")).unwrap();
+
+        let mod_rs = &files
+            .iter()
+            .find(|f| f.relative_path == Path::new("book/mod.rs"))
+            .unwrap()
+            .contents;
+        assert!(mod_rs.contains("use chrono::{DateTime, Utc};"));
+        assert!(mod_rs.contains("use rust_decimal::Decimal;"));
+        assert!(mod_rs.contains("use veyrheim::{ApiResource, Embedded, Iri};"));
+        assert!(mod_rs.contains("security = \"is_granted('ROLE_USER')\","));
+        assert!(
+            mod_rs.contains("#[api(read, write, filter(exact))]\n    pub author: Iri<Author>,")
+        );
+        assert!(mod_rs.contains("#[api(read, write)]\n    pub tag: Embedded<Tag>,"));
+        assert!(mod_rs.contains(
+            "#[api(read, filter(date), sortable)]\n    pub published_at: DateTime<Utc>,"
+        ));
+        assert!(
+            mod_rs
+                .contains("#[api(read, write, filter(range), sortable)]\n    pub price: Decimal,")
+        );
+        assert!(mod_rs.contains("#[api(read, write, filter(boolean))]\n    pub in_stock: bool,"));
+        assert!(
+            mod_rs.contains("#[api(read, write, filter(numeric), sortable)]\n    pub pages: i32,")
+        );
+
+        let entity_rs = &files
+            .iter()
+            .find(|f| f.relative_path == Path::new("book/entity/mod.rs"))
+            .unwrap()
+            .contents;
+        assert!(entity_rs.contains("pub author_id: Uuid,"));
+        assert!(entity_rs.contains("use chrono::{DateTime, Utc};"));
+        assert!(entity_rs.contains("use rust_decimal::Decimal;"));
+
+        let mapper_rs = &files
+            .iter()
+            .find(|f| f.relative_path == Path::new("book/mapper/mod.rs"))
+            .unwrap()
+            .contents;
+        assert!(mapper_rs.contains("use veyrheim::Iri;"));
+        assert!(mapper_rs.contains("author: Iri::from_id(model.author_id),"));
+        assert!(mapper_rs.contains("BookFilterable::Author => entity::Column::AuthorId,"));
+
+        let create_rs = &files
+            .iter()
+            .find(|f| f.relative_path == Path::new("book/processor/create.rs"))
+            .unwrap()
+            .contents;
+        assert!(create_rs.contains("author_id: Set(book.author.extract()?),"));
+    }
+
+    #[test]
+    fn interactive_prompter_resolves_resource_options() {
+        let input = Cursor::new(
+            "Article\n1\nget,post\ntitle:String\nprice:Decimal\n\ny\nis_granted('ROLE_EDITOR')\n",
+        );
+        let mut output = Vec::new();
+        let mut prompter = IoPrompter::new(input, &mut output, true);
+
+        let (opts, security) = resolve_resource_options_interactive(
+            &mut prompter,
+            None,
+            None,
+            PathBuf::from("src"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(opts.name, "Article");
+        assert_eq!(opts.id_type, IdType::Uuid);
+        assert_eq!(
+            opts.operations,
+            vec![OperationKind::Get, OperationKind::Post]
+        );
+        assert_eq!(opts.fields.len(), 2);
+        assert_eq!(opts.fields[0].name, "title");
+        assert_eq!(opts.fields[1].rust_type, "Decimal");
+        assert!(opts.orm);
+        assert_eq!(security.as_deref(), Some("is_granted('ROLE_EDITOR')"));
+    }
+
+    #[test]
+    fn non_interactive_uses_defaults_and_flags() {
+        let mut prompter = NonInteractivePrompter;
+        let (opts, security) = resolve_resource_options_interactive(
+            &mut prompter,
+            Some("Note".to_owned()),
+            None,
+            PathBuf::from("src"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(opts.name, "Note");
+        assert_eq!(opts.id_type, IdType::Uuid);
+        assert_eq!(opts.operations, OperationKind::ALL.to_vec());
+        assert!(!opts.orm);
+        assert!(security.is_none());
+    }
 }

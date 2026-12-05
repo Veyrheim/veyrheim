@@ -1,57 +1,422 @@
 //! Command-line argument parsing and dispatch for the `veyrheim` binary.
 
+use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use anyhow::{Context, Result, bail};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use serde_json::Value;
 
+use crate::completions::{CompletionShell, generate_completions};
+use crate::db::migrations::{
+    MigrationRunReport, generate_migration, migrate_down, migrate_fresh, migrate_up,
+    migration_status, render_migration_status,
+};
+use crate::db::schema_diff::{generate_diff_migration, validate_schema};
+use crate::db::{
+    create_database, drop_database, redact_database_url, run_query, run_seeds, test_connection,
+};
+use crate::inspect::{InspectOptions, InspectResult, inspect_project};
+use crate::inspect_cmds::{
+    CachePurgeOptions, RouteListFilter, build_doctor_checks, export_hydra, export_openapi,
+    match_route, render_about, render_debug_resource, render_debug_security, render_debug_state,
+    render_doctor_report, render_route_list, render_route_match, run_cache_purge, run_list,
+};
+use crate::lifecycle::{BuildOptions, ServeOptions, StartOptions, run_build, run_serve, run_start};
+use crate::makers::authenticator::{create_authenticator, resolve_authenticator_interactive};
+use crate::makers::dto::{DtoKind, MakeDtoOptions, create_dto};
+use crate::makers::entity::{create_entity, resolve_entity_interactive};
+use crate::makers::filter::{MakeFilterOptions, create_filter};
+use crate::makers::hook::{MakeHookOptions, create_hook};
+use crate::makers::mapper::{MakeMapperOptions, create_mapper};
+use crate::makers::maybe_wire;
+use crate::makers::processor::{create_processor, resolve_processor_interactive};
+use crate::makers::provider::{create_provider, resolve_provider_interactive};
+use crate::makers::seeder::{MakeSeederOptions, SeederFormat, create_seeder};
+use crate::makers::test_gen::{MakeTestOptions, create_test};
+use crate::makers::voter::{MakeVoterOptions, create_voter};
 use crate::naming::{to_kebab_case, to_pascal_case, to_snake_case};
-use crate::scaffold_project::{NewProjectOptions, create_project};
+use crate::output::OutputFormat;
+use crate::project::ProjectContext;
+use crate::prompt::{Prompter, TerminalPrompter};
+use crate::scaffold_project::{create_project_for_spec, resolve_new_project_interactive};
 use crate::scaffold_resource::{
-    FieldSpec, IdType, MakeResourceOptions, OperationKind, create_resource,
+    FieldSpec, create_resource_with_security, resolve_resource_options_interactive,
 };
 use crate::ts_codegen::{TsCodegenOptions, generate_typescript_from_openapi};
+use crate::wiring::WireItem;
 
-/// Command-line scaffolding and code-generation tool for **Veyrheim**.
+/// Command-line scaffolding, inspection, database, and code-generation tool for **Veyrheim**.
 #[derive(Debug, Parser)]
 #[command(name = "veyrheim", version, about, long_about = None)]
 pub struct Cli {
+    /// Disable interactive prompts and use defaults or fail when required values are missing.
+    #[arg(short = 'n', long, global = true)]
+    pub no_interaction: bool,
+
     /// Subcommand to execute.
     #[command(subcommand)]
     pub command: Command,
 }
 
+/// Shared flags for commands that introspect a Veyrheim application.
+#[derive(Debug, Clone, Default, Args)]
+pub struct InspectArgs {
+    /// Introspect a running server URL instead of invoking the local binary hook.
+    #[arg(long)]
+    pub url: Option<String>,
+    /// Cargo workspace package name override.
+    #[arg(short = 'p', long)]
+    pub package: Option<String>,
+    /// Cargo binary target name override.
+    #[arg(long)]
+    pub bin: Option<String>,
+    /// Use static source-file analysis without compiling or executing the binary.
+    #[arg(long)]
+    pub static_only: bool,
+    /// Skip `cargo build` and invoke an already-compiled binary directly.
+    #[arg(long)]
+    pub no_build: bool,
+    /// Project directory override (defaults to current working directory).
+    #[arg(long)]
+    pub project_dir: Option<PathBuf>,
+}
+
+impl InspectArgs {
+    fn to_options(&self) -> InspectOptions {
+        InspectOptions {
+            url: self.url.clone(),
+            package: self.package.clone(),
+            bin: self.bin.clone(),
+            static_only: self.static_only,
+            no_build: self.no_build,
+        }
+    }
+}
+
+/// Shared flags for database and migration commands.
+#[derive(Debug, Clone, Default, Args)]
+pub struct DbArgs {
+    /// Explicit database connection URL (overrides `DATABASE_URL` and `.env`).
+    #[arg(long)]
+    pub database_url: Option<String>,
+    /// Cargo workspace package name override.
+    #[arg(short = 'p', long)]
+    pub package: Option<String>,
+    /// Project directory override (defaults to current working directory).
+    #[arg(long)]
+    pub project_dir: Option<PathBuf>,
+}
+
 /// Top-level `veyrheim` CLI subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// List all available commands grouped by namespace.
+    List,
+
+    /// Display application, project, and toolchain summary.
+    About {
+        /// Output format (`table` or `json`).
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Application introspection options.
+        #[command(flatten)]
+        inspect: InspectArgs,
+    },
+
+    /// Run diagnostic checks on Rust toolchain, project, app introspection, and database.
+    #[command(visible_alias = "check")]
+    Doctor {
+        /// Output format (`table` or `json`).
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Explicit database connection URL to verify.
+        #[arg(long)]
+        database_url: Option<String>,
+        /// Application introspection options.
+        #[command(flatten)]
+        inspect: InspectArgs,
+    },
+
+    /// Generate shell completion scripts (`bash`, `zsh`, `fish`, `elvish`, `powershell`).
+    #[command(visible_alias = "completion")]
+    Completions {
+        /// Target shell (`bash`, `zsh`, `fish`, `elvish`, or `powershell`).
+        shell: String,
+    },
+
     /// Scaffold a new Veyrheim API project.
     New {
         /// Cargo package name (e.g. `my-store-api`).
-        name: String,
+        name: Option<String>,
         /// Target project directory (defaults to `./<kebab-name>`).
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Name of the starter resource (defaults to `Item`).
-        #[arg(long, default_value = "Item")]
-        resource: String,
-        /// Include ORM entity, mapper, and SQLite bootstrap boilerplate.
+        #[arg(long)]
+        resource: Option<String>,
+        /// Database backend (`none`, `sqlite`, `postgres`, or `mysql`).
+        #[arg(long)]
+        db: Option<String>,
+        /// Compatibility alias for `--db sqlite`.
         #[arg(long)]
         orm: bool,
         /// Default HTTP listening port in `src/main.rs`.
-        #[arg(long, default_value_t = 3000)]
-        port: u16,
+        #[arg(long)]
+        port: Option<u16>,
         /// Overwrite existing files if present.
         #[arg(long)]
         force: bool,
+    },
+
+    /// Run the development server with optional hot reload.
+    #[command(visible_alias = "dev")]
+    Serve {
+        /// Interface address to bind.
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        /// TCP port to bind.
+        #[arg(long, default_value_t = 3000)]
+        port: u16,
+        /// Disable filesystem watching and hot reload.
+        #[arg(long)]
+        no_watch: bool,
+        /// Open interactive documentation in the default browser once ready.
+        #[arg(long)]
+        open: bool,
+        /// Path appended to `http://{host}:{port}` when `--open` is enabled.
+        #[arg(long, default_value = "/docs")]
+        open_path: String,
+        /// Cargo workspace package name override.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
+        /// Cargo binary target name override.
+        #[arg(long)]
+        bin: Option<String>,
+        /// Build and run using the `--release` profile.
+        #[arg(long)]
+        release: bool,
+        /// Additional filesystem paths to watch for hot-reload triggers.
+        #[arg(long = "watch-path")]
+        watch_paths: Vec<PathBuf>,
+        /// Debounce window in milliseconds before triggering a rebuild.
+        #[arg(long, default_value_t = 300)]
+        debounce_ms: u64,
+        /// Project directory override.
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
+    },
+
+    /// Build the application binary and optionally export its OpenAPI 3.1 spec.
+    Build {
+        /// Build the `debug` profile instead of `--release`.
+        #[arg(long)]
+        debug: bool,
+        /// Cargo workspace package name override.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
+        /// Cargo binary target name override.
+        #[arg(long)]
+        bin: Option<String>,
+        /// Rust target triple (`--target`).
+        #[arg(long)]
+        target: Option<String>,
+        /// Comma-separated Cargo feature list (`--features`).
+        #[arg(long)]
+        features: Option<String>,
+        /// Enable all Cargo features (`--all-features`).
+        #[arg(long)]
+        all_features: bool,
+        /// Write the OpenAPI 3.1 JSON document to this path after building.
+        #[arg(long)]
+        dump_openapi: Option<PathBuf>,
+        /// Project directory override.
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
+    },
+
+    /// Run the compiled production binary.
+    Start {
+        /// Interface address override for `BIND_ADDR`.
+        #[arg(long)]
+        host: Option<String>,
+        /// TCP port override for `BIND_ADDR`.
+        #[arg(long)]
+        port: Option<u16>,
+        /// Cargo workspace package name override.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
+        /// Cargo binary target name override.
+        #[arg(long)]
+        bin: Option<String>,
+        /// Run the `debug` profile binary instead of `release`.
+        #[arg(long)]
+        debug: bool,
+        /// Automatically build the binary if it does not exist yet.
+        #[arg(long)]
+        build: bool,
+        /// Apply pending database migrations before starting the server.
+        #[arg(long)]
+        migrate: bool,
+        /// Explicit database connection URL for `--migrate`.
+        #[arg(long)]
+        database_url: Option<String>,
+        /// Project directory override.
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
+    },
+
+    /// List all mounted HTTP routes.
+    #[command(
+        name = "route:list",
+        visible_aliases = ["route-list", "debug:router", "debug-router"]
+    )]
+    RouteList {
+        /// Filter by HTTP method (e.g. `GET`, `POST`).
+        #[arg(long)]
+        method: Option<String>,
+        /// Filter by owning resource short name.
+        #[arg(long)]
+        resource: Option<String>,
+        /// Filter by path substring.
+        #[arg(long)]
+        path: Option<String>,
+        /// Filter by route kind.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Exclude framework and documentation routes.
+        #[arg(long)]
+        api_only: bool,
+        /// Output format (`table` or `json`).
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Application introspection options.
+        #[command(flatten)]
+        inspect: InspectArgs,
+    },
+
+    /// Match an HTTP method and path against mounted routes.
+    #[command(
+        name = "route:match",
+        visible_aliases = ["route-match", "router:match", "router-match"]
+    )]
+    RouteMatch {
+        /// HTTP method (e.g. `GET`, `POST`).
+        method: String,
+        /// Request path (e.g. `/api/books/123`).
+        path: String,
+        /// Output format (`table` or `json`).
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Application introspection options.
+        #[command(flatten)]
+        inspect: InspectArgs,
+    },
+
+    /// Inspect registered API resources, properties, operations, and filters.
+    #[command(name = "debug:resource", visible_alias = "debug-resource")]
+    DebugResource {
+        /// Optional resource short name to inspect in detail.
+        name: Option<String>,
+        /// Output format (`table` or `json`).
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Application introspection options.
+        #[command(flatten)]
+        inspect: InspectArgs,
+    },
+
+    /// Inspect authenticator, voters, and resource/operation security expressions.
+    #[command(name = "debug:security", visible_alias = "debug-security")]
+    DebugSecurity {
+        /// Output format (`table` or `json`).
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Application introspection options.
+        #[command(flatten)]
+        inspect: InspectArgs,
+    },
+
+    /// Inspect container state, lifecycle hooks, and handler bindings.
+    #[command(
+        name = "debug:state",
+        visible_aliases = ["debug-state", "debug:container", "debug-container"]
+    )]
+    DebugState {
+        /// Output format (`table` or `json`).
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Application introspection options.
+        #[command(flatten)]
+        inspect: InspectArgs,
+    },
+
+    /// Export the OpenAPI 3.1 JSON specification.
+    #[command(
+        name = "openapi:export",
+        visible_aliases = ["openapi-export", "api:openapi:export"]
+    )]
+    OpenApiExport {
+        /// Output file path, or `-` to print to stdout.
+        #[arg(short, long, default_value = "-")]
+        output: String,
+        /// Emit compact single-line JSON instead of pretty-printed JSON.
+        #[arg(long)]
+        compact: bool,
+        /// Application introspection options.
+        #[command(flatten)]
+        inspect: InspectArgs,
+    },
+
+    /// Export the Hydra `ApiDocumentation` JSON-LD document.
+    #[command(
+        name = "hydra:export",
+        visible_aliases = ["hydra-export", "api:hydra:export"]
+    )]
+    HydraExport {
+        /// Output file path, or `-` to print to stdout.
+        #[arg(short, long, default_value = "-")]
+        output: String,
+        /// Emit compact single-line JSON instead of pretty-printed JSON.
+        #[arg(long)]
+        compact: bool,
+        /// Application introspection options.
+        #[command(flatten)]
+        inspect: InspectArgs,
+    },
+
+    /// Purge HTTP cache entries by IRI.
+    #[command(
+        name = "cache:purge",
+        visible_aliases = ["cache-purge", "cache:clear", "cache-clear"]
+    )]
+    CachePurge {
+        /// One or more IRIs to purge (e.g. `/api/books/1`).
+        #[arg(required = true)]
+        iris: Vec<String>,
+        /// Optional reverse-proxy URL for direct HTTP `BAN` purging.
+        #[arg(long)]
+        url: Option<String>,
+        /// HTTP header carrying the escaped IRI regex on `BAN` requests.
+        #[arg(long, default_value = "Veyrheim-Ban-Regex")]
+        ban_header: String,
+        /// Cargo workspace package name override.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
+        /// Cargo binary target name override.
+        #[arg(long)]
+        bin: Option<String>,
+        /// Project directory override.
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
     },
 
     /// Generate a vertical resource slice (pure API contract + explicit providers/processors).
     #[command(name = "make:resource", visible_alias = "make-resource")]
     MakeResource {
         /// Resource struct name in `PascalCase` (e.g. `Article`).
-        name: String,
+        name: Option<String>,
         /// Explicit collection base path (defaults to `/<plural-kebab-name>`).
         #[arg(long)]
         path: Option<String>,
@@ -59,15 +424,90 @@ pub enum Command {
         #[arg(long, default_value = "src")]
         dir: PathBuf,
         /// Primary identifier type: `uuid` (UUID v7), `i32`, or `string`.
-        #[arg(long, default_value = "uuid")]
-        id_type: String,
+        #[arg(long)]
+        id_type: Option<String>,
         /// Comma-separated operations (`get,get_collection,post,put,patch,delete`).
-        #[arg(long, default_value = "get,get_collection,post,put,patch,delete")]
-        operations: String,
+        #[arg(long)]
+        operations: Option<String>,
         /// Comma-separated field definitions (`title:String,pages:i32,summary:Option<String>`).
         #[arg(long)]
         fields: Option<String>,
+        /// Optional resource-level security expression (e.g. `is_granted('ROLE_USER')`).
+        #[arg(long)]
+        security: Option<String>,
         /// Generate ORM entity, mapper, and `veyrheim::orm` provider/processor skeletons.
+        #[arg(long)]
+        orm: bool,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+        /// Skip automatic `src/lib.rs` wiring.
+        #[arg(long)]
+        no_wire: bool,
+    },
+
+    /// Generate a `SeaORM` entity module.
+    #[command(name = "make:entity", visible_alias = "make-entity")]
+    MakeEntity {
+        /// Entity name in `PascalCase` (e.g. `Article`).
+        name: Option<String>,
+        /// Explicit SQL table name (defaults to plural `snake_case`).
+        #[arg(long)]
+        table: Option<String>,
+        /// Parent source directory.
+        #[arg(long, default_value = "src")]
+        dir: PathBuf,
+        /// Primary key type (`uuid`, `i32`, or `string`).
+        #[arg(long)]
+        id_type: Option<String>,
+        /// Comma-separated column definitions (`title:String,pages:i32`).
+        #[arg(long)]
+        fields: Option<String>,
+        /// Target entities for `belongs_to` relations (repeatable).
+        #[arg(long = "belongs-to")]
+        belongs_to: Vec<String>,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Generate an explicit `BidirectionalMapper` between entity and resource.
+    #[command(name = "make:mapper", visible_alias = "make-mapper")]
+    MakeMapper {
+        /// Resource name in `PascalCase` (e.g. `Article`).
+        name: String,
+        /// Parent source directory.
+        #[arg(long, default_value = "src")]
+        dir: PathBuf,
+        /// Comma-separated field definitions.
+        #[arg(long)]
+        fields: Option<String>,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Generate a state provider skeleton (`ItemProvider` or `CollectionProvider`).
+    #[command(name = "make:provider", visible_alias = "make-provider")]
+    MakeProvider {
+        /// Optional explicit provider struct name.
+        name: Option<String>,
+        /// Target resource name in `PascalCase`.
+        #[arg(long)]
+        resource: Option<String>,
+        /// Provider kind (`item`, `collection`, or `subresource`).
+        #[arg(long)]
+        kind: Option<String>,
+        /// Optional URI variable name for subresource providers.
+        #[arg(long)]
+        uri_var: Option<String>,
+        /// Parent source directory.
+        #[arg(long, default_value = "src")]
+        dir: PathBuf,
+        /// Injected state field name (e.g. `db` or `store`).
+        #[arg(long)]
+        state: Option<String>,
+        /// Use `DatabaseConnection` as the injected state type.
         #[arg(long)]
         orm: bool,
         /// Overwrite existing files if present.
@@ -75,12 +515,382 @@ pub enum Command {
         force: bool,
     },
 
+    /// Generate a state processor skeleton (`Processor`).
+    #[command(name = "make:processor", visible_alias = "make-processor")]
+    MakeProcessor {
+        /// Optional explicit processor struct name.
+        name: Option<String>,
+        /// Target resource name in `PascalCase`.
+        #[arg(long)]
+        resource: Option<String>,
+        /// Processor kind (`create`, `update`, `delete`, `custom`, or `messenger`).
+        #[arg(long)]
+        kind: Option<String>,
+        /// Custom input DTO type name.
+        #[arg(long)]
+        input: Option<String>,
+        /// Custom output DTO type name.
+        #[arg(long)]
+        output: Option<String>,
+        /// Parent source directory.
+        #[arg(long, default_value = "src")]
+        dir: PathBuf,
+        /// Injected state field name (e.g. `db` or `store`).
+        #[arg(long)]
+        state: Option<String>,
+        /// Use `DatabaseConnection` as the injected state type.
+        #[arg(long)]
+        orm: bool,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Generate a request or response DTO module.
+    #[command(name = "make:dto", visible_alias = "make-dto")]
+    MakeDto {
+        /// Base DTO name in `PascalCase` (e.g. `Discount`).
+        name: String,
+        /// DTO kind (`input`, `output`, or `both`).
+        #[arg(long, default_value = "both")]
+        kind: String,
+        /// Comma-separated field definitions.
+        #[arg(long)]
+        fields: Option<String>,
+        /// Parent source directory.
+        #[arg(long, default_value = "src")]
+        dir: PathBuf,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Generate a `SecurityVoter` skeleton.
+    #[command(name = "make:voter", visible_alias = "make-voter")]
+    MakeVoter {
+        /// Voter struct name in `PascalCase` (e.g. `BookOwnerVoter`).
+        name: String,
+        /// Optional target resource short name.
+        #[arg(long)]
+        resource: Option<String>,
+        /// Security attribute checked by `supports`.
+        #[arg(long, default_value = "RESOURCE_EDIT")]
+        attribute: String,
+        /// Parent source directory.
+        #[arg(long, default_value = "src")]
+        dir: PathBuf,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+        /// Skip automatic `src/lib.rs` wiring.
+        #[arg(long)]
+        no_wire: bool,
+    },
+
+    /// Generate an `Authenticator` skeleton (`jwt`, `api-key`, or `bearer`).
+    #[command(name = "make:authenticator", visible_alias = "make-authenticator")]
+    MakeAuthenticator {
+        /// Authenticator struct name in `PascalCase`.
+        name: Option<String>,
+        /// Authentication scheme (`jwt`, `api-key`, or `bearer`).
+        #[arg(long)]
+        kind: Option<String>,
+        /// Parent source directory.
+        #[arg(long, default_value = "src")]
+        dir: PathBuf,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+        /// Skip automatic `src/lib.rs` wiring.
+        #[arg(long)]
+        no_wire: bool,
+    },
+
+    /// Generate a `LifecycleHook` skeleton.
+    #[command(name = "make:hook", visible_alias = "make-hook")]
+    MakeHook {
+        /// Hook struct name in `PascalCase` (e.g. `AuditHook`).
+        name: String,
+        /// Parent source directory.
+        #[arg(long, default_value = "src")]
+        dir: PathBuf,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+        /// Skip automatic `src/lib.rs` wiring.
+        #[arg(long)]
+        no_wire: bool,
+    },
+
+    /// Generate a `CustomFilter` skeleton.
+    #[command(name = "make:filter", visible_alias = "make-filter")]
+    MakeFilter {
+        /// Filter struct name in `PascalCase` (e.g. `RecentBooksFilter`).
+        name: String,
+        /// Query parameter name advertised in OpenAPI and `hydra:search`.
+        #[arg(long, default_value = "q")]
+        param: String,
+        /// Parsed Rust value type.
+        #[arg(long, default_value = "String")]
+        value_type: String,
+        /// Parent source directory.
+        #[arg(long, default_value = "src")]
+        dir: PathBuf,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Generate a `veyrheim_test::TestClient` integration test skeleton.
+    #[command(name = "make:test", visible_alias = "make-test")]
+    MakeTest {
+        /// Resource name in `PascalCase` (e.g. `Article`).
+        resource: String,
+        /// Optional explicit base route path.
+        #[arg(long)]
+        path: Option<String>,
+        /// Output directory for integration tests.
+        #[arg(long, default_value = "tests")]
+        dir: PathBuf,
+        /// Include ORM test bootstrap comments.
+        #[arg(long)]
+        orm: bool,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Generate a SQL or Rust database seeder.
+    #[command(name = "make:seeder", visible_alias = "make-seeder")]
+    MakeSeeder {
+        /// Seeder name (e.g. `Books`).
+        name: String,
+        /// Generate a SQL seed script under `seeds/`.
+        #[arg(long)]
+        sql: bool,
+        /// Generate a Rust seeder module under `src/seeders/`.
+        #[arg(long)]
+        rust: bool,
+        /// Optional table name hint.
+        #[arg(long)]
+        table: Option<String>,
+        /// Project directory override.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Optional explicit seeds directory.
+        #[arg(long)]
+        seeds_dir: Option<PathBuf>,
+        /// Overwrite existing files if present.
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Generate a new timestamped SQL migration file.
+    #[command(name = "make:migration", visible_alias = "make-migration")]
+    MakeMigration {
+        /// Migration name (e.g. `create_books`).
+        name: String,
+        /// Migrations directory override.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Project directory override.
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
+        /// Cargo workspace package name override.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
+    },
+
+    /// Create the configured database.
+    #[command(name = "db:create", visible_alias = "db-create")]
+    DbCreate {
+        /// Succeed without error if the database already exists.
+        #[arg(long)]
+        if_not_exists: bool,
+        /// Database connection options.
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// Drop the configured database.
+    #[command(name = "db:drop", visible_alias = "db-drop")]
+    DbDrop {
+        /// Confirm destructive database removal.
+        #[arg(long)]
+        force: bool,
+        /// Succeed without error if the database does not exist.
+        #[arg(long)]
+        if_exists: bool,
+        /// Database connection options.
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// Execute an ad-hoc SQL query against the configured database.
+    #[command(name = "db:query", visible_alias = "db-query")]
+    DbQuery {
+        /// SQL query string to execute.
+        sql: String,
+        /// Output format (`table` or `json`).
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Database connection options.
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// Run SQL database seeders.
+    #[command(name = "db:seed", visible_alias = "db-seed")]
+    DbSeed {
+        /// Seeds directory override (defaults to `<project>/seeds`).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Run a single specific SQL seed file.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Database connection options.
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// Validate live database schema against `SeaORM` entities.
+    #[command(
+        name = "db:schema:validate",
+        visible_aliases = ["db-schema-validate", "schema:validate"]
+    )]
+    DbSchemaValidate {
+        /// Output format (`table` or `json`).
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Database connection options.
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// Generate a new timestamped SQL migration file.
+    #[command(
+        name = "migrations:generate",
+        visible_aliases = ["migrations-generate", "migration:generate"]
+    )]
+    MigrationsGenerate {
+        /// Migration name (e.g. `create_books`).
+        name: String,
+        /// Migrations directory override.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Project directory override.
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
+        /// Cargo workspace package name override.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
+    },
+
+    /// Generate a migration from `SeaORM` entity schema diff against the database.
+    #[command(
+        name = "migrations:diff",
+        visible_aliases = ["migrations-diff", "migration:diff"]
+    )]
+    MigrationsDiff {
+        /// Optional migration name (defaults to `schema_diff`).
+        name: Option<String>,
+        /// Migrations directory override.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print generated SQL without writing a migration file.
+        #[arg(long)]
+        dry_run: bool,
+        /// Database connection options.
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// Apply pending database migrations.
+    #[command(
+        name = "migrations:migrate",
+        visible_aliases = ["migrations-migrate", "migration:up"]
+    )]
+    MigrationsMigrate {
+        /// Migrations directory override.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Maximum number of pending migrations to apply.
+        #[arg(long)]
+        steps: Option<usize>,
+        /// Preview SQL without modifying the database.
+        #[arg(long)]
+        dry_run: bool,
+        /// Database connection options.
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// Roll back applied database migrations.
+    #[command(
+        name = "migrations:rollback",
+        visible_aliases = ["migrations-rollback", "migration:down"]
+    )]
+    MigrationsRollback {
+        /// Migrations directory override.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Number of migrations to roll back.
+        #[arg(long, default_value_t = 1)]
+        steps: usize,
+        /// Preview rollback SQL without modifying the database.
+        #[arg(long)]
+        dry_run: bool,
+        /// Database connection options.
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// Show applied, pending, and drifted migrations.
+    #[command(
+        name = "migrations:status",
+        visible_aliases = ["migrations-status", "migration:status"]
+    )]
+    MigrationsStatus {
+        /// Migrations directory override.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Output format (`table` or `json`).
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Database connection options.
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// Drop all tables and re-apply all migrations.
+    #[command(
+        name = "migrations:fresh",
+        visible_aliases = ["migrations-fresh", "migration:fresh"]
+    )]
+    MigrationsFresh {
+        /// Migrations directory override.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Confirm destructive table drop.
+        #[arg(long)]
+        force: bool,
+        /// Run SQL seeders after re-applying migrations.
+        #[arg(long)]
+        seed: bool,
+        /// Seeds directory override when `--seed` is enabled.
+        #[arg(long)]
+        seeds_dir: Option<PathBuf>,
+        /// Database connection options.
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
     /// Generate TypeScript interfaces and a typed JSON-LD / Hydra client from OpenAPI 3.1.
     #[command(name = "generate:ts", visible_alias = "generate-ts")]
     GenerateTs {
-        /// Path to an OpenAPI 3.1 JSON file or an `http://`/`https://` URL (e.g. `http://127.0.0.1:3000/docs.json`).
+        /// Path to an OpenAPI 3.1 JSON file or `http://`/`https://` URL. When omitted, introspects the current project.
         #[arg(short, long)]
-        input: String,
+        input: Option<String>,
         /// Output `.ts` file path, or `-` to print to stdout.
         #[arg(short, long, default_value = "-")]
         output: String,
@@ -90,24 +900,399 @@ pub enum Command {
         /// Emit only TypeScript interfaces/types without the `fetch` client class.
         #[arg(long)]
         types_only: bool,
+        /// Cargo workspace package name override when `--input` is omitted.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
+        /// Cargo binary target name override when `--input` is omitted.
+        #[arg(long)]
+        bin: Option<String>,
+        /// Use static source analysis when `--input` is omitted.
+        #[arg(long)]
+        static_only: bool,
+        /// Project directory override when `--input` is omitted.
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
     },
 }
 
-/// Executes a parsed [`Cli`] command and returns a human-readable summary message.
+/// Executes a parsed [`Cli`] command and returns its rendered output.
 ///
 /// # Errors
 ///
-/// Returns an error if input parsing, HTTP fetching, scaffolding, or file I/O fails.
+/// Returns an error if input parsing, project discovery, introspection, database operations,
+/// scaffolding, or file I/O fails.
 pub async fn execute(cli: Cli) -> Result<String> {
+    let no_interaction = cli.no_interaction;
     match cli.command {
+        Command::List => Ok(run_list()),
+        Command::About { format, inspect } => run_about(&format, &inspect).await,
+        Command::Doctor {
+            format,
+            database_url,
+            inspect,
+        } => run_doctor(&format, database_url.as_deref(), &inspect).await,
+        Command::Completions { shell } => {
+            let parsed = CompletionShell::parse(&shell)?;
+            let mut cmd = Cli::command();
+            Ok(generate_completions(parsed, &mut cmd, "veyrheim"))
+        }
+        cmd @ (Command::New { .. }
+        | Command::Serve { .. }
+        | Command::Build { .. }
+        | Command::Start { .. }) => dispatch_lifecycle(cmd, no_interaction).await,
+        cmd @ (Command::RouteList { .. }
+        | Command::RouteMatch { .. }
+        | Command::DebugResource { .. }
+        | Command::DebugSecurity { .. }
+        | Command::DebugState { .. }
+        | Command::OpenApiExport { .. }
+        | Command::HydraExport { .. }
+        | Command::CachePurge { .. }) => dispatch_inspect(cmd).await,
+        cmd @ (Command::MakeResource { .. }
+        | Command::MakeEntity { .. }
+        | Command::MakeMapper { .. }
+        | Command::MakeProvider { .. }
+        | Command::MakeProcessor { .. }
+        | Command::MakeDto { .. }
+        | Command::MakeVoter { .. }
+        | Command::MakeAuthenticator { .. }
+        | Command::MakeHook { .. }
+        | Command::MakeFilter { .. }
+        | Command::MakeTest { .. }
+        | Command::MakeSeeder { .. }
+        | Command::MakeMigration { .. }) => dispatch_make(cmd, no_interaction),
+        cmd @ (Command::DbCreate { .. }
+        | Command::DbDrop { .. }
+        | Command::DbQuery { .. }
+        | Command::DbSeed { .. }
+        | Command::DbSchemaValidate { .. }) => dispatch_db(cmd).await,
+        cmd @ (Command::MigrationsGenerate { .. }
+        | Command::MigrationsDiff { .. }
+        | Command::MigrationsMigrate { .. }
+        | Command::MigrationsRollback { .. }
+        | Command::MigrationsStatus { .. }
+        | Command::MigrationsFresh { .. }) => dispatch_migrations(cmd).await,
+        Command::GenerateTs {
+            input,
+            output,
+            client_name,
+            types_only,
+            package,
+            bin,
+            static_only,
+            project_dir,
+        } => {
+            run_generate_ts(
+                input.as_deref(),
+                &output,
+                client_name,
+                types_only,
+                &InspectArgs {
+                    url: None,
+                    package,
+                    bin,
+                    static_only,
+                    no_build: false,
+                    project_dir,
+                },
+            )
+            .await
+        }
+    }
+}
+
+async fn run_about(format: &str, inspect: &InspectArgs) -> Result<String> {
+    let fmt = OutputFormat::parse(format)?;
+    let project =
+        ProjectContext::discover(inspect.project_dir.as_deref(), inspect.package.as_deref()).ok();
+    let inspected = match project.as_ref() {
+        Some(proj) => inspect_project(proj, &inspect.to_options()).await.ok(),
+        None => None,
+    };
+    let warnings = inspected
+        .as_ref()
+        .map_or(&[][..], |r| r.warnings.as_slice());
+    let db_redacted = project
+        .as_ref()
+        .and_then(|p| p.database_url.as_deref())
+        .map(redact_database_url);
+    render_about(
+        project.as_ref(),
+        inspected.as_ref().map(|r| &r.manifest),
+        warnings,
+        db_redacted.as_deref(),
+        fmt,
+    )
+}
+
+async fn run_doctor(
+    format: &str,
+    database_url: Option<&str>,
+    inspect: &InspectArgs,
+) -> Result<String> {
+    let fmt = OutputFormat::parse(format)?;
+    let project =
+        ProjectContext::discover(inspect.project_dir.as_deref(), inspect.package.as_deref()).ok();
+    let inspect_outcome: Option<Result<InspectResult, String>> = match project.as_ref() {
+        Some(proj) => Some(
+            inspect_project(proj, &inspect.to_options())
+                .await
+                .map_err(|e| format!("{e:#}")),
+        ),
+        None => None,
+    };
+    let effective_db_url = database_url
+        .map(ToOwned::to_owned)
+        .or_else(|| project.as_ref().and_then(|p| p.database_url.clone()));
+
+    let db_check = match effective_db_url.as_deref() {
+        Some(url) => Some(test_connection(url).await.map_err(|e| format!("{e:#}"))),
+        None => None,
+    };
+
+    let migration_check = match (effective_db_url.as_deref(), project.as_ref()) {
+        (Some(url), Some(proj)) if proj.migrations_dir.is_dir() => Some(
+            migration_status(url, &proj.migrations_dir)
+                .await
+                .map(|r| format!("{} applied, {} pending", r.applied_count, r.pending_count))
+                .map_err(|e| format!("{e:#}")),
+        ),
+        _ => None,
+    };
+
+    let inspect_ref = inspect_outcome
+        .as_ref()
+        .map(|res| res.as_ref().map_err(Clone::clone));
+    let checks = build_doctor_checks(project.as_ref(), inspect_ref, db_check, migration_check);
+    let (report, all_ok) = render_doctor_report(&checks, fmt)?;
+    if all_ok {
+        Ok(report)
+    } else {
+        bail!("{report}")
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+async fn dispatch_lifecycle(cmd: Command, no_interaction: bool) -> Result<String> {
+    match cmd {
         Command::New {
             name,
             dir,
             resource,
+            db,
             orm,
             port,
             force,
-        } => run_new(&name, dir, resource, orm, port, force),
+        } => {
+            let mut prompter = TerminalPrompter::detect(no_interaction);
+            let spec = resolve_new_project_interactive(
+                &mut prompter,
+                name,
+                dir,
+                resource,
+                db,
+                orm,
+                port,
+                force,
+            )?;
+            let written = create_project_for_spec(&spec)?;
+            Ok(format!(
+                "Created Veyrheim project `{}` in `{}` ({} files).\nNext steps:\n  cd {}\n  cargo test\n  cargo run",
+                to_kebab_case(&spec.name),
+                spec.destination.display(),
+                written.len(),
+                spec.destination.display()
+            ))
+        }
+        Command::Serve {
+            host,
+            port,
+            no_watch,
+            open,
+            open_path,
+            package,
+            bin,
+            release,
+            watch_paths,
+            debounce_ms,
+            project_dir,
+        } => {
+            let project = ProjectContext::discover(project_dir.as_deref(), package.as_deref())?;
+            run_serve(
+                &project,
+                &ServeOptions {
+                    host,
+                    port,
+                    watch: !no_watch,
+                    open,
+                    open_path,
+                    package,
+                    bin,
+                    release,
+                    watch_paths,
+                    debounce_ms,
+                },
+            )
+            .await
+        }
+        Command::Build {
+            debug,
+            package,
+            bin,
+            target,
+            features,
+            all_features,
+            dump_openapi,
+            project_dir,
+        } => {
+            let project = ProjectContext::discover(project_dir.as_deref(), package.as_deref())?;
+            run_build(
+                &project,
+                &BuildOptions {
+                    release: !debug,
+                    package,
+                    bin,
+                    target,
+                    features,
+                    all_features,
+                    dump_openapi,
+                },
+            )
+            .await
+        }
+        Command::Start {
+            host,
+            port,
+            package,
+            bin,
+            debug,
+            build,
+            migrate,
+            database_url,
+            project_dir,
+        } => {
+            let project = ProjectContext::discover(project_dir.as_deref(), package.as_deref())?;
+            if migrate {
+                let url = resolve_database_url(database_url.as_deref(), Some(&project))?;
+                let _ = migrate_up(&url, &project.migrations_dir, None, false).await?;
+            }
+            run_start(
+                &project,
+                &StartOptions {
+                    host,
+                    port,
+                    package,
+                    bin,
+                    debug,
+                    build_if_missing: build,
+                },
+            )
+            .await
+        }
+        _ => unreachable!("non-lifecycle command routed to dispatch_lifecycle"),
+    }
+}
+
+async fn dispatch_inspect(cmd: Command) -> Result<String> {
+    match cmd {
+        Command::RouteList {
+            method,
+            resource,
+            path,
+            kind,
+            api_only,
+            format,
+            inspect,
+        } => {
+            let fmt = OutputFormat::parse(&format)?;
+            let inspected = introspect(&inspect).await?;
+            render_route_list(
+                &inspected.manifest,
+                &RouteListFilter {
+                    method,
+                    resource,
+                    path,
+                    kind,
+                    include_framework: !api_only,
+                },
+                fmt,
+            )
+        }
+        Command::RouteMatch {
+            method,
+            path,
+            format,
+            inspect,
+        } => {
+            let fmt = OutputFormat::parse(&format)?;
+            let inspected = introspect(&inspect).await?;
+            let matched = match_route(&inspected.manifest, &method, &path);
+            render_route_match(&matched, fmt)
+        }
+        Command::DebugResource {
+            name,
+            format,
+            inspect,
+        } => {
+            let fmt = OutputFormat::parse(&format)?;
+            let inspected = introspect(&inspect).await?;
+            render_debug_resource(&inspected.manifest, name.as_deref(), fmt)
+        }
+        Command::DebugSecurity { format, inspect } => {
+            let fmt = OutputFormat::parse(&format)?;
+            let inspected = introspect(&inspect).await?;
+            render_debug_security(&inspected.manifest, fmt)
+        }
+        Command::DebugState { format, inspect } => {
+            let fmt = OutputFormat::parse(&format)?;
+            let inspected = introspect(&inspect).await?;
+            render_debug_state(&inspected.manifest, fmt)
+        }
+        Command::OpenApiExport {
+            output,
+            compact,
+            inspect,
+        } => {
+            let inspected = introspect(&inspect).await?;
+            export_openapi(&inspected.manifest, &output, !compact)
+        }
+        Command::HydraExport {
+            output,
+            compact,
+            inspect,
+        } => {
+            let inspected = introspect(&inspect).await?;
+            export_hydra(&inspected.manifest, &output, !compact)
+        }
+        Command::CachePurge {
+            iris,
+            url,
+            ban_header,
+            package,
+            bin,
+            project_dir,
+        } => {
+            let project = ProjectContext::discover(project_dir.as_deref(), package.as_deref()).ok();
+            run_cache_purge(
+                project.as_ref(),
+                &CachePurgeOptions {
+                    iris,
+                    url,
+                    ban_header,
+                    package,
+                    bin,
+                },
+            )
+            .await
+        }
+        _ => unreachable!("non-inspect command routed to dispatch_inspect"),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn dispatch_make(cmd: Command, no_interaction: bool) -> Result<String> {
+    let mut prompter = TerminalPrompter::detect(no_interaction);
+    match cmd {
         Command::MakeResource {
             name,
             path,
@@ -115,96 +1300,428 @@ pub async fn execute(cli: Cli) -> Result<String> {
             id_type,
             operations,
             fields,
+            security,
             orm,
             force,
-        } => run_make_resource(name, path, dir, &id_type, &operations, fields, orm, force),
-        Command::GenerateTs {
+            no_wire,
+        } => {
+            let orm_opt = if orm {
+                Some(true)
+            } else if prompter.is_interactive() {
+                None
+            } else {
+                Some(false)
+            };
+            let (opts, resolved_security) = resolve_resource_options_interactive(
+                &mut prompter,
+                name,
+                path,
+                dir,
+                id_type,
+                operations,
+                fields,
+                orm_opt,
+                security,
+                force,
+            )?;
+            let pascal = to_pascal_case(&opts.name);
+            let snake = to_snake_case(&pascal);
+            let written = create_resource_with_security(&opts, resolved_security.as_deref())?;
+            let wire = maybe_wire(
+                &opts.dir,
+                WireItem::Resource {
+                    mod_name: snake.clone(),
+                    struct_name: pascal.clone(),
+                    store_type: (!opts.orm).then(|| format!("{snake}::store::{pascal}Store")),
+                },
+                no_wire,
+            )?;
+            Ok(format_make_resource_summary(
+                &pascal,
+                &snake,
+                opts.orm,
+                &written,
+                wire.as_ref(),
+            ))
+        }
+        Command::MakeEntity {
+            name,
+            table,
+            dir,
+            id_type,
+            fields,
+            belongs_to,
+            force,
+        } => {
+            let opts = resolve_entity_interactive(
+                &mut prompter,
+                name,
+                table,
+                dir,
+                id_type,
+                fields,
+                belongs_to,
+                force,
+            )?;
+            Ok(create_entity(&opts)?.summary)
+        }
+        Command::MakeMapper {
+            name,
+            dir,
+            fields,
+            force,
+        } => {
+            let parsed_fields = parse_optional_fields(fields.as_deref())?;
+            Ok(create_mapper(&MakeMapperOptions {
+                name,
+                dir,
+                fields: parsed_fields,
+                force,
+            })?
+            .summary)
+        }
+        Command::MakeProvider {
+            name,
+            resource,
+            kind,
+            uri_var,
+            dir,
+            state,
+            orm,
+            force,
+        } => {
+            let state_type = orm.then(|| "DatabaseConnection".to_owned());
+            let opts = resolve_provider_interactive(
+                &mut prompter,
+                resource,
+                kind,
+                name,
+                uri_var,
+                dir,
+                state,
+                state_type,
+                force,
+            )?;
+            Ok(create_provider(&opts)?.summary)
+        }
+        Command::MakeProcessor {
+            name,
+            resource,
+            kind,
             input,
             output,
-            client_name,
-            types_only,
-        } => run_generate_ts(&input, &output, client_name, types_only).await,
+            dir,
+            state,
+            orm,
+            force,
+        } => {
+            let state_type = orm.then(|| "DatabaseConnection".to_owned());
+            let opts = resolve_processor_interactive(
+                &mut prompter,
+                resource,
+                kind,
+                name,
+                input,
+                output,
+                dir,
+                state,
+                state_type,
+                force,
+            )?;
+            Ok(create_processor(&opts)?.summary)
+        }
+        Command::MakeDto {
+            name,
+            kind,
+            fields,
+            dir,
+            force,
+        } => {
+            let parsed_kind = DtoKind::parse(&kind)?;
+            let parsed_fields = parse_optional_fields(fields.as_deref())?;
+            Ok(create_dto(&MakeDtoOptions {
+                name,
+                resource: None,
+                kind: parsed_kind,
+                fields: parsed_fields,
+                dir,
+                force,
+            })?
+            .summary)
+        }
+        Command::MakeVoter {
+            name,
+            resource,
+            attribute,
+            dir,
+            force,
+            no_wire,
+        } => Ok(create_voter(&MakeVoterOptions {
+            name,
+            resource,
+            attribute,
+            dir,
+            no_wire,
+            force,
+        })?
+        .summary),
+        Command::MakeAuthenticator {
+            name,
+            kind,
+            dir,
+            force,
+            no_wire,
+        } => {
+            let opts =
+                resolve_authenticator_interactive(&mut prompter, name, kind, dir, no_wire, force)?;
+            Ok(create_authenticator(&opts)?.summary)
+        }
+        Command::MakeHook {
+            name,
+            dir,
+            force,
+            no_wire,
+        } => Ok(create_hook(&MakeHookOptions {
+            name,
+            dir,
+            no_wire,
+            force,
+        })?
+        .summary),
+        Command::MakeFilter {
+            name,
+            param,
+            value_type,
+            dir,
+            force,
+        } => Ok(create_filter(&MakeFilterOptions {
+            name,
+            param,
+            value_type,
+            dir,
+            force,
+        })?
+        .summary),
+        Command::MakeTest {
+            resource,
+            path,
+            dir,
+            orm,
+            force,
+        } => {
+            let discovered = ProjectContext::discover(dir.parent(), None).ok();
+            let crate_name = discovered
+                .as_ref()
+                .and_then(|p| p.package_name.clone())
+                .unwrap_or_else(|| "my_api".to_owned());
+            let use_orm = orm || discovered.is_some_and(|p| p.has_orm);
+            Ok(create_test(&MakeTestOptions {
+                resource,
+                crate_name,
+                path,
+                dir,
+                orm: use_orm,
+                force,
+            })?
+            .summary)
+        }
+        Command::MakeSeeder {
+            name,
+            sql,
+            rust,
+            table,
+            dir,
+            seeds_dir,
+            force,
+        } => {
+            let format = match (sql, rust) {
+                (true, true) => SeederFormat::Both,
+                (false, true) => SeederFormat::Rust,
+                _ => SeederFormat::Sql,
+            };
+            let project_dir = dir
+                .or_else(|| {
+                    seeds_dir
+                        .as_deref()
+                        .and_then(Path::parent)
+                        .map(Path::to_path_buf)
+                })
+                .or_else(|| ProjectContext::discover(None, None).ok().map(|p| p.root))
+                .unwrap_or_else(|| PathBuf::from("."));
+            Ok(create_seeder(&MakeSeederOptions {
+                name,
+                table,
+                format,
+                project_dir,
+                timestamp: None,
+                force,
+            })?
+            .summary)
+        }
+        Command::MakeMigration {
+            name,
+            dir,
+            project_dir,
+            package,
+        } => run_generate_migration(
+            &name,
+            dir.as_deref(),
+            project_dir.as_deref(),
+            package.as_deref(),
+        ),
+        _ => unreachable!("non-make command routed to dispatch_make"),
     }
 }
 
-fn run_new(
-    name: &str,
-    dir: Option<PathBuf>,
-    resource: String,
-    orm: bool,
-    port: u16,
-    force: bool,
-) -> Result<String> {
-    let destination = dir.unwrap_or_else(|| PathBuf::from(to_kebab_case(name)));
-    let written = create_project(&NewProjectOptions {
-        name: name.to_owned(),
-        destination: destination.clone(),
-        resource,
-        orm,
-        port,
-        force,
-    })?;
-    Ok(format!(
-        "Created Veyrheim project `{}` in `{}` ({} files).\nNext steps:\n  cd {}\n  cargo test\n  cargo run",
-        to_kebab_case(name),
-        destination.display(),
-        written.len(),
-        destination.display()
-    ))
+async fn dispatch_db(cmd: Command) -> Result<String> {
+    match cmd {
+        Command::DbCreate { if_not_exists, db } => {
+            let project = discover_optional_project(&db);
+            let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
+            create_database(&url, if_not_exists).await
+        }
+        Command::DbDrop {
+            force,
+            if_exists,
+            db,
+        } => {
+            let project = discover_optional_project(&db);
+            let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
+            drop_database(&url, force, if_exists).await
+        }
+        Command::DbQuery { sql, format, db } => {
+            let fmt = OutputFormat::parse(&format)?;
+            let project = discover_optional_project(&db);
+            let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
+            run_query(&url, &sql, fmt).await
+        }
+        Command::DbSeed { dir, file, db } => {
+            let project = discover_optional_project(&db);
+            let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
+            let seeds_dir = dir.unwrap_or_else(|| {
+                project
+                    .as_ref()
+                    .map_or_else(|| PathBuf::from("seeds"), |p| p.root.join("seeds"))
+            });
+            run_seeds(&url, &seeds_dir, file.as_deref()).await
+        }
+        Command::DbSchemaValidate { format, db } => {
+            let fmt = OutputFormat::parse(&format)?;
+            let project =
+                ProjectContext::discover(db.project_dir.as_deref(), db.package.as_deref())?;
+            let url = resolve_database_url(db.database_url.as_deref(), Some(&project))?;
+            let (report, is_valid) = validate_schema(&project, &url, fmt).await?;
+            if is_valid {
+                Ok(report)
+            } else {
+                bail!("{report}")
+            }
+        }
+        _ => unreachable!("non-db command routed to dispatch_db"),
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_make_resource(
-    name: String,
-    path: Option<String>,
-    dir: PathBuf,
-    id_type: &str,
-    operations: &str,
-    fields: Option<String>,
-    orm: bool,
-    force: bool,
-) -> Result<String> {
-    let id_type = IdType::parse(id_type)?;
-    let operations = OperationKind::parse_csv(operations)?;
-    let fields = match fields {
-        Some(raw) => FieldSpec::parse_csv(&raw)?,
-        None => Vec::new(),
-    };
-    let pascal = to_pascal_case(&name);
-    let snake = to_snake_case(&pascal);
-    let written = create_resource(&MakeResourceOptions {
-        name,
-        path,
-        dir,
-        id_type,
-        operations,
-        fields,
-        orm,
-        force,
-    })?;
-    let state_hint = if orm {
-        "  // Ensure `.state(db)` (DatabaseConnection) is registered on App".to_owned()
-    } else {
-        format!("  .state({snake}::store::{pascal}Store::default())")
-    };
-    let files_list = written
-        .iter()
-        .map(|p| format!("  - {}", p.display()))
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(format!(
-        "Generated `{pascal}` resource ({} files):\n{files_list}\n\nWire it in `src/lib.rs`:\n  pub mod {snake};\n{state_hint}\n  .resource::<{snake}::{pascal}>()",
-        written.len()
-    ))
+async fn dispatch_migrations(cmd: Command) -> Result<String> {
+    match cmd {
+        Command::MigrationsGenerate {
+            name,
+            dir,
+            project_dir,
+            package,
+        } => run_generate_migration(
+            &name,
+            dir.as_deref(),
+            project_dir.as_deref(),
+            package.as_deref(),
+        ),
+        Command::MigrationsDiff {
+            name,
+            dir,
+            dry_run,
+            db,
+        } => {
+            let mut project =
+                ProjectContext::discover(db.project_dir.as_deref(), db.package.as_deref())?;
+            if let Some(migrations_dir) = dir {
+                project.migrations_dir = migrations_dir;
+            }
+            let url = resolve_database_url(db.database_url.as_deref(), Some(&project))?;
+            generate_diff_migration(&project, &url, name.as_deref(), dry_run).await
+        }
+        Command::MigrationsMigrate {
+            dir,
+            steps,
+            dry_run,
+            db,
+        } => {
+            let project = discover_optional_project(&db);
+            let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
+            let migrations_dir = resolve_migrations_dir(dir.as_deref(), project.as_ref());
+            let report = migrate_up(&url, &migrations_dir, steps, dry_run).await?;
+            Ok(format_migration_run_report("Applied", &report))
+        }
+        Command::MigrationsRollback {
+            dir,
+            steps,
+            dry_run,
+            db,
+        } => {
+            let project = discover_optional_project(&db);
+            let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
+            let migrations_dir = resolve_migrations_dir(dir.as_deref(), project.as_ref());
+            let report = migrate_down(&url, &migrations_dir, steps, dry_run).await?;
+            Ok(format_migration_run_report("Rolled back", &report))
+        }
+        Command::MigrationsStatus { dir, format, db } => {
+            let fmt = OutputFormat::parse(&format)?;
+            let project = discover_optional_project(&db);
+            let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
+            let migrations_dir = resolve_migrations_dir(dir.as_deref(), project.as_ref());
+            let report = migration_status(&url, &migrations_dir).await?;
+            render_migration_status(&report, fmt)
+        }
+        Command::MigrationsFresh {
+            dir,
+            force,
+            seed,
+            seeds_dir,
+            db,
+        } => {
+            let project = discover_optional_project(&db);
+            let url = resolve_database_url(db.database_url.as_deref(), project.as_ref())?;
+            let migrations_dir = resolve_migrations_dir(dir.as_deref(), project.as_ref());
+            let effective_seeds = if seed {
+                Some(seeds_dir.unwrap_or_else(|| {
+                    project
+                        .as_ref()
+                        .map_or_else(|| PathBuf::from("seeds"), |p| p.root.join("seeds"))
+                }))
+            } else {
+                None
+            };
+            migrate_fresh(&url, &migrations_dir, force, effective_seeds.as_deref()).await
+        }
+        _ => unreachable!("non-migrations command routed to dispatch_migrations"),
+    }
 }
 
 async fn run_generate_ts(
-    input: &str,
+    input: Option<&str>,
     output: &str,
     client_name: String,
     types_only: bool,
+    inspect: &InspectArgs,
 ) -> Result<String> {
-    let openapi = load_openapi_json(input).await?;
+    let openapi = if let Some(src) = input {
+        load_openapi_json(src).await?
+    } else {
+        let inspected = introspect(inspect).await?;
+        inspected.manifest.openapi.ok_or_else(|| {
+            anyhow::anyhow!(
+                "OpenAPI specification is not available on the inspected application; pass `--input <file-or-url>`"
+            )
+        })?
+    };
     let ts = generate_typescript_from_openapi(
         &openapi,
         &TsCodegenOptions {
@@ -229,6 +1746,119 @@ async fn run_generate_ts(
         out_path.display(),
         ts.len()
     ))
+}
+
+async fn introspect(args: &InspectArgs) -> Result<InspectResult> {
+    let project = ProjectContext::discover(args.project_dir.as_deref(), args.package.as_deref())?;
+    inspect_project(&project, &args.to_options()).await
+}
+
+fn discover_optional_project(db: &DbArgs) -> Option<ProjectContext> {
+    ProjectContext::discover(db.project_dir.as_deref(), db.package.as_deref()).ok()
+}
+
+fn resolve_database_url(
+    explicit: Option<&str>,
+    project: Option<&ProjectContext>,
+) -> Result<String> {
+    if let Some(url) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(url.to_owned());
+    }
+    if let Some(url) = project.and_then(|p| p.database_url.as_deref()) {
+        return Ok(url.to_owned());
+    }
+    if let Ok(url) = std::env::var("DATABASE_URL")
+        && !url.trim().is_empty()
+    {
+        return Ok(url);
+    }
+    bail!("DATABASE_URL is not set; pass `--database-url <URL>` or set `DATABASE_URL` in `.env`")
+}
+
+fn resolve_migrations_dir(explicit: Option<&Path>, project: Option<&ProjectContext>) -> PathBuf {
+    explicit.map_or_else(
+        || project.map_or_else(|| PathBuf::from("migrations"), |p| p.migrations_dir.clone()),
+        Path::to_path_buf,
+    )
+}
+
+fn run_generate_migration(
+    name: &str,
+    dir: Option<&Path>,
+    project_dir: Option<&Path>,
+    package: Option<&str>,
+) -> Result<String> {
+    let project = ProjectContext::discover(project_dir, package).ok();
+    let migrations_dir = resolve_migrations_dir(dir, project.as_ref());
+    let path = generate_migration(&migrations_dir, name, None, None)?;
+    Ok(format!("Generated migration at `{}`.", path.display()))
+}
+
+fn parse_optional_fields(raw: Option<&str>) -> Result<Vec<FieldSpec>> {
+    match raw {
+        Some(csv) if !csv.trim().is_empty() => FieldSpec::parse_csv(csv),
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn format_make_resource_summary(
+    pascal: &str,
+    snake: &str,
+    orm: bool,
+    written: &[PathBuf],
+    wire: Option<&crate::wiring::WireReport>,
+) -> String {
+    let files_list = written
+        .iter()
+        .map(|p| format!("  - {}", p.display()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut out = format!(
+        "Generated `{pascal}` resource ({} files):\n{files_list}",
+        written.len()
+    );
+    if let Some(report) = wire
+        && !report.changes.is_empty()
+    {
+        let _ = write!(out, "\n\nUpdated `{}`:", report.file.display());
+        for change in &report.changes {
+            let _ = write!(out, "\n  - {change}");
+        }
+        return out;
+    }
+    let state_hint = if orm {
+        "  // Ensure `.state(db)` (DatabaseConnection) is registered on App".to_owned()
+    } else {
+        format!("  .state({snake}::store::{pascal}Store::default())")
+    };
+    let _ = write!(
+        out,
+        "\n\nWire it in `src/lib.rs`:\n  pub mod {snake};\n{state_hint}\n  .resource::<{snake}::{pascal}>()"
+    );
+    out
+}
+
+fn format_migration_run_report(verb: &str, report: &MigrationRunReport) -> String {
+    if report.executed.is_empty() {
+        return "No migrations to run.".to_owned();
+    }
+    let mut out = if report.dry_run {
+        format!(
+            "Dry run — would process {} migration(s):",
+            report.executed.len()
+        )
+    } else {
+        format!("{verb} {} migration(s):", report.executed.len())
+    };
+    for name in &report.executed {
+        let _ = write!(out, "\n  - {name}");
+    }
+    if report.dry_run && !report.preview_sql.is_empty() {
+        for (version, sql) in &report.preview_sql {
+            let _ = write!(out, "\n\n-- {version}\n{sql}");
+        }
+    }
+    out
 }
 
 async fn load_openapi_json(input: &str) -> Result<Value> {
