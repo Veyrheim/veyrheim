@@ -1,0 +1,14 @@
+---
+source: examples/bookstore/tests/books_http.rs
+expression: created
+---
+{
+  "@context": "/contexts/Book",
+  "@id": "/books/1",
+  "@type": "https://schema.org/Book",
+  "id": 1,
+  "price": "19.99",
+  "published_year": 1965,
+  "summary": "Desert planet epic",
+  "title": "Dune"
+}

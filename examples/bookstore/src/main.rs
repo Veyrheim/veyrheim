@@ -1,9 +1,25 @@
 //! Binary entry point for the Veyrheim bookstore example.
 
-fn main() {
-    println!(
-        "Veyrheim bookstore example {} (media type: {})",
-        bookstore::VERSION,
-        veyrheim::jsonld::JSONLD_MEDIA_TYPE
-    );
+use anyhow::Result;
+use tokio::net::TcpListener;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env().add_directive("info".parse()?))
+        .init();
+
+    let database_url =
+        std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".to_owned());
+    let db = bookstore::setup_database(&database_url).await?;
+    let router = bookstore::build_app(&db)?.into_router();
+
+    let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".to_owned());
+    let listener = TcpListener::bind(&addr).await?;
+    tracing::info!("Bookstore API listening on http://{addr}");
+    tracing::info!("Swagger UI:   http://{addr}/docs");
+    tracing::info!("OpenAPI JSON: http://{addr}/docs.json");
+    axum::serve(listener, router).await?;
+    Ok(())
 }

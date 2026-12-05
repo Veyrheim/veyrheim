@@ -1,0 +1,37 @@
+---
+source: examples/bookstore/tests/books_http.rs
+expression: collection
+---
+{
+  "@context": "/contexts/Book",
+  "@id": "/books",
+  "@type": "hydra:Collection",
+  "hydra:member": [
+    {
+      "@id": "/books/1",
+      "@type": "https://schema.org/Book",
+      "id": 1,
+      "price": "19.99",
+      "published_year": 1965,
+      "summary": "Desert planet epic",
+      "title": "Dune"
+    },
+    {
+      "@id": "/books/2",
+      "@type": "https://schema.org/Book",
+      "id": 2,
+      "price": "15.5",
+      "published_year": 1951,
+      "summary": null,
+      "title": "Foundation"
+    }
+  ],
+  "hydra:totalItems": 3,
+  "hydra:view": {
+    "@id": "/books?page=1",
+    "@type": "hydra:PartialCollectionView",
+    "hydra:first": "/books?page=1",
+    "hydra:last": "/books?page=2",
+    "hydra:next": "/books?page=2"
+  }
+}
