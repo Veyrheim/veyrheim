@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [v0.1.0] - 2026-12-05
+
 ### Framework
 - Compile-time `#[derive(ApiResource)]` macro with pure resource contracts, explicit `ItemProvider`, `CollectionProvider`, and `Processor` bindings, and compile-time filter and security validation.
 - Content negotiation for JSON-LD, Hydra collections, Hydra error and constraint violation payloads, and OpenAPI 3.1 with Swagger UI, ReDoc, and Scalar mounts.
