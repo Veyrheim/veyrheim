@@ -3974,6 +3974,21 @@ dependencies = [
 [[package]]
 name = "veyrheim-test"
 version = "0.1.0"
+dependencies = [
+ "axum",
+ "garde",
+ "http",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "uuid",
+ "veyrheim-axum",
+ "veyrheim-core",
+ "veyrheim-jsonld",
+ "veyrheim-macros",
+ "veyrheim-openapi",
+]
 
 [[package]]
 name = "walkdir"
