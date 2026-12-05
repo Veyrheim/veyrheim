@@ -71,19 +71,31 @@ impl CollectionProvider<Book> for BookCollectionProvider {
 
 ## Quickstart with `veyrheim-cli` and `veyrheim-test`
 
+Install the prebuilt `veyrheim` binary on macOS or Linux:
+
 ```bash
-# Scaffold a new project (add --orm for SQLite ORM entities and mappers)
-cargo run -p veyrheim-cli -- new acme-api --resource Product --orm
+curl -fsSL https://raw.githubusercontent.com/Veyrheim/veyrheim/main/scripts/install.sh | sh
+```
 
-# Generate a vertical resource slice (pure contract + providers + processors)
-cargo run -p veyrheim-cli -- make:resource Article \
-  --orm \
-  --fields "title:String,views:i32,summary:Option<String>"
+Inside this repository, run the workspace binary with `make cli ARGS="..."`.
 
-# Generate TypeScript interfaces and a typed JSON-LD / Hydra fetch client
-cargo run -p veyrheim-cli -- generate:ts \
-  --input http://127.0.0.1:3000/docs.json \
-  --output frontend/src/api.ts
+Create a project, generate a resource, apply SQL migrations, inspect routes, start the dev server, and generate a TypeScript client:
+
+```bash
+# Create a project with SQLite and a starter Product resource
+veyrheim new acme-api --resource Product --db sqlite
+cd acme-api
+
+# Generate an ORM-backed resource slice and apply SQL migrations
+veyrheim make:resource Article --orm --fields "title:String,views:i32,summary:Option<String>"
+veyrheim migrations:migrate
+
+# Inspect mounted routes and start the dev server with hot reload
+veyrheim route:list
+veyrheim serve --open
+
+# Generate TypeScript interfaces and a typed JSON-LD and Hydra fetch client
+veyrheim generate:ts --input http://127.0.0.1:3000/docs.json --output frontend/src/api.ts
 ```
 
 Test full JSON-LD and Hydra request pipelines in-process with `veyrheim-test`:
@@ -101,7 +113,7 @@ client
 
 ## Performance vs raw HTTP router
 
-Measured with `make bench-quick` (`crates/veyrheim-http/benches/http_overhead.rs`, in-memory store, release profile):
+Measured with `make bench` (`crates/veyrheim-http/benches/http_overhead.rs`, in-memory store, release profile):
 
 | Workload | Raw HTTP router | Veyrheim | Delta |
 | --- | --- | --- | --- |
@@ -123,11 +135,11 @@ veyrheim/
 │   ├── veyrheim-openapi/   # OpenAPI 3.1 and JSON Schema Draft 2020-12 from compile-time metadata
 │   ├── veyrheim-cache/     # HTTP caching (SHA-256 ETag, 304, Cache-Control, Vary, Cache-Tags) and IRI cache purging
 │   ├── veyrheim-test/      # In-process TestClient, JSON-LD/Hydra/Schema assertions, InMemoryStore and StaticFixtureProvider fakes
-│   └── veyrheim-cli/       # Project generator (new), make:resource, OpenAPI 3.1 TypeScript SDK generator (generate:ts)
+│   └── veyrheim-cli/       # 41-command CLI console (publish = false, distributed as prebuilt binaries)
 ├── examples/
 │   └── bookstore/          # End-to-end reference API (ORM + non-SQL FeaturedQuote + JWT + HTTP caching)
 └── docs/
-    └── adr/                # Architecture Decision Records (ADRs 0001 to 0006)
+    └── adr/                # Architecture Decision Records (ADRs 0001 to 0007)
 ```
 
 ## Documentation and ADRs
@@ -140,6 +152,7 @@ veyrheim/
   - [ADR 0004: Data Layer Design](docs/adr/0004-data-layer.md)
   - [ADR 0005: Extensibility and Security Architecture](docs/adr/0005-extensibility-and-security.md)
   - [ADR 0006: HTTP Caching Architecture](docs/adr/0006-http-caching.md)
+  - [ADR 0007: CLI console, `AppManifest` introspection, SQL migrations, and interactive makers](docs/adr/0007-cli-console-and-migrations.md)
 - [Brand and design system (`Veyrheim/brand`)](https://github.com/Veyrheim/brand)
 
 ## Capabilities
@@ -149,18 +162,38 @@ veyrheim/
 - **Hypermedia and API docs.** Strict `application/ld+json` negotiation, Hydra Entrypoint (`/`), standalone `/contexts/*` documents, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, `hydra:view` and `hydra:search`, operation overrides (`status`, `deprecated`, `sunset`), OpenAPI 3.1, JSON Schema Draft 2020-12 (`/schemas/{ShortName}.json`), and built-in Swagger UI, ReDoc, and Scalar routes.
 - **Security and extensibility.** Compile-time `SecurityExpr` rules, typed guards (`security_fn`, `security_post_denormalize_fn`), property-level field redaction, `SecurityVoter`, pluggable `Authenticator`, `LifecycleHook` stages (`PreRead` to `PostProcess`), `App::decorate_*` provider and processor decoration, and async `messenger` dispatch (`202 Accepted`).
 - **HTTP caching and invalidation.** `veyrheim-cache`, `#[api(cache(...))]`, strong SHA-256 `ETag`, conditional `If-None-Match` returning `304 Not Modified`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`, and IRI-based purging (`CachePurger`, `VarnishBanPurger`, `InMemoryCachePurger`).
-- **Testing, CLI, and benchmarks.** `veyrheim-test` (`TestClient`, JSON-LD, Hydra, and JSON Schema Draft 2020-12 assertions, `InMemoryStore`, `StaticFixtureProvider`), `veyrheim-cli` (`veyrheim new`, `veyrheim make:resource`, `veyrheim generate:ts`), reference `bookstore` example, and Criterion HTTP overhead benchmarks (`make bench`).
+- **Testing, CLI, and benchmarks.** `veyrheim-test` (`TestClient`, JSON-LD, Hydra, and JSON Schema Draft 2020-12 assertions, `InMemoryStore`, `StaticFixtureProvider`), 41-command `veyrheim-cli` console (`new`, `serve`, `make:*`, `route:list`, `migrations:*`, `generate:ts`), reference `bookstore` example, and Criterion HTTP overhead benchmarks (`make bench`).
 
 ## Development
 
-Requires **Rust 1.94+**. Run `make help` for development, production, testing, benchmarking, and documentation targets:
+Requires Rust 1.94+. Run `make help` to list all targets, including `fmt`, `install-cli`, `release`, and `clean`:
 
 ```bash
-make dev                  # Start seeded bookstore dev server and open landing page
-make run-bookstore-prod   # Build and run optimized release bookstore binary
-make bench-quick          # Run Criterion benchmarks vs raw HTTP router
-make ci                   # fmt-check, clippy (-D warnings), test (--all-features & --no-default-features), strict rustdoc
+make dev                  # Run the seeded bookstore dev server with hot reload
+make cli ARGS="list"      # Run the workspace veyrheim CLI
+make lint                 # Check rustfmt, Clippy (-D warnings), and strict rustdoc
+make test                 # Run workspace tests with --all-features and --no-default-features
+make bench                # Run Criterion HTTP overhead benchmarks
+make ci                   # Run lint and test
+make release-check        # Verify crate metadata, publish order, packaging, and workflows
 ```
+
+## Releases
+
+Framework crates and `veyrheim-cli` release on independent tags. Pass `DRY_RUN=1` to preview a release without changing files or git state:
+
+```bash
+# Bump the 9 publishable crates and create annotated tag vX.Y.Z
+make release TARGET=crates VERSION=X.Y.Z
+
+# Bump crates/veyrheim-cli/Cargo.toml and create annotated tag cli-vX.Y.Z
+make release TARGET=cli VERSION=X.Y.Z
+```
+
+Pushing a release tag runs the matching GitHub Actions workflow:
+
+- `vX.Y.Z` runs `.github/workflows/release-crates.yml`. The workflow verifies the workspace, publishes the 9 framework crates to crates.io in dependency order, and creates a GitHub Release.
+- `cli-vX.Y.Z` runs `.github/workflows/release-cli.yml`. The workflow builds prebuilt `veyrheim` binaries for Linux, macOS, and Windows and publishes them with `SHA256SUMS.txt` and `install.sh` on a GitHub Release.
 
 ## License
 

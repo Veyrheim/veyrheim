@@ -77,6 +77,17 @@ Code generators in `crates/veyrheim-cli/src/makers/`, `crates/veyrheim-cli/src/s
 - `apply_wiring_to_source()` and `wire_into_lib_rs()` in `crates/veyrheim-cli/src/wiring.rs` wire `WireItem` variants (`Module`, `Resource`, `Voter`, `Hook`, and `Authenticator`) into `src/lib.rs`. `make:resource`, `make:voter`, `make:hook`, and `make:authenticator` call `maybe_wire()` unless `--no-wire` is set.
 - Wiring inserts missing `pub mod`, `use`, and `App::new()` builder lines (`.state(...)`, `.resource::<T>()`, `.voter(...)`, `.hook(...)`, and `.authenticator(...)`) before `.build()`. Running the same wiring twice makes no changes. When `src/lib.rs` has no `App::new()` and `.build()` chain, `WireReport::manual_hints` outputs the exact lines to add manually.
 
+### 6. Binary-only CLI distribution and independent release cadence
+
+`veyrheim-cli` stays in the `veyrheim/` Cargo workspace with `publish = false` and an independent `version` in `crates/veyrheim-cli/Cargo.toml`. It ships prebuilt binaries on GitHub Releases rather than publishing a crate to crates.io.
+
+- Because `veyrheim-cli` stays in the workspace, `make ci` verifies `AppManifest` contracts, `veyrheim-openapi` codegen, and `examples/bookstore` together on every commit.
+- Prebuilt binaries install without compiling `veyrheim-cli` dependencies (`sea-orm` with `sqlx-all`, `notify`, `reqwest`, `syn`, and `clap`) on user machines. `publish = false` keeps crates.io limited to the 9 library crates.
+- `scripts/release.sh` separates the two release streams, and `Makefile` exposes it as `make release-check` and `make release TARGET=crates|cli VERSION=X.Y.Z`. `scripts/release.sh check` verifies that the 9 publishable crates share `[workspace.package].version` in dependency order and that `veyrheim-cli` and `bookstore` keep `publish = false`.
+- `scripts/release.sh crates <VERSION>` bumps `Cargo.toml` and creates the annotated `v<VERSION>` tag. Pushing that tag runs `.github/workflows/release-crates.yml` to verify the workspace, publish the 9 library crates to crates.io in dependency order, and create a GitHub Release.
+- `scripts/release.sh cli <VERSION>` bumps only `crates/veyrheim-cli/Cargo.toml` and creates the annotated `cli-v<VERSION>` tag. Pushing that tag runs `.github/workflows/release-cli.yml` to build release archives for Linux (`x86_64`, `aarch64`), macOS (`aarch64`, `x86_64`), and Windows (`x86_64`). The workflow then generates `SHA256SUMS.txt`, attaches `scripts/install.sh`, and publishes a GitHub Release.
+- `scripts/install.sh` resolves the latest `cli-v*` release or the tag in `VEYRHEIM_VERSION`. It downloads the matching macOS or Linux archive, checks its SHA-256 digest against `SHA256SUMS.txt`, and installs `veyrheim` into `VEYRHEIM_INSTALL_DIR`, which defaults to `$HOME/.local/bin`.
+
 ## Consequences
 
 - `veyrheim-core` stays independent of `axum`, `clap`, `notify`, `syn`, and `sea-orm` while defining the single `AppManifest` contract shared by `veyrheim-http` and `veyrheim-cli`.
@@ -84,3 +95,4 @@ Code generators in `crates/veyrheim-cli/src/makers/`, `crates/veyrheim-cli/src/s
 - `veyrheim serve` runs with no external watcher binary, releases listening ports on restarts and `Ctrl-C`, and loads `.env` files without `unsafe` code.
 - SQL migrations stay portable across SQLite, PostgreSQL, and MySQL, while `migrations:diff` and `db:schema:validate` detect schema drift without adding persistence attributes to `#[derive(ApiResource)]` structs.
 - Interactive makers and `src/lib.rs` auto-wiring remain deterministic and unit-testable in CI without pseudo-terminals.
+- `veyrheim-cli` ships updates on `cli-vX.Y.Z` tags without bumping the 9 crates.io packages, and users install prebuilt binaries with `scripts/install.sh`.
