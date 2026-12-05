@@ -20,7 +20,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
-veyrheim = { workspace = true, features = ["axum", "openapi", "swagger-ui", "seaorm"] }
+veyrheim = { workspace = true, features = ["axum", "openapi", "swagger-ui", "redoc", "scalar", "seaorm"] }
 
 [dev-dependencies]
 insta.workspace = true

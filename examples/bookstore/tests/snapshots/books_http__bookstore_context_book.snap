@@ -1,0 +1,20 @@
+---
+source: examples/bookstore/tests/books_http.rs
+expression: book_ctx
+---
+{
+  "@context": {
+    "@vocab": "/docs.jsonld#",
+    "hydra": "http://www.w3.org/ns/hydra/core#",
+    "id": "Book/id",
+    "title": "https://schema.org/name",
+    "price": "Book/price",
+    "summary": "Book/summary",
+    "published_year": "Book/published_year",
+    "author": {
+      "@id": "https://schema.org/author",
+      "@type": "@id"
+    },
+    "published_at": "Book/published_at"
+  }
+}

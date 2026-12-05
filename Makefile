@@ -8,7 +8,7 @@ DEV_PORT ?= 3000
 DEV_URL := http://$(DEV_HOST):$(DEV_PORT)
 
 .PHONY: help \
-        dev dev-books run-bookstore open-docs open-books smoke-bookstore \
+        dev dev-books run-bookstore open-docs open-redoc open-scalar open-books smoke-bookstore \
         test test-all test-no-default test-doc test-bookstore insta-review \
         fmt fmt-check clippy check build msrv ci \
         doc doc-open book book-serve \
@@ -24,7 +24,11 @@ help: ## Show available make targets grouped by category
 
 dev: ## Start the seeded bookstore dev server and open Swagger UI in your browser
 	@echo "Starting Bookstore dev server at $(DEV_URL)..."
+	@echo "  Entrypoint:    $(DEV_URL)/"
+	@echo "  Hydra Docs:    $(DEV_URL)/docs.jsonld"
 	@echo "  Swagger UI:    $(DEV_URL)/docs"
+	@echo "  ReDoc UI:      $(DEV_URL)/redoc"
+	@echo "  Scalar UI:     $(DEV_URL)/scalar"
 	@echo "  OpenAPI JSON:  $(DEV_URL)/docs.json"
 	@echo "  Books JSON-LD: $(DEV_URL)/books"
 	@( \
@@ -70,6 +74,16 @@ open-docs: ## Open Swagger UI for a running bookstore dev server
 	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/docs"; \
 	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/docs"; \
 	else echo "Open $(DEV_URL)/docs in your browser"; fi
+
+open-redoc: ## Open ReDoc UI for a running bookstore dev server
+	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/redoc"; \
+	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/redoc"; \
+	else echo "Open $(DEV_URL)/redoc in your browser"; fi
+
+open-scalar: ## Open Scalar UI for a running bookstore dev server
+	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/scalar"; \
+	elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$(DEV_URL)/scalar"; \
+	else echo "Open $(DEV_URL)/scalar in your browser"; fi
 
 open-books: ## Open /books JSON-LD for a running bookstore dev server
 	@if command -v open >/dev/null 2>&1; then open "$(DEV_URL)/books"; \

@@ -212,5 +212,7 @@ pub fn build_app(db: &DatabaseConnection) -> Result<BuiltApp, BuildError> {
                 .with_description("Reference JSON-LD / Hydra API built with Veyrheim and SeaORM."),
         )
         .docs("/docs")
+        .redoc("/redoc")
+        .scalar("/scalar")
         .build()
 }

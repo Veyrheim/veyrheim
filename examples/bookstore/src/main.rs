@@ -19,8 +19,13 @@ async fn main() -> Result<()> {
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".to_owned());
     let listener = TcpListener::bind(&addr).await?;
     tracing::info!("Bookstore API listening on http://{addr}");
+    tracing::info!("Entrypoint:      http://{addr}/");
+    tracing::info!("Hydra Docs:      http://{addr}/docs.jsonld");
     tracing::info!("Swagger UI:      http://{addr}/docs");
+    tracing::info!("ReDoc UI:        http://{addr}/redoc");
+    tracing::info!("Scalar UI:       http://{addr}/scalar");
     tracing::info!("OpenAPI JSON:    http://{addr}/docs.json");
+    tracing::info!("Book Schema:     http://{addr}/schemas/Book.json");
     tracing::info!("Authors JSON-LD: http://{addr}/authors");
     tracing::info!("Books JSON-LD:   http://{addr}/books");
     tracing::info!("Reviews JSON-LD: http://{addr}/reviews");

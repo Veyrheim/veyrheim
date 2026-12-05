@@ -1,7 +1,7 @@
 //! Real HTTP integration tests for the Bookstore example (`Author`, `Book`, `Review`) backed by
 //! SQLite in-memory.
 
-use reqwest::header::{ACCEPT, CONTENT_LOCATION, CONTENT_TYPE, LOCATION};
+use reqwest::header::{ACCEPT, CONTENT_LOCATION, CONTENT_TYPE, LINK, LOCATION};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -449,6 +449,102 @@ async fn validation_iri_errors_content_negotiation_and_openapi_over_real_http() 
             .to_ascii_lowercase()
             .contains("swagger")
     );
+
+    server.abort();
+}
+
+async fn get_jsonld(client: &Client, url: &str) -> reqwest::Response {
+    client
+        .get(url)
+        .header(ACCEPT, "application/ld+json")
+        .send()
+        .await
+        .expect("get jsonld")
+}
+
+#[tokio::test]
+async fn hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http() {
+    let (base, server) = spawn_bookstore().await;
+    let client = Client::new();
+    let expected_link = r#"</docs.jsonld>; rel="http://www.w3.org/ns/hydra/core#apiDocumentation""#;
+
+    // 1. Hydra Entrypoint at GET /
+    let resp = get_jsonld(&client, &format!("{base}/")).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
+    let entrypoint: Value = resp.json().await.expect("json");
+    insta::assert_json_snapshot!("bookstore_entrypoint", entrypoint);
+
+    // 2. External @context documents
+    let resp = get_jsonld(&client, &format!("{base}/contexts/Book")).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
+    let book_ctx: Value = resp.json().await.expect("json");
+    insta::assert_json_snapshot!("bookstore_context_book", book_ctx);
+
+    for path in [
+        "/contexts/Entrypoint",
+        "/contexts/Author",
+        "/contexts/Review",
+        "/contexts/Error",
+        "/contexts/ConstraintViolation",
+    ] {
+        let resp = get_jsonld(&client, &format!("{base}{path}")).await;
+        assert_eq!(resp.status(), StatusCode::OK, "GET {path}");
+        assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
+    }
+
+    // 3. Hydra ApiDocumentation at GET /docs.jsonld
+    let resp = get_jsonld(&client, &format!("{base}/docs.jsonld")).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
+    let hydra_docs: Value = resp.json().await.expect("json");
+    assert_eq!(hydra_docs["@type"], "hydra:ApiDocumentation");
+    assert_eq!(hydra_docs["hydra:title"], "Bookstore API");
+    assert_eq!(hydra_docs["hydra:entrypoint"], "/");
+    let class_titles: Vec<&str> = hydra_docs["hydra:supportedClass"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["hydra:title"].as_str())
+        .collect();
+    for expected in ["Author", "Book", "Review", "Error", "ConstraintViolation"] {
+        assert!(class_titles.contains(&expected));
+    }
+
+    // 4. Collection endpoint carries Hydra Link header
+    let resp = get_jsonld(&client, &format!("{base}/books")).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers().get(LINK).unwrap(), expected_link);
+
+    // 5. JSON Schema Draft 2020-12 endpoint
+    let resp = client
+        .get(format!("{base}/schemas/Book.json"))
+        .send()
+        .await
+        .expect("book schema");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(CONTENT_TYPE).unwrap(),
+        "application/schema+json; charset=utf-8"
+    );
+    let schema: Value = resp.json().await.expect("json");
+    assert_eq!(
+        schema["$schema"],
+        "https://json-schema.org/draft/2020-12/schema"
+    );
+    assert_eq!(schema["title"], "Book.jsonld");
+
+    // 6. ReDoc & Scalar UIs served alongside Swagger UI
+    for (path, needle) in [("/redoc", "redoc"), ("/scalar", "scalar")] {
+        let resp = client
+            .get(format!("{base}{path}"))
+            .send()
+            .await
+            .expect(path);
+        assert_eq!(resp.status(), StatusCode::OK, "GET {path}");
+        assert!(resp.text().await.unwrap().to_lowercase().contains(needle));
+    }
 
     server.abort();
 }

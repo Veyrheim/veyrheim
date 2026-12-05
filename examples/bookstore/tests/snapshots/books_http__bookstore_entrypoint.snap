@@ -1,0 +1,12 @@
+---
+source: examples/bookstore/tests/books_http.rs
+expression: entrypoint
+---
+{
+  "@context": "/contexts/Entrypoint",
+  "@id": "/",
+  "@type": "Entrypoint",
+  "author": "/authors",
+  "book": "/books",
+  "review": "/reviews"
+}

@@ -83,7 +83,7 @@ pub struct Book {
     pub published_year: i32,
 
     /// IRI reference to the book's [`Author`] (for example `"/authors/019..."`).
-    #[api(read, write, filter(exact))]
+    #[api(read, write, filter(exact), iri = "https://schema.org/author")]
     pub author: Iri<Author>,
 
     /// Timestamp when this book was added to the catalog.
