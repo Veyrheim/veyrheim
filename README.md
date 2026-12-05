@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  A compile-time <strong>JSON-LD / Hydra</strong> REST API framework for Rust (Edition 2024).
+  A compile-time <strong>JSON-LD / Hydra</strong> REST API framework for Rust.
 </p>
 
 Declare API resources with `#[derive(ApiResource)]` and pair each operation with an explicit state **provider** or **processor**. Veyrheim generates static metadata, typed DTOs per serialization group, exhaustive `{Resource}Filterable` enums, HTTP request pipelines, Hydra hypermedia responses, OpenAPI 3.1 and JSON Schema Draft 2020-12 documentation, and HTTP caching with zero runtime reflection and zero ORM coupling on your resources.
@@ -156,7 +156,7 @@ veyrheim/
 
 ## Development
 
-Requires **Rust 1.94+** (Edition 2024). Run `make help` for development, production, testing, benchmarking, and documentation targets:
+Requires **Rust 1.94+**. Run `make help` for development, production, testing, benchmarking, and documentation targets:
 
 ```bash
 make dev                  # Start seeded bookstore dev server and open landing page

@@ -243,7 +243,7 @@ We considered three options for async methods on `ItemProvider`, `CollectionProv
 | **B: `#[async_trait]` / `BoxFuture` on public trait** | `fn provide(...) -> Pin<Box<dyn Future<...> + Send + '_>>` | Requires `#[async_trait]` on every `impl` or manual `Box::pin(async move { ... })` | Yes | Box allocation on every call + macro dependency |
 | **C: `trait_variant` dual traits (`Local` + `Send`)** | Generates two traits per interface | Plain `async fn` | No | Extra trait surface area; Axum already mandates `Send` |
 
-**Recommendation: Option A.** In Rust Edition 2024 (MSRV 1.94), an `impl` block may write a plain `async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError>` to satisfy a trait method declared with `-> impl Future<Output = ...> + Send`, with the compiler enforcing `Send` at the implementation site. Static decorators (e.g., `struct CachingProcessor<P> { inner: P }`) compose with zero boxing, while an internal sealed `ErasedItemProvider` / `ErasedCollectionProvider` / `ErasedProcessor` adapter with blanket `impl` handles runtime registry storage and dynamic `.decorate_*()` layers cleanly.
+**Recommendation: Option A.** With MSRV 1.94, an `impl` block may write a plain `async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError>` to satisfy a trait method declared with `-> impl Future<Output = ...> + Send`, with the compiler enforcing `Send` at the implementation site. Static decorators (e.g., `struct CachingProcessor<P> { inner: P }`) compose with zero boxing, while an internal sealed `ErasedItemProvider` / `ErasedCollectionProvider` / `ErasedProcessor` adapter with blanket `impl` handles runtime registry storage and dynamic `.decorate_*()` layers cleanly.
 
 ### 4.3 Typed Contexts & `Page<R>`
 
@@ -429,7 +429,6 @@ Security rules, voters, authenticators, lifecycle hooks, decorators, custom oper
 
 Verified against crates.io on **2026-12-05**:
 
-- **Rust Edition:** `2024`
 - **Workspace MSRV:** `1.94` (governed by `sea-orm 2.0.4`, which specifies `rust-version = "1.94.0"`; all non-ORM crates require `<= 1.89`)
 - **Core Stack:**
   - Runtime & HTTP: `tokio 1.54.1`, `axum 0.8.9`, `tower 0.5.3`, `tower-http 0.7.1`, `http 1.6.0`

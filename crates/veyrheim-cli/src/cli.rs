@@ -26,7 +26,7 @@ pub struct Cli {
 /// Top-level `veyrheim` CLI subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Scaffold a new Veyrheim Edition 2024 API project.
+    /// Scaffold a new Veyrheim API project.
     New {
         /// Cargo package name (e.g. `my-store-api`).
         name: String,

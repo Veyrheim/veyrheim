@@ -2,7 +2,7 @@
 //!
 //! Commands:
 //!
-//! - `veyrheim new` — scaffold a new Veyrheim Edition 2024 project (`scaffold_project`).
+//! - `veyrheim new` — scaffold a new Veyrheim project (`scaffold_project`).
 //! - `veyrheim make:resource` — generate a pure API resource contract plus explicit provider and
 //!   processor skeletons (with optional `--orm` entity/mapper/query helpers)
 //!   (`scaffold_resource`).

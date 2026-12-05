@@ -15,7 +15,7 @@ Key requirements:
 2. Support for `rust_decimal::Decimal` range validation (e.g. `Book::price: Decimal`).
 3. Propagation of validation context (such as active operation validation groups) into nested/embedded structs.
 4. Accurate `propertyPath` strings honoring serialized API field names (including camelCase converters and nested paths like `author.name` or `items[0].price`).
-5. Active maintenance and Rust Edition 2024 compatibility.
+5. Active maintenance and Rust 1.94 compatibility.
 
 ---
 

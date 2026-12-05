@@ -53,7 +53,7 @@ export default function HomePage() {
         <div className="pt-1 max-w-[52ch]">
           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-[4px] border border-fd-border bg-fd-card text-xs font-mono tracking-[0.05em] uppercase text-fd-muted-foreground mb-6">
             <VeyrheimMark size={14} />
-            <span>Rust Edition 2024 · JSON-LD &amp; Hydra</span>
+            <span>Rust · JSON-LD &amp; Hydra</span>
           </div>
 
           <h1 className="text-4xl sm:text-5xl lg:text-[3.25rem] font-bold leading-[1.08] tracking-[-0.03em] text-fd-foreground">
@@ -83,8 +83,7 @@ export default function HomePage() {
 
           <div className="mt-10 pt-6 border-t border-fd-border flex flex-wrap gap-x-8 gap-y-2 text-sm text-fd-muted-foreground tabular-nums">
             <span>
-              <strong className="font-semibold text-fd-foreground">Edition</strong> Rust 2024 (MSRV
-              1.94)
+              <strong className="font-semibold text-fd-foreground">MSRV</strong> Rust 1.94
             </span>
             <span>
               <strong className="font-semibold text-fd-foreground">Wire format</strong> JSON-LD &amp;
