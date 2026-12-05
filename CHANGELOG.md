@@ -14,6 +14,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 - Reusable `veyrheim-orm` query and pagination helpers, `veyrheim-cache` HTTP caching and IRI invalidation, and `veyrheim-test` HTTP test client and fakes.
 - End-to-end `examples/bookstore` workspace example and Criterion HTTP overhead benchmarks.
 
+## [cli-v0.1.0] - 2026-12-05
+
 ### CLI
 - `veyrheim` CLI (`veyrheim-cli`) with 41 commands across 7 groups, `AppManifest` inspection, interactive makers, SQL-first migrations, `serve` hot-reload dev server, and shell completions.
-- Dual-tag release pipeline (`vX.Y.Z` for crates.io, `cli-vX.Y.Z` for cross-platform GitHub Release binaries and `scripts/install.sh`).
+- Prebuilt cross-platform binary release pipeline (`cli-vX.Y.Z` GitHub Releases, `SHA256SUMS.txt`, and `curl -fsSL https://veyrheim.vercel.app/install.sh | sh`).
