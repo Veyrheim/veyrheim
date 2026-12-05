@@ -11,9 +11,7 @@ async fn spawn_bookstore() -> (String, tokio::task::JoinHandle<()>) {
     let db = bookstore::setup_database("sqlite::memory:")
         .await
         .expect("setup sqlite memory db");
-    let router = bookstore::build_app(&db)
-        .expect("build bookstore app")
-        .into_router();
+    let router = bookstore::build_router(&db).expect("build bookstore router");
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -554,6 +552,68 @@ async fn hydra_entrypoint_contexts_docs_schemas_and_ui_routes_over_real_http() {
             .expect(path);
         assert_eq!(resp.status(), StatusCode::OK, "GET {path}");
         assert!(resp.text().await.unwrap().to_lowercase().contains(needle));
+    }
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn landing_page_serves_html_and_links_to_live_api_sections() {
+    let (base, server) = spawn_bookstore().await;
+    let client = Client::new();
+
+    let landing = client
+        .get(format!("{base}/"))
+        .header(ACCEPT, "text/html")
+        .send()
+        .await
+        .expect("landing page");
+    assert_eq!(landing.status(), StatusCode::OK);
+    assert!(
+        landing
+            .headers()
+            .get(CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+
+    let html = landing.text().await.expect("html");
+    let linked_paths = [
+        "/api",
+        "/api/docs",
+        "/api/redoc",
+        "/api/scalar",
+        "/api/docs.json",
+        "/api/docs.jsonld",
+        "/api/books",
+        "/api/authors",
+        "/api/reviews",
+        "/api/quotes",
+        "/api/book-statuses",
+        "/api/contexts/Book",
+        "/api/schemas/Book.json",
+    ];
+    for path in linked_paths {
+        assert!(
+            html.contains(&format!(r#"href="{path}""#)),
+            "landing page missing link `{path}`"
+        );
+        let resp = client
+            .get(format!("{base}{path}"))
+            .header(
+                ACCEPT,
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
+            .send()
+            .await
+            .expect("follow link");
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "linked endpoint `{path}` must respond 200 OK"
+        );
     }
 
     server.abort();

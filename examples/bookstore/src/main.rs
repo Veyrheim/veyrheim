@@ -13,7 +13,7 @@ async fn main() -> Result<()> {
         std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".to_owned());
     let db = bookstore::setup_database(&database_url).await?;
     bookstore::seed_sample_data(&db).await?;
-    let router = bookstore::build_app(&db)?.into_router();
+    let router = bookstore::build_router(&db)?;
 
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".to_owned());
     let listener = TcpListener::bind(&addr).await?;

@@ -7,10 +7,13 @@
 pub mod auth;
 pub mod author;
 pub mod book;
+pub mod landing;
 pub mod quote;
 pub mod review;
 pub mod status;
 
+use axum::Router;
+use axum::routing::get;
 use chrono::Utc;
 use rust_decimal::Decimal;
 use sea_orm::ActiveValue::Set;
@@ -173,13 +176,26 @@ pub async fn seed_sample_data(db: &DatabaseConnection) -> Result<(), DbErr> {
     Ok(())
 }
 
-/// Builds the configured Veyrheim [`BuiltApp`] for the bookstore API.
+/// Builds the configured Veyrheim [`BuiltApp`] for the bookstore `/api`.
 ///
 /// # Errors
 ///
 /// Returns [`BuildError`] if any required provider or processor is missing.
 pub fn build_app(db: &DatabaseConnection) -> Result<BuiltApp, BuildError> {
     build_app_with_jwt_secret(db, DEFAULT_JWT_SECRET)
+}
+
+/// Builds the full bookstore HTTP [`Router`] serving the HTML landing page at `/` alongside the
+/// JSON-LD / Hydra API under `/api`.
+///
+/// # Errors
+///
+/// Returns [`BuildError`] if any required provider, processor, or shared state is missing.
+pub fn build_router(db: &DatabaseConnection) -> Result<Router, BuildError> {
+    let api_router = build_app(db)?.into_router();
+    Ok(Router::new()
+        .route("/", get(landing::index))
+        .merge(api_router))
 }
 
 /// Builds the bookstore [`BuiltApp`] using an explicit HS256 JWT signing secret and in-memory
