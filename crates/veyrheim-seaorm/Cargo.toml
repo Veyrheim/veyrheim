@@ -11,12 +11,15 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-sea-orm.workspace = true
+sea-orm = { workspace = true, features = ["with-chrono", "with-rust_decimal", "with-uuid"] }
 veyrheim-core.workspace = true
 
 [dev-dependencies]
-sea-orm = { workspace = true, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite"] }
+chrono.workspace = true
+rust_decimal.workspace = true
+sea-orm = { workspace = true, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "with-chrono", "with-rust_decimal", "with-uuid"] }
 tokio.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

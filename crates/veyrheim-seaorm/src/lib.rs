@@ -4,9 +4,13 @@
 //! access and model-to-resource mapping lives explicitly in user-written providers and
 //! processors. This crate provides ergonomic, zero-magic helpers:
 //!
-//! - [`paginate()`]: executes a paginated SeaORM `Select` query and produces a [`veyrheim_core::Page`]
-//!   given an explicit model-to-resource mapping closure.
-//! - [`db_err_to_api_error`] & [`SeaOrmResultExt`]: maps [`sea_orm::DbErr`] to
+//! - [`SeaOrmQueryExt`]: `.apply_filters(ctx.filters(), col_map)` and
+//!   `.apply_order(ctx.order(), col_map)` powered by exhaustive `match` over generated
+//!   `{Resource}Filterable` enums.
+//! - [`paginate()`] & [`paginate_cursor()`]: numbered, partial (no-count), and cursor pagination.
+//! - [`ensure_iri_exists()`] & [`find_by_uri_variables()`]: IRI existence validation and typed
+//!   primary-key lookups.
+//! - [`db_err_to_api_error()`] & [`SeaOrmResultExt`]: maps [`sea_orm::DbErr`] to
 //!   [`veyrheim_core::ApiError`].
 //!
 //! # Layer boundaries
@@ -16,9 +20,13 @@
 
 pub mod error;
 pub mod paginate;
+pub mod query;
+pub mod relation;
 
 pub use error::{SeaOrmResultExt, db_err_to_api_error};
-pub use paginate::paginate;
+pub use paginate::{paginate, paginate_cursor};
+pub use query::SeaOrmQueryExt;
+pub use relation::{ensure_iri_exists, find_by_uri_variables};
 
 /// The crate version string from `Cargo.toml`.
 ///

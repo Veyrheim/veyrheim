@@ -2366,6 +2366,7 @@ checksum = "40bc08e0aa1963295a30473f98d9b4c9c2b0b3a028381e0143cb2647d0a59a32"
 dependencies = [
  "async-stream",
  "async-trait",
+ "chrono",
  "derive-where",
  "derive_more",
  "futures-util",
@@ -2420,6 +2421,7 @@ version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "546040c653a705e60ec65ecd3191a809603734bebbc225775916dea9ae409b31"
 dependencies = [
+ "chrono",
  "ordered-float",
  "rust_decimal",
  "sea-query-derive",
@@ -2700,6 +2702,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "cfg-if",
+ "chrono",
  "crc",
  "crossbeam-queue",
  "either",
@@ -2776,6 +2779,7 @@ dependencies = [
  "bitflags",
  "byteorder",
  "bytes",
+ "chrono",
  "crc",
  "digest",
  "dotenvy",
@@ -2805,6 +2809,7 @@ dependencies = [
  "base64 0.22.1",
  "bitflags",
  "byteorder",
+ "chrono",
  "crc",
  "dotenvy",
  "etcetera",
@@ -2839,6 +2844,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88b6b78a34ddcb1db4046d462db8f79cee811019d7297b99fca8fac5de26672e"
 dependencies = [
  "atoi 2.0.0",
+ "chrono",
  "flume",
  "form_urlencoded",
  "futures-channel",
@@ -3519,8 +3525,11 @@ dependencies = [
 name = "veyrheim-seaorm"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "rust_decimal",
  "sea-orm",
  "tokio",
+ "uuid",
  "veyrheim-core",
 ]
 
