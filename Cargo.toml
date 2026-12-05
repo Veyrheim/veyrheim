@@ -88,3 +88,8 @@ sea-orm = { version = "2.0.4", default-features = false }
 # Testing
 insta = { version = "1.49.0", features = ["json", "redactions"] }
 trybuild = "1.0.126"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

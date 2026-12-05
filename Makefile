@@ -6,9 +6,11 @@ MSRV := 1.94.0
 DEV_HOST ?= 127.0.0.1
 DEV_PORT ?= 3000
 DEV_URL := http://$(DEV_HOST):$(DEV_PORT)
+PROD_LOG ?= bookstore=info,warn
 
 .PHONY: help \
         dev dev-books run-bookstore open-docs open-redoc open-scalar open-books smoke-bookstore \
+        build-bookstore run-bookstore-prod \
         test test-all test-no-default test-doc test-bookstore insta-review \
         fmt fmt-check clippy check build msrv ci \
         doc doc-open book book-serve \
@@ -17,7 +19,7 @@ DEV_URL := http://$(DEV_HOST):$(DEV_PORT)
 help: ## Show available make targets grouped by category
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} \
 		/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } \
-		/^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 } \
+		/^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } \
 		END { printf "\n" }' $(MAKEFILE_LIST)
 
 ##@ Development (Bookstore)
@@ -102,6 +104,16 @@ smoke-bookstore: ## Start bookstore briefly on port 3101, verify /books and /doc
 	curl -sf -H "Accept: application/ld+json" "http://127.0.0.1:3101/books" | python3 -m json.tool; \
 	kill $$PID 2>/dev/null || true; \
 	wait $$PID 2>/dev/null || true
+
+##@ Production (Bookstore)
+
+build-bookstore: ## Build optimized production release binary for bookstore
+	$(CARGO) build -p bookstore --release
+	@ls -lh target/release/bookstore
+
+run-bookstore-prod: build-bookstore ## Run the release bookstore binary (RUST_LOG=$(PROD_LOG)) for prod performance
+	@echo "Running Bookstore (release) at $(DEV_URL)..."
+	RUST_LOG="$(PROD_LOG)" BIND_ADDR="$(DEV_HOST):$(DEV_PORT)" ./target/release/bookstore
 
 ##@ Testing
 
