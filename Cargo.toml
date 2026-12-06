@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
@@ -39,15 +39,15 @@ must_use_candidate = "allow"
 
 # External crate dependencies shared across workspace crates.
 [workspace.dependencies]
-veyrheim = { path = "crates/veyrheim", version = "0.4.0" }
-veyrheim-core = { path = "crates/veyrheim-core", version = "0.4.0" }
-veyrheim-macros = { path = "crates/veyrheim-macros", version = "0.4.0" }
-veyrheim-http = { path = "crates/veyrheim-http", version = "0.4.0" }
-veyrheim-orm = { path = "crates/veyrheim-orm", version = "0.4.0" }
-veyrheim-jsonld = { path = "crates/veyrheim-jsonld", version = "0.4.0" }
-veyrheim-openapi = { path = "crates/veyrheim-openapi", version = "0.4.0" }
-veyrheim-cache = { path = "crates/veyrheim-cache", version = "0.4.0" }
-veyrheim-test = { path = "crates/veyrheim-test", version = "0.4.0" }
+veyrheim = { path = "crates/veyrheim", version = "0.5.0" }
+veyrheim-core = { path = "crates/veyrheim-core", version = "0.5.0" }
+veyrheim-macros = { path = "crates/veyrheim-macros", version = "0.5.0" }
+veyrheim-http = { path = "crates/veyrheim-http", version = "0.5.0" }
+veyrheim-orm = { path = "crates/veyrheim-orm", version = "0.5.0" }
+veyrheim-jsonld = { path = "crates/veyrheim-jsonld", version = "0.5.0" }
+veyrheim-openapi = { path = "crates/veyrheim-openapi", version = "0.5.0" }
+veyrheim-cache = { path = "crates/veyrheim-cache", version = "0.5.0" }
+veyrheim-test = { path = "crates/veyrheim-test", version = "0.5.0" }
 
 # Runtime & HTTP
 axum = "0.8.9"

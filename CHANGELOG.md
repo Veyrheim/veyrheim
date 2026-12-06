@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [v0.5.0] - 2026-12-06
+
 ### Framework
 - Added dedicated `README.md`, `LICENSE.md`, `documentation`, `readme`, and `[package.metadata.docs.rs]` (`all-features = true`) metadata to all workspace crates and verified packaging inclusion in `scripts/release.sh check`.
 - Fixed `veyrheim-test`'s `StaticFixtureProvider` to honor partial pagination consistently with `InMemoryStore`.
