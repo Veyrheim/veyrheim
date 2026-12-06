@@ -8,9 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
-### CLI
-- Fixed workspace manifest inheritance (`default-features = false` on `[workspace.dependencies].veyrheim`) for MSRV Cargo 1.94 compatibility.
-- Fixed `migrations:diff` on MySQL to map `UNIQUE` and `PRIMARY KEY` `String` columns without explicit `column_type` to `VARCHAR(255)` instead of `TEXT` (avoiding MySQL error 1170).
+### Framework
+- Omitted the Hydra Entrypoint (`GET /` and `HydraEntrypoint` schema) from generated OpenAPI 3.1 documents by default. Opt in with `OpenApiInfo::with_entrypoint()`. Calling `App::disable_entrypoint()` automatically hides the entrypoint in OpenAPI, while the runtime Hydra Entrypoint route remains unchanged.
 
 ## [cli-v0.6.0] - 2026-12-06
 

@@ -22,10 +22,10 @@ Add `veyrheim` to your `Cargo.toml` (requires Rust 1.94+):
 
 ```toml
 [dependencies]
-veyrheim = { version = "0.6", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm", "cache"] }
+veyrheim = { version = "0.7", features = ["openapi", "swagger-ui", "orm", "cache"] }
 
 [dev-dependencies]
-veyrheim = { version = "0.6", features = ["test-utils"] }
+veyrheim = { version = "0.7", features = ["test-utils"] }
 ```
 
 ## Feature flags

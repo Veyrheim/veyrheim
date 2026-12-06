@@ -32,7 +32,8 @@ All solutions must preserve Veyrheim's four foundational pillars: pure API resou
 
 ### 2. Customer-ready OpenAPI 3.1 and `App::customize_openapi`
 
-- `OpenApiInfo` in `crates/veyrheim-openapi/src/builder.rs` adds `.with_terms_of_service(...)`, `.with_contact(...)`, `.with_license(...)`, `.with_external_docs(...)`, `.with_server(...)`, `.with_tag(...)`, and `.with_entrypoint_tag(...)`.
+- `OpenApiInfo` in `crates/veyrheim-openapi/src/builder.rs` adds `.with_terms_of_service(...)`, `.with_contact(...)`, `.with_license(...)`, `.with_external_docs(...)`, `.with_server(...)`, `.with_tag(...)`, `.with_entrypoint()`, `.hide_entrypoint()`, and `.with_entrypoint_tag(...)`.
+- OpenAPI 3.1 omits the Hydra Entrypoint operation (`GET /`) and `HydraEntrypoint` schema by default while keeping the runtime Hydra Entrypoint route active. Applications opt in with `OpenApiInfo::with_entrypoint()`, and calling `App::disable_entrypoint()` automatically hides the entrypoint in OpenAPI.
 - Protected operations (any operation whose `SecurityExpr::requires_auth()` is `true`) automatically emit `security` requirements referencing all registered `OpenApiInfo` security schemes.
 - Operations using `normalization_groups` or `denormalization_groups` emit dedicated group-scoped schemas (`{ShortName}.{group}.jsonld`, `{ShortName}Write.{group}`, `{ShortName}Patch.{group}`). Default write, patch, and collection schemas are omitted when no operation references them, eliminating empty component schemas on read-only and enum resources.
 - `App` in `crates/veyrheim-http/src/app.rs` adds `App::customize_openapi(impl FnOnce(&mut OpenApi))` (applied before storing the OpenAPI document on both the router and `BuiltApp::manifest()`) and `App::scalar_html(impl Into<String>)` for custom Scalar branding. Swagger UI enables `persistAuthorization`, `filter`, and `tryItOutEnabled` by default.
@@ -49,7 +50,7 @@ All solutions must preserve Veyrheim's four foundational pillars: pure API resou
 
 ### 4. Slim 3-file `veyrheim make:resource` slices
 
-- `veyrheim make:resource` (`crates/veyrheim-cli/src/scaffold_resource.rs`) now generates three files per resource (`mod.rs`, `entity/mod.rs`, `mapper/mod.rs`) wired to `OrmProvider<R>` and `OrmProcessor<R>`, cutting standard CRUD scaffolding from 10 files to 3 while preserving pure contracts and explicit handlers.
+- `veyrheim make:resource` (`crates/veyrheim-cli/src/scaffold_resource.rs`) generates three Rust files per resource (`mod.rs`, `entity/mod.rs`, `mapper/mod.rs`) wired to `OrmProvider<R>` and `OrmProcessor<R>`, cutting standard CRUD files from 10 to 3 while preserving pure contracts and explicit handlers. In Create mode, `make:resource` also asks one yes/no question (default `Y`) to stage a dialect-accurate SQL migration (`migrations/<ts>_create_<plural>.sql`), a field-aware SQL seeder (`seeds/<ts>_<snake>.sql`), and an HTTP integration test (`tests/<snake>_http.rs`) into the same `FileEditPlan`. Callers can opt out individually via `--no-migration`, `--no-seeder`, and `--no-test`. Update mode and `make:entity` keep interactive follow-up prompts.
 - Teams add custom `provider/` or `processor/` modules (via `make:provider` / `make:processor`) only when an operation needs custom queries, subresources, transactions, or business workflows, as demonstrated in `examples/korsholm-api/`.
 - `veyrheim make:dto` derives `ApiDto` automatically, and `veyrheim new --veyrheim-path <path>` supports local workspace development against an unpublished framework checkout.
 

@@ -13,7 +13,7 @@ Most applications consume these macros through the [`veyrheim`](https://crates.i
 
 ```toml
 [dependencies]
-veyrheim-macros = "0.6"
+veyrheim-macros = "0.7"
 ```
 
 ## Macros provided

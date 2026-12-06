@@ -91,13 +91,12 @@ Inside this repository, run the workspace binary with `make cli ARGS="..."`.
 Create a project, generate a resource, apply SQL migrations, inspect routes, start the dev server, and generate a TypeScript client:
 
 ```bash
-# Create a project with SQLite (or pass --db postgres or --db mysql to include compose.yaml)
+# Create a project with SQLite and Swagger UI by default (pass --db postgres|mysql or --docs swagger|scalar|redoc|all|none)
 veyrheim new acme-api --db sqlite
 cd acme-api
 
-# Generate an ORM-backed resource slice, diff the schema, and apply SQL migrations
+# Generate an ORM-backed resource slice (with optional SQL migration, seeder, and HTTP test) and apply migrations
 veyrheim make:resource Article --fields "title:String,views:i32,summary:Option<String>"
-veyrheim migrations:diff
 veyrheim migrations:migrate
 
 # Inspect mounted routes and start the dev server with hot reload
@@ -167,7 +166,7 @@ veyrheim/
 
 - **Contracts and code generation.** `#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider]`, and `#[processor]` macros with fail-fast `App::build()` dependency validation, typed read/write/patch DTOs, named serialization groups, name converters (`camelCase` and `snake_case`), zero-config enum resources, custom operations with validated typed `input` and `output` DTOs, doc-comment descriptions, property `example` attributes, and opt-in resource auto-discovery.
 - **Data layer and querying.** Exhaustive `{Resource}Filterable` enums, generic `OrmProvider<R>` and `OrmProcessor<R>` handlers backed by `OrmResource`/`OrmMutableResource`, `veyrheim::orm::connect()`, typed `DbErr::sql_err()` HTTP `409`/`422` mapping, `veyrheim::orm` query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`), numbered/partial/cursor pagination, `Iri<T>` and `Embedded<T>` relations with `max_depth`, typed subresources, `PUT` and RFC 7396 `PATCH`, and per-operation validation groups.
-- **Hypermedia and API docs.** Strict `application/ld+json` negotiation, Hydra Entrypoint (`/`), standalone `/contexts/*` documents, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, `hydra:view` and `hydra:search`, operation overrides (`status`, `deprecated`, `sunset`, `tag`), customer-ready OpenAPI 3.1 (`servers`, `tags`, `contact`, `license`, auto security requirements, `App::customize_openapi`), zero-`utoipa` JSON Schema Draft 2020-12 (`/schemas/{ShortName}.json`), and built-in Swagger UI, ReDoc, and customizable Scalar routes (`App::scalar_html`).
+- **Hypermedia and API docs.** Strict `application/ld+json` negotiation, Hydra Entrypoint (`/`), standalone `/contexts/*` documents, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, `hydra:view` and `hydra:search`, operation overrides (`status`, `deprecated`, `sunset`, `tag`), customer-ready OpenAPI 3.1 (`servers`, `tags`, `contact`, `license`, auto security requirements, opt-in `OpenApiInfo::with_entrypoint()`, `App::customize_openapi`), zero-`utoipa` JSON Schema Draft 2020-12 (`/schemas/{ShortName}.json`), and built-in Swagger UI, ReDoc, and customizable Scalar routes (`App::scalar_html`).
 - **Security and extensibility.** Compile-time `SecurityExpr` rules, typed guards (`security_fn`, `security_post_denormalize_fn`), property-level field redaction, `SecurityVoter`, pluggable `Authenticator`, `LifecycleHook` stages (`PreRead` to `PostProcess`), `App::decorate_*` provider and processor decoration, and async `messenger` dispatch (`202 Accepted`).
 - **HTTP caching and invalidation.** Pure-Rust `cache` feature with `#[api(cache(...))]`, strong SHA-256 `ETag`, conditional `If-None-Match` returning `304 Not Modified`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`, and `InMemoryCachePurger` (zero `reqwest`), plus the opt-in `varnish` feature for `VarnishBanPurger`.
 - **Testing, CLI, and benchmarks.** `veyrheim::test` (`test-utils` feature: `TestClient`, JSON-LD, Hydra, and JSON Schema Draft 2020-12 assertions, `InMemoryStore`, `StaticFixtureProvider`), 41-command `veyrheim-cli` console (`new`, `serve`, 3-file `make:resource`, `make:*`, `route:list`, `migrations:*`, `generate:ts`), the `korsholm-api` e-commerce reference example, and Criterion HTTP overhead benchmarks (`make bench`).
