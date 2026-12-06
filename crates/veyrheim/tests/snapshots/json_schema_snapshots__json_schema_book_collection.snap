@@ -1,0 +1,170 @@
+---
+source: crates/veyrheim/tests/json_schema_snapshots.rs
+expression: "build_resource_json_schema(&BOOK_METADATA, SchemaTarget::Collection)"
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "/schemas/HydraCollection.Book.json",
+  "title": "HydraCollection.Book",
+  "description": "Hydra collection of Book resources.",
+  "type": "object",
+  "required": [
+    "@context",
+    "@id",
+    "@type",
+    "hydra:member"
+  ],
+  "properties": {
+    "@context": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object"
+        }
+      ]
+    },
+    "@id": {
+      "type": "string",
+      "format": "iri-reference"
+    },
+    "@type": {
+      "const": "hydra:Collection"
+    },
+    "hydra:totalItems": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "hydra:member": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Book.jsonld"
+      }
+    },
+    "hydra:view": {
+      "$ref": "#/$defs/HydraPartialCollectionView"
+    },
+    "hydra:search": {
+      "$ref": "#/$defs/HydraIriTemplate"
+    }
+  },
+  "$defs": {
+    "Book.jsonld": {
+      "type": "object",
+      "required": [
+        "@id",
+        "@type",
+        "id",
+        "title",
+        "author"
+      ],
+      "properties": {
+        "@id": {
+          "type": "string",
+          "format": "iri-reference"
+        },
+        "@type": {
+          "const": "https://schema.org/Book"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "type": "string",
+          "x-jsonld-iri": "https://schema.org/name"
+        },
+        "author": {
+          "type": "string",
+          "format": "iri-reference",
+          "description": "IRI reference to `Author` resource.",
+          "x-jsonld-iri": "https://schema.org/author"
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "HydraPartialCollectionView": {
+      "type": "object",
+      "required": [
+        "@id",
+        "@type"
+      ],
+      "properties": {
+        "@id": {
+          "type": "string",
+          "format": "iri-reference"
+        },
+        "@type": {
+          "const": "hydra:PartialCollectionView"
+        },
+        "hydra:first": {
+          "type": "string",
+          "format": "iri-reference"
+        },
+        "hydra:last": {
+          "type": "string",
+          "format": "iri-reference"
+        },
+        "hydra:previous": {
+          "type": "string",
+          "format": "iri-reference"
+        },
+        "hydra:next": {
+          "type": "string",
+          "format": "iri-reference"
+        }
+      }
+    },
+    "HydraIriTemplate": {
+      "type": "object",
+      "required": [
+        "@type",
+        "hydra:template",
+        "hydra:mapping"
+      ],
+      "properties": {
+        "@type": {
+          "const": "hydra:IriTemplate"
+        },
+        "hydra:template": {
+          "type": "string"
+        },
+        "hydra:variableRepresentation": {
+          "type": "string"
+        },
+        "hydra:mapping": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "@type",
+              "variable",
+              "property",
+              "required"
+            ],
+            "properties": {
+              "@type": {
+                "const": "hydra:IriTemplateMapping"
+              },
+              "variable": {
+                "type": "string"
+              },
+              "property": {
+                "type": "string"
+              },
+              "required": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

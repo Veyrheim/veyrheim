@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use reqwest::Method;
 use serde::Serialize;
 use serde_json::{Value, json};
-use veyrheim_core::{
+use veyrheim::core::{
     AppManifest, CacheManifest, ManifestSource, PURGE_IRIS_ARG, PURGE_IRIS_ENV_VAR,
     ResourceManifest, RouteKind, RouteManifest,
 };
@@ -1372,7 +1372,7 @@ fn push_project_checks(project: Option<&ProjectContext>, checks: &mut Vec<Doctor
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use veyrheim_core::{
+    use veyrheim::core::{
         ContainerManifest, EndpointsManifest, FilterManifest, MANIFEST_SCHEMA_VERSION,
         OperationManifest, PropertyManifest, SecurityManifest,
     };

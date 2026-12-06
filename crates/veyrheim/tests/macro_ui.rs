@@ -1,5 +1,7 @@
 //! Compile-time UI tests verifying `#[derive(ApiResource)]` expansion and spanned error quality.
 
+#![cfg(feature = "macros")]
+
 #[test]
 fn api_resource_macro_ui() {
     let t = trybuild::TestCases::new();

@@ -543,29 +543,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bookstore"
-version = "0.5.0"
-dependencies = [
- "anyhow",
- "axum",
- "chrono",
- "dotenvy",
- "garde",
- "insta",
- "jsonwebtoken",
- "reqwest",
- "rust_decimal",
- "sea-orm",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "veyrheim",
-]
-
-[[package]]
 name = "borsh"
 version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2185,7 +2162,6 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "veyrheim",
- "veyrheim-test",
 ]
 
 [[package]]
@@ -4654,35 +4630,27 @@ name = "veyrheim"
 version = "0.5.0"
 dependencies = [
  "axum",
+ "chrono",
+ "criterion",
  "garde",
  "http",
- "serde",
- "serde_json",
- "tokio",
- "tower",
- "trybuild",
- "veyrheim-cache",
- "veyrheim-core",
- "veyrheim-http",
- "veyrheim-jsonld",
- "veyrheim-macros",
- "veyrheim-openapi",
- "veyrheim-orm",
- "veyrheim-test",
-]
-
-[[package]]
-name = "veyrheim-cache"
-version = "0.5.0"
-dependencies = [
- "axum",
- "chrono",
+ "insta",
+ "inventory",
  "reqwest",
+ "rust_decimal",
+ "sea-orm",
+ "serde",
  "serde_json",
  "thiserror",
  "tokio",
+ "tower",
  "tracing",
- "veyrheim-core",
+ "trybuild",
+ "utoipa",
+ "utoipa-redoc",
+ "utoipa-scalar",
+ "utoipa-swagger-ui",
+ "uuid",
  "veyrheim-macros",
 ]
 
@@ -4710,58 +4678,7 @@ dependencies = [
  "tokio",
  "toml",
  "uuid",
- "veyrheim-core",
- "veyrheim-macros",
- "veyrheim-openapi",
-]
-
-[[package]]
-name = "veyrheim-core"
-version = "0.5.0"
-dependencies = [
- "chrono",
- "garde",
- "inventory",
- "rust_decimal",
- "serde",
- "serde_json",
- "thiserror",
- "uuid",
-]
-
-[[package]]
-name = "veyrheim-http"
-version = "0.5.0"
-dependencies = [
- "axum",
- "criterion",
- "garde",
- "http",
- "inventory",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tower",
- "utoipa-redoc",
- "utoipa-scalar",
- "utoipa-swagger-ui",
- "uuid",
- "veyrheim-cache",
- "veyrheim-core",
- "veyrheim-jsonld",
- "veyrheim-macros",
- "veyrheim-openapi",
-]
-
-[[package]]
-name = "veyrheim-jsonld"
-version = "0.5.0"
-dependencies = [
- "insta",
- "serde",
- "serde_json",
- "veyrheim-core",
+ "veyrheim",
 ]
 
 [[package]]
@@ -4771,48 +4688,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "veyrheim-openapi"
-version = "0.5.0"
-dependencies = [
- "insta",
- "serde_json",
- "utoipa",
- "veyrheim-core",
- "veyrheim-jsonld",
-]
-
-[[package]]
-name = "veyrheim-orm"
-version = "0.5.0"
-dependencies = [
- "chrono",
- "rust_decimal",
- "sea-orm",
- "tokio",
- "uuid",
- "veyrheim-core",
-]
-
-[[package]]
-name = "veyrheim-test"
-version = "0.5.0"
-dependencies = [
- "axum",
- "garde",
- "http",
- "serde",
- "serde_json",
- "tokio",
- "tower",
- "uuid",
- "veyrheim-core",
- "veyrheim-http",
- "veyrheim-jsonld",
- "veyrheim-macros",
- "veyrheim-openapi",
 ]
 
 [[package]]

@@ -316,19 +316,21 @@ fn render_cargo_toml(
     let driver = db.sea_orm_driver_feature();
     let (veyrheim_dep, veyrheim_test_dep) = if let Some(crates_dir) = veyrheim_path {
         let v_path = crates_dir.join("veyrheim");
-        let vt_path = crates_dir.join("veyrheim-test");
         (
             format!(
                 "veyrheim = {{ path = \"{}\", features = [\"openapi\", \"swagger-ui\", \"redoc\", \"scalar\", \"orm\", \"cache\"] }}",
                 v_path.display()
             ),
-            format!("veyrheim-test = {{ path = \"{}\" }}", vt_path.display()),
+            format!(
+                "veyrheim = {{ path = \"{}\", features = [\"test-utils\"] }}",
+                v_path.display()
+            ),
         )
     } else {
         (
-            "veyrheim = { version = \"0.5\", features = [\"openapi\", \"swagger-ui\", \"redoc\", \"scalar\", \"orm\", \"cache\"] }"
+            "veyrheim = { version = \"0.6\", features = [\"openapi\", \"swagger-ui\", \"redoc\", \"scalar\", \"orm\", \"cache\"] }"
                 .to_owned(),
-            "veyrheim-test = \"0.5\"".to_owned(),
+            "veyrheim = { version = \"0.6\", features = [\"test-utils\"] }".to_owned(),
         )
     };
     format!(
@@ -456,7 +458,7 @@ fn render_readme(
 
     let resource_section = match starter {
         Some(res) => format!(
-            "## Starter Resource\n\nInspect `{}` in `src/` and run `cargo test` to exercise the full JSON-LD\npipeline via `veyrheim-test`.\n",
+            "## Starter Resource\n\nInspect `{}` in `src/` and run `cargo test` to exercise the full JSON-LD\npipeline via `veyrheim::test::TestClient`.\n",
             res.pascal
         ),
         None => "## Adding Your First Resource\n\nGenerate your first resource slice and run `cargo test`:\n\n```bash\nveyrheim make:resource Product\ncargo test\n```\n".to_owned(),
@@ -646,7 +648,7 @@ fn render_integration_test(
             r#"//! End-to-end JSON-LD / Hydra API smoke tests.
 
 use serde_json::json;
-use veyrheim_test::TestClient;
+use veyrheim::test::TestClient;
 use {crate_ident}::{resource_snake}::{resource_pascal};
 
 #[tokio::test]
@@ -688,7 +690,7 @@ async fn crud_round_trip() {{
             r#"//! End-to-end JSON-LD / Hydra API smoke tests.
 
 use serde_json::json;
-use veyrheim_test::TestClient;
+use veyrheim::test::TestClient;
 
 #[tokio::test]
 async fn entrypoint_and_docs_smoke() {{

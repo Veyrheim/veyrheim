@@ -1,0 +1,11 @@
+---
+source: crates/veyrheim/tests/hydra_docs_snapshots.rs
+expression: build_entrypoint(&resources)
+---
+{
+  "@context": "/contexts/Entrypoint",
+  "@id": "/",
+  "@type": "Entrypoint",
+  "author": "/authors",
+  "book": "/books"
+}

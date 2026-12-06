@@ -12,234 +12,21 @@ use sea_orm::{
     ConnectionTrait, Database, DatabaseBackend, FromQueryResult, JsonValue, Statement,
     TransactionTrait,
 };
+pub use veyrheim::orm::connect::{DbBackendKind, ParsedDatabaseUrl, redact_database_url};
 
 use crate::console::Console;
 use crate::output::{OutputFormat, Table};
 use crate::theme::Theme;
 
-/// Supported relational database backends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DbBackendKind {
-    /// SQLite embedded database.
-    Sqlite,
-    /// PostgreSQL server.
-    Postgres,
-    /// MySQL or MariaDB server.
-    Mysql,
-}
-
-impl DbBackendKind {
-    /// Infers the database backend from a connection URL scheme.
-    ///
-    /// Recognizes `sqlite:`, `postgres://`, `postgresql://`, `mysql://`, and `mariadb://`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the URL scheme is missing or unsupported.
-    pub fn from_url(url: &str) -> Result<Self> {
-        let lower = url.trim().to_ascii_lowercase();
-        if lower.starts_with("sqlite:") {
-            Ok(Self::Sqlite)
-        } else if lower.starts_with("postgres://") || lower.starts_with("postgresql://") {
-            Ok(Self::Postgres)
-        } else if lower.starts_with("mysql://") || lower.starts_with("mariadb://") {
-            Ok(Self::Mysql)
-        } else {
-            bail!(
-                "unsupported database URL scheme in `{}` (expected `sqlite:`, `postgres://`, `postgresql://`, `mysql://`, or `mariadb://`)",
-                redact_database_url(url)
-            );
-        }
-    }
-
-    /// Converts this backend kind into the corresponding [`sea_orm::DatabaseBackend`].
-    #[must_use]
-    pub const fn to_sea_orm(self) -> DatabaseBackend {
-        match self {
-            Self::Sqlite => DatabaseBackend::Sqlite,
-            Self::Postgres => DatabaseBackend::Postgres,
-            Self::Mysql => DatabaseBackend::MySql,
-        }
-    }
-
-    /// Returns a canonical lowercase name for this backend (`"sqlite"`, `"postgres"`, or `"mysql"`).
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sqlite => "sqlite",
-            Self::Postgres => "postgres",
-            Self::Mysql => "mysql",
-        }
-    }
-}
-
-/// Parsed components of a database connection URL.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedDatabaseUrl {
-    /// Detected database backend.
-    pub backend: DbBackendKind,
-    /// Original trimmed connection URL.
-    pub raw: String,
-    /// Target database name (for PostgreSQL/MySQL) or SQLite filename.
-    pub database_name: Option<String>,
-    /// Maintenance URL pointing to `/postgres` (PostgreSQL) or `/` (MySQL) for `CREATE/DROP DATABASE`.
-    pub maintenance_url: Option<String>,
-    /// Local filesystem path for file-backed SQLite URLs (`None` for server DBs).
-    pub sqlite_path: Option<PathBuf>,
-}
-
-/// Parses a database URL into its backend, target database name, maintenance URL, and SQLite path.
-///
-/// Supports:
-/// - `sqlite://path/to/file.db?mode=rwc`
-/// - `sqlite:path/to/file.db`
-/// - `sqlite:///abs/path.db`
-/// - `postgres://user:pass@host:5432/dbname?params`
-/// - `postgresql://user:pass@host:5432/dbname?params`
-/// - `mysql://user:pass@host:3306/dbname?params`
-/// - `mariadb://user:pass@host:3306/dbname?params`
+/// Parses a database URL into its backend, normalized connection string, target database name,
+/// maintenance URL, and SQLite path.
 ///
 /// # Errors
 ///
 /// Returns an error if the URL scheme is unsupported, malformed, or uses in-memory SQLite
 /// (`:memory:`).
 pub fn parse_database_url(url: &str) -> Result<ParsedDatabaseUrl> {
-    let trimmed = url.trim();
-    let backend = DbBackendKind::from_url(trimmed)?;
-
-    match backend {
-        DbBackendKind::Sqlite => parse_sqlite_url(trimmed),
-        DbBackendKind::Postgres | DbBackendKind::Mysql => parse_server_url(trimmed, backend),
-    }
-}
-
-fn parse_sqlite_url(raw: &str) -> Result<ParsedDatabaseUrl> {
-    let after_scheme = raw.split_once(':').map_or("", |(_, rest)| rest);
-    let (path_part, query_part) = after_scheme
-        .split_once('?')
-        .map_or((after_scheme, None), |(p, q)| (p, Some(q)));
-
-    let is_memory_query = query_part.is_some_and(|query| {
-        query
-            .split('&')
-            .any(|pair| pair.eq_ignore_ascii_case("mode=memory"))
-    });
-    if path_part.eq_ignore_ascii_case(":memory:")
-        || path_part.eq_ignore_ascii_case("//:memory:")
-        || is_memory_query
-    {
-        bail!(
-            "in-memory SQLite (`:memory:`) is not supported; use a file-backed SQLite URL (e.g. `sqlite://app.sqlite?mode=rwc`), PostgreSQL, or MySQL"
-        );
-    }
-
-    let file_str = if let Some(rest) = path_part.strip_prefix("///") {
-        format!("/{rest}")
-    } else if let Some(rest) = path_part.strip_prefix("//") {
-        rest.to_owned()
-    } else {
-        path_part.to_owned()
-    };
-
-    if file_str.is_empty() {
-        bail!("SQLite URL `{raw}` does not specify a database file path");
-    }
-
-    let sqlite_path = PathBuf::from(&file_str);
-    let database_name = sqlite_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map(ToOwned::to_owned)
-        .or(Some(file_str));
-
-    Ok(ParsedDatabaseUrl {
-        backend: DbBackendKind::Sqlite,
-        raw: raw.to_owned(),
-        database_name,
-        maintenance_url: None,
-        sqlite_path: Some(sqlite_path),
-    })
-}
-
-fn parse_server_url(raw: &str, backend: DbBackendKind) -> Result<ParsedDatabaseUrl> {
-    let Some((scheme, rest)) = raw.split_once("://") else {
-        bail!(
-            "invalid database URL `{}`: missing `://`",
-            redact_database_url(raw)
-        );
-    };
-
-    let (without_query, query) = match rest.split_once('?') {
-        Some((before, q)) => (before, Some(q)),
-        None => (rest, None),
-    };
-
-    let (authority, db_name) = match without_query.split_once('/') {
-        Some((auth, path)) => {
-            let trimmed_path = path.trim_start_matches('/');
-            let db = if trimmed_path.is_empty() {
-                None
-            } else {
-                Some(trimmed_path.to_owned())
-            };
-            (auth, db)
-        }
-        None => (without_query, None),
-    };
-
-    if authority.is_empty() {
-        bail!(
-            "invalid database URL `{}`: missing host",
-            redact_database_url(raw)
-        );
-    }
-
-    let maint_path = match backend {
-        DbBackendKind::Postgres => "/postgres",
-        DbBackendKind::Mysql => "/",
-        DbBackendKind::Sqlite => unreachable!(),
-    };
-
-    let maintenance_url = match query {
-        Some(q) => format!("{scheme}://{authority}{maint_path}?{q}"),
-        None => format!("{scheme}://{authority}{maint_path}"),
-    };
-
-    Ok(ParsedDatabaseUrl {
-        backend,
-        raw: raw.to_owned(),
-        database_name: db_name,
-        maintenance_url: Some(maintenance_url),
-        sqlite_path: None,
-    })
-}
-
-/// Masks the password segment in `scheme://user:PASSWORD@host/...` URLs for safe display.
-#[must_use]
-pub fn redact_database_url(url: &str) -> String {
-    let trimmed = url.trim();
-    let Some((scheme, rest)) = trimmed.split_once("://") else {
-        return trimmed.to_owned();
-    };
-    let Some((userinfo, host_and_path)) = rest.split_once('@') else {
-        return trimmed.to_owned();
-    };
-    let Some((user, _pass)) = userinfo.split_once(':') else {
-        return trimmed.to_owned();
-    };
-    format!("{scheme}://{user}:***@{host_and_path}")
-}
-
-pub(crate) fn ensure_sqlite_rwc_url(url: &str) -> String {
-    let trimmed = url.trim();
-    if trimmed.contains("mode=") {
-        return trimmed.to_owned();
-    }
-    if trimmed.contains('?') {
-        format!("{trimmed}&mode=rwc")
-    } else {
-        format!("{trimmed}?mode=rwc")
-    }
+    veyrheim::orm::connect::parse_database_url(url).map_err(|err| anyhow::anyhow!("{err}"))
 }
 
 pub(crate) fn validate_sql_identifier(ident: &str) -> Result<()> {
@@ -305,10 +92,11 @@ pub async fn create_database(database_url: &str, if_not_exists: bool) -> Result<
                     format!("failed to create directory `{}`", parent.display())
                 })?;
             }
-            let connect_url = ensure_sqlite_rwc_url(&parsed.raw);
-            let db = Database::connect(&connect_url).await.with_context(|| {
-                format!("failed to create SQLite database at `{}`", path.display())
-            })?;
+            let db = Database::connect(&parsed.normalized)
+                .await
+                .with_context(|| {
+                    format!("failed to create SQLite database at `{}`", path.display())
+                })?;
             let _ = db.close().await;
             Ok(format!("Created SQLite database at `{}`.", path.display()))
         }

@@ -1,0 +1,61 @@
+---
+source: crates/veyrheim/tests/json_schema_snapshots.rs
+expression: "build_resource_json_schema(&BOOK_METADATA, SchemaTarget::Item)"
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "/schemas/Book.json",
+  "title": "Book.jsonld",
+  "description": "A book in the bookstore catalog.",
+  "type": "object",
+  "required": [
+    "@context",
+    "@id",
+    "@type",
+    "id",
+    "title",
+    "author"
+  ],
+  "properties": {
+    "@context": {
+      "oneOf": [
+        {
+          "type": "string",
+          "examples": [
+            "/contexts/Book"
+          ]
+        },
+        {
+          "type": "object"
+        }
+      ]
+    },
+    "@id": {
+      "type": "string",
+      "format": "iri-reference"
+    },
+    "@type": {
+      "const": "https://schema.org/Book"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "title": {
+      "type": "string",
+      "x-jsonld-iri": "https://schema.org/name"
+    },
+    "author": {
+      "type": "string",
+      "format": "iri-reference",
+      "description": "IRI reference to `Author` resource.",
+      "x-jsonld-iri": "https://schema.org/author"
+    },
+    "summary": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

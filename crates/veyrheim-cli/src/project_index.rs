@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use syn::{Attribute, Expr, Fields, Item, ItemEnum, ItemStruct, Lit, Meta, Type};
+use syn::{Attribute, Expr, Fields, Item, ItemEnum, ItemStruct, Type};
 
 use crate::naming::to_pascal_case;
 use crate::project::ProjectContext;
@@ -583,17 +583,29 @@ pub(crate) fn parse_lit_str(meta: &syn::meta::ParseNestedMeta<'_>) -> Option<Str
 pub(crate) fn consume_unknown_meta(meta: &syn::meta::ParseNestedMeta<'_>) {
     if meta.input.peek(syn::Token![=]) {
         if let Ok(val) = meta.value() {
-            let _ = val.parse::<Expr>();
+            let type_fork = val.fork();
+            if type_fork.parse::<Type>().is_ok()
+                && (type_fork.is_empty() || type_fork.peek(syn::Token![,]))
+            {
+                let _ = val.parse::<Type>();
+                return;
+            }
+            let expr_fork = val.fork();
+            if expr_fork.parse::<Expr>().is_ok()
+                && (expr_fork.is_empty() || expr_fork.peek(syn::Token![,]))
+            {
+                let _ = val.parse::<Expr>();
+                return;
+            }
+            while !val.is_empty() && !val.peek(syn::Token![,]) {
+                let _ = val
+                    .step(|cursor| Ok(((), cursor.token_tree().map_or(*cursor, |(_, next)| next))));
+            }
         }
     } else if meta.input.peek(syn::token::Paren) {
-        let _ = meta.parse_nested_meta(|nested| {
-            consume_unknown_meta(&nested);
-            Ok(())
-        });
-    } else if let Ok(Meta::NameValue(nv)) = meta.input.parse::<Meta>()
-        && let Expr::Lit(lit) = nv.value
-        && let Lit::Str(_) = lit.lit
-    {
+        let _ = meta
+            .input
+            .step(|cursor| Ok(((), cursor.token_tree().map_or(*cursor, |(_, next)| next))));
     }
 }
 
@@ -752,40 +764,42 @@ pub enum Relation {
     }
 
     #[test]
-    fn indexes_real_bookstore_example() {
+    fn indexes_real_korsholm_api_example() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
             .parent()
             .unwrap();
-        let project = ProjectContext::discover(Some(workspace_root), Some("bookstore")).unwrap();
+        let project = ProjectContext::discover(Some(workspace_root), Some("korsholm-api")).unwrap();
         let index = ProjectIndex::from_project(&project);
 
-        assert_eq!(index.package_name.as_deref(), Some("bookstore"));
+        assert_eq!(index.package_name.as_deref(), Some("korsholm-api"));
         assert!(index.has_orm);
 
-        let book = index.find_resource("Book").expect("expected Book resource");
-        assert_eq!(book.base_path, "/api/books");
-        assert_eq!(book.id_type, "Uuid");
-        assert!(book.has_entity);
-        assert!(book.has_mapper);
-        assert!(book.has_provider_dir);
-        assert!(book.has_processor_dir);
+        let product = index
+            .find_resource("Product")
+            .expect("expected Product resource");
+        assert_eq!(product.base_path, "/api/products");
+        assert_eq!(product.id_type, "Uuid");
+        assert!(product.has_entity);
+        assert!(product.has_mapper);
 
-        assert!(index.find_resource("Author").is_some());
-        assert!(index.find_resource("Review").is_some());
+        assert!(index.find_resource("Category").is_some());
+        assert!(index.find_resource("Order").is_some());
 
-        let book_entity = index.find_entity("books").expect("expected books entity");
-        assert_eq!(book_entity.name, "Book");
-        assert!(book_entity.relations.contains(&"Author".to_owned()));
-        assert!(book_entity.relations.contains(&"Reviews".to_owned()));
+        let product_entity = index
+            .find_entity("products")
+            .expect("expected products entity");
+        assert_eq!(product_entity.name, "Product");
+        assert!(product_entity.relations.contains(&"Category".to_owned()));
+        assert!(product_entity.relations.contains(&"Collection".to_owned()));
 
-        assert!(index.route_paths.contains(&"/api/books".to_owned()));
-        assert!(index.route_paths.contains(&"/api/books/{id}".to_owned()));
+        assert!(index.route_paths.contains(&"/api/products".to_owned()));
+        assert!(index.route_paths.contains(&"/api/products/{id}".to_owned()));
         assert!(
             index
                 .route_paths
-                .contains(&"/api/books/{id}/discount".to_owned())
+                .contains(&"/api/carts/{id}/checkout".to_owned())
         );
         assert!(index.state_types.contains(&"DatabaseConnection".to_owned()));
         assert!(index.security_attributes.contains(&"ROLE_ADMIN".to_owned()));

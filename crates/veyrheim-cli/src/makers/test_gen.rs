@@ -75,7 +75,7 @@ pub fn resolve_test_interactive(
     })
 }
 
-/// Renders an end-to-end `veyrheim_test::TestClient` integration test without touching disk.
+/// Renders an end-to-end `veyrheim::test::TestClient` integration test without touching disk.
 ///
 /// # Errors
 ///
@@ -99,7 +99,7 @@ pub fn generate_test_files(opts: &MakeTestOptions) -> Result<Vec<GeneratedFile>>
         r#"//! End-to-end JSON-LD / Hydra HTTP integration tests for [`{pascal}`].
 
 use serde_json::json;
-use veyrheim_test::TestClient;
+use veyrheim::test::TestClient;
 use {crate_ident}::{snake}::{pascal};
 
 #[tokio::test]
@@ -187,7 +187,11 @@ mod tests {
         })
         .unwrap();
         assert_eq!(files[0].relative_path, Path::new("article_http.rs"));
-        assert!(files[0].contents.contains("use veyrheim_test::TestClient;"));
+        assert!(
+            files[0]
+                .contents
+                .contains("use veyrheim::test::TestClient;")
+        );
         assert!(
             files[0]
                 .contents

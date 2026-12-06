@@ -13,7 +13,12 @@ help: the trait `veyrheim::ItemProvider<Book, SingleId<i32>>` is not implemented
 13 | pub struct BookCollectionProvider;
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: the following other types implement trait `veyrheim::ItemProvider<R, V>`
-  --> $WORKSPACE/crates/veyrheim-orm/src/resource.rs
+  --> src/core/enum_resource.rs
+   |
+   |   impl<E: EnumVariantResource> ItemProvider<E, SingleId<String>> for EnumItemProvider<E> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `EnumItemProvider<E>` implements `veyrheim::ItemProvider<E, SingleId<std::string::String>>`
+   |
+  ::: src/orm/resource.rs
    |
    | / impl<R> ItemProvider<R, SingleId<R::Id>> for OrmItemProvider<R>
    | | where
@@ -26,13 +31,8 @@ help: the following other types implement trait `veyrheim::ItemProvider<R, V>`
    | |     R: OrmResource,
    | |     R::Id: Into<<<R::Entity as EntityTrait>::PrimaryKey as PrimaryKeyTrait>::ValueType>,
    | |________________________________________________________________________________________^ `OrmProvider<R>` implements `veyrheim::ItemProvider<R, SingleId<<R as ApiResource>::Id>>`
-   |
-  ::: $WORKSPACE/crates/veyrheim-core/src/enum_resource.rs
-   |
-   |   impl<E: EnumVariantResource> ItemProvider<E, SingleId<String>> for EnumItemProvider<E> {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `EnumItemProvider<E>` implements `veyrheim::ItemProvider<E, SingleId<std::string::String>>`
 note: required by a bound in `StateRegistry::resolve_item_provider`
-  --> $WORKSPACE/crates/veyrheim-core/src/registry.rs
+  --> src/core/registry.rs
    |
    | impl StateRegistry {
 ...

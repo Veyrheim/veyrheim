@@ -28,7 +28,7 @@ veyrheim = { workspace = true, features = ["http", "openapi", "swagger-ui", "red
 
 [dev-dependencies]
 reqwest.workspace = true
-veyrheim-test.workspace = true
+veyrheim = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

@@ -14,14 +14,30 @@
 //! assert_eq!(veyrheim::jsonld::JSONLD_MEDIA_TYPE, "application/ld+json");
 //! ```
 
-/// Transport- and persistence-agnostic core traits, metadata, and primitives.
-pub use veyrheim_core as core;
-/// JSON-LD and Hydra serialization layer.
-pub use veyrheim_jsonld as jsonld;
-/// Procedural macros (`#[derive(ApiResource)]`, etc.).
+pub mod core;
+pub mod jsonld;
+pub mod schema;
+
+/// Procedural macros (`#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider]`, `#[processor]`).
+#[cfg(feature = "macros")]
 pub use veyrheim_macros as macros;
 
-pub use veyrheim_core::{
+#[cfg(feature = "http")]
+pub mod http;
+
+#[cfg(feature = "openapi")]
+pub mod openapi;
+
+#[cfg(feature = "orm")]
+pub mod orm;
+
+#[cfg(feature = "cache")]
+pub mod cache;
+
+#[cfg(feature = "test-utils")]
+pub mod test;
+
+pub use crate::core::{
     ApiDto, ApiError, ApiResource, AppManifest, AsyncDispatchProcessor, AsyncMessage, AuthRequest,
     Authenticator, BooleanFilter, CacheHeadersConfig, CacheManifest, CollectionContext,
     CollectionProvider, ConstraintViolation, ContainerManifest, CustomFilter, DateFilter,
@@ -38,62 +54,33 @@ pub use veyrheim_core::{
     SecurityManifest, SecurityVoter, SingleId, SortDirection, StateRegistry, StatusCode,
     TypedSecurityGuard, Utc, Uuid, ValidateResource, ValidationContext, Vote, garde, when_group,
 };
+
+#[cfg(feature = "macros")]
 pub use veyrheim_macros::{ApiDto, ApiResource, processor, provider};
 
-/// HTTP transport and `App` builder.
 #[cfg(feature = "http")]
-pub use veyrheim_http as http;
+pub use crate::http::{App, BuildError, BuiltApp};
 
-#[cfg(feature = "http")]
-pub use veyrheim_http::{App, BuildError, BuiltApp};
-
-/// OpenAPI 3.1 and JSON Schema generation.
-#[cfg(feature = "openapi")]
-pub use veyrheim_openapi as openapi;
-
-/// Reusable ORM query, filter, ordering, and pagination helpers.
-#[cfg(feature = "orm")]
-pub use veyrheim_orm as orm;
-
-/// HTTP caching (`ETag`, `Cache-Control`) and IRI invalidation.
-#[cfg(feature = "cache")]
-pub use veyrheim_cache as cache;
-
-/// Testing client, JSON-LD/Hydra assertions, and in-memory fakes.
-#[cfg(feature = "test-utils")]
-pub use veyrheim_test as test;
+/// The crate version string from `Cargo.toml`.
+///
+/// # Examples
+///
+/// ```
+/// assert!(!veyrheim::VERSION.is_empty());
+/// ```
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Internal macro invoked by `#[derive(ApiResource)]` to opt into compile-time resource
 /// auto-discovery when the `auto-discovery` feature is enabled.
 #[doc(hidden)]
-#[cfg(all(feature = "auto-discovery", feature = "http"))]
+#[cfg(feature = "auto-discovery")]
 #[macro_export]
 macro_rules! __register_discovered_resource {
     ($ty:ty) => {
-        $crate::core::__private::inventory::submit! {
-            $crate::core::DiscoveredResourceMeta {
-                metadata: <$ty as $crate::core::ApiResource>::METADATA,
-            }
-        }
         $crate::http::__private::inventory::submit! {
             $crate::http::DiscoveredResource {
                 short_name: <$ty as $crate::core::ApiResource>::METADATA.short_name,
                 register: |app| app.resource::<$ty>(),
-            }
-        }
-    };
-}
-
-/// Internal macro invoked by `#[derive(ApiResource)]` when `auto-discovery` is enabled without
-/// `http`.
-#[doc(hidden)]
-#[cfg(all(feature = "auto-discovery", not(feature = "http")))]
-#[macro_export]
-macro_rules! __register_discovered_resource {
-    ($ty:ty) => {
-        $crate::core::__private::inventory::submit! {
-            $crate::core::DiscoveredResourceMeta {
-                metadata: <$ty as $crate::core::ApiResource>::METADATA,
             }
         }
     };

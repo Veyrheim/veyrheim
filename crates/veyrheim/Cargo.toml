@@ -14,47 +14,71 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-veyrheim-core.workspace = true
-veyrheim-macros.workspace = true
-veyrheim-jsonld.workspace = true
-veyrheim-http = { workspace = true, optional = true }
-veyrheim-openapi = { workspace = true, optional = true }
-veyrheim-orm = { workspace = true, optional = true }
-veyrheim-cache = { workspace = true, optional = true }
-veyrheim-test = { workspace = true, optional = true }
+# Core, JSON-LD, and JSON Schema (always compiled; zero HTTP, ORM, OpenAPI, or reqwest deps)
+chrono.workspace = true
+garde.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+# Optional feature-gated dependencies
+axum = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+inventory = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true, features = ["with-chrono", "with-rust_decimal", "with-uuid"] }
+tower = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
+utoipa-redoc = { workspace = true, optional = true }
+utoipa-scalar = { workspace = true, optional = true }
+utoipa-swagger-ui = { workspace = true, optional = true }
+veyrheim-macros = { workspace = true, optional = true }
 
 [dev-dependencies]
 axum.workspace = true
-garde.workspace = true
+criterion.workspace = true
 http.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+insta.workspace = true
+sea-orm = { workspace = true, features = ["macros", "runtime-tokio-rustls", "sqlx-mysql", "sqlx-postgres", "sqlx-sqlite", "with-chrono", "with-rust_decimal", "with-uuid"] }
 tokio.workspace = true
 tower.workspace = true
 trybuild.workspace = true
+veyrheim-macros.workspace = true
+
+[[bench]]
+name = "http_overhead"
+harness = false
+required-features = ["macros", "http"]
 
 [features]
-default = ["http", "openapi"]
+default = ["macros", "http", "openapi"]
+# Enables procedural macros (`#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider]`, `#[processor]`).
+macros = ["dep:veyrheim-macros"]
 # Enables the HTTP transport layer and `App` builder.
-http = ["dep:veyrheim-http"]
-# Enables OpenAPI 3.1 schema generation.
-openapi = ["dep:veyrheim-openapi", "veyrheim-http?/openapi"]
+http = ["dep:axum", "dep:http"]
+# Enables OpenAPI 3.1 document generation and routes.
+openapi = ["dep:utoipa"]
 # Enables Swagger UI route mounting.
-swagger-ui = ["openapi", "veyrheim-openapi/swagger-ui", "veyrheim-http?/swagger-ui"]
+swagger-ui = ["http", "openapi", "dep:utoipa-swagger-ui"]
 # Enables ReDoc route mounting.
-redoc = ["openapi", "veyrheim-openapi/redoc", "veyrheim-http?/redoc"]
+redoc = ["http", "openapi", "dep:utoipa-redoc"]
 # Enables Scalar route mounting.
-scalar = ["openapi", "veyrheim-openapi/scalar", "veyrheim-http?/scalar"]
-# Enables reusable ORM helpers for providers and processors.
-orm = ["dep:veyrheim-orm"]
-# Enables HTTP caching and IRI invalidation.
-cache = ["dep:veyrheim-cache", "veyrheim-http?/cache"]
-# Enables optional compile-time resource auto-discovery.
-auto-discovery = ["veyrheim-core/auto-discovery", "veyrheim-http?/auto-discovery"]
-# Enables testing client, assertions, and in-memory fakes.
-test-utils = ["http", "dep:veyrheim-test"]
+scalar = ["http", "openapi", "dep:utoipa-scalar"]
+# Enables reusable ORM helpers (`OrmResource`, `OrmProvider`, `OrmProcessor`, `connect`, filters, pagination).
+orm = ["dep:sea-orm"]
+# Enables pure-Rust HTTP caching (`ETag`, `304`, `Cache-Control`, `Vary`, `Cache-Tags`) and in-memory IRI invalidation.
+cache = ["dep:tracing"]
+# Enables Varnish / Souin HTTP `BAN` reverse-proxy invalidation (`VarnishBanPurger`, powered by `reqwest`).
+varnish = ["cache", "dep:reqwest"]
+# Enables optional compile-time resource auto-discovery via `inventory`.
+auto-discovery = ["http", "dep:inventory"]
+# Enables in-process `TestClient`, JSON-LD / Hydra / JSON Schema assertions, and in-memory fakes.
+test-utils = ["http", "dep:tower"]
 # Enables all framework features (excluding test utilities).
-full = ["http", "openapi", "swagger-ui", "redoc", "scalar", "orm", "cache", "auto-discovery"]
+full = ["macros", "http", "openapi", "swagger-ui", "redoc", "scalar", "orm", "cache", "varnish", "auto-discovery"]
 
 [package.metadata.docs.rs]
 all-features = true

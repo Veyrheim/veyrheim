@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 use veyrheim::BuiltApp;
-use veyrheim_test::TestClient;
+use veyrheim::test::TestClient;
 
 use korsholm_api::jwt_authenticator::JwtConfig;
 use korsholm_api::product::Product;

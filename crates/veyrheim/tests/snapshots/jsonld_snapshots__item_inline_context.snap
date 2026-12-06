@@ -1,0 +1,16 @@
+---
+source: crates/veyrheim/tests/jsonld_snapshots.rs
+expression: doc
+---
+{
+  "@context": {
+    "@vocab": "/docs.jsonld#",
+    "hydra": "http://www.w3.org/ns/hydra/core#",
+    "title": "https://schema.org/name"
+  },
+  "@id": "/books/1",
+  "@type": "https://schema.org/Book",
+  "id": 1,
+  "title": "Dune",
+  "price_cents": 1999
+}

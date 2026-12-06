@@ -883,7 +883,7 @@ pub enum MakeCommand {
     #[command(name = "make:filter", visible_alias = "make-filter")]
     MakeFilter(Box<MakeFilterArgs>),
 
-    /// Generate a `veyrheim_test::TestClient` integration test skeleton.
+    /// Generate a `veyrheim::test::TestClient` integration test skeleton.
     #[command(name = "make:test", visible_alias = "make-test")]
     MakeTest(Box<MakeTestArgs>),
 

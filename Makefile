@@ -20,8 +20,8 @@ help: ## Show available make targets grouped by category
 
 ##@ Development
 
-dev: ## Run the seeded bookstore dev server with hot reload
-	$(CARGO) run -q -p veyrheim-cli -- serve -p bookstore --host $(DEV_HOST) --port $(DEV_PORT) --open --open-path /
+dev: ## Run the seeded korsholm-api dev server with hot reload
+	$(CARGO) run -q -p veyrheim-cli -- serve -p korsholm-api --host $(DEV_HOST) --port $(DEV_PORT) --open --open-path /
 
 cli: ## Run the workspace veyrheim CLI (pass arguments via ARGS="...")
 	$(CARGO) run -q -p veyrheim-cli -- $(ARGS)
@@ -47,7 +47,7 @@ test-db: ## Run workspace tests including ignored PostgreSQL and MySQL integrati
 	TEST_POSTGRES_URL="$(TEST_POSTGRES_URL)" TEST_MYSQL_URL="$(TEST_MYSQL_URL)" $(CARGO) test --workspace --all-features -- --include-ignored
 
 bench: ## Run Criterion HTTP overhead benchmarks
-	$(CARGO) bench -p veyrheim-http --bench http_overhead --all-features
+	$(CARGO) bench -p veyrheim --bench http_overhead --all-features
 
 ci: lint test ## Run the full local CI verification suite
 

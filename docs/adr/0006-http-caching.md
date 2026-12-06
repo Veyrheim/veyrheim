@@ -27,5 +27,5 @@ Veyrheim provides production HTTP caching and IRI-based invalidation (`veyrheim-
 ## Consequences
 
 - Resources remain pure API contracts; neither persistence code nor domain DTOs depend on cache proxies.
-- `cache` remains an opt-in Cargo feature (`--no-default-features` stays lean and compiles cleanly without `veyrheim-cache`).
+- As updated in [ADR 0009](0009-workspace-crate-consolidation.md), HTTP caching now lives in `veyrheim::cache` behind two opt-in Cargo features: `cache` (pure Rust, zero `reqwest`) for RFC 9110 headers and `InMemoryCachePurger`, and `varnish` (implies `cache`, pulls `reqwest`) for `VarnishBanPurger`.
 - Real HTTP tests validate Varnish `BAN` invalidation against an in-process mock proxy without external Docker services in CI.

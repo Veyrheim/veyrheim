@@ -8,6 +8,14 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### Framework
+- Consolidated the workspace from 10 crates to 3 (`veyrheim-macros`, `veyrheim`, and private `veyrheim-cli`), reducing crates.io publishes from 9 to 2 while keeping every `veyrheim::{core, jsonld, schema, http, openapi, cache, orm, test, macros}` module path intact (ADR 0009).
+- Extracted JSON Schema Draft 2020-12 generation into an always-on `veyrheim::schema` module with zero `utoipa` dependency (re-exported from `veyrheim::openapi`), removing `utoipa` from `test-utils` and enabling `/schemas/*.json` without `openapi`.
+- Split HTTP caching into a pure-Rust `cache` feature (`ETag`, `304`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`, `InMemoryCachePurger`, zero `reqwest`) and an opt-in `varnish` feature (`VarnishBanPurger`, `DEFAULT_BAN_HEADER`, `CacheError::Transport`), cutting 199 transitive crates for apps that do not use Varnish `BAN`.
+- Removed dead `DiscoveredResourceMeta`, empty OpenAPI marker features, and `GlobalProcessorHooks` (unified into `http::decorate::DecoratorRegistry`), split `http/app.rs` into `app.rs`, `docs.rs`, and `cli_hook.rs`, and unified `DATABASE_URL` parsing between `veyrheim::orm::connect` and `veyrheim-cli`.
+- Replaced standalone `veyrheim-test` with `veyrheim = { ..., features = ["test-utils"] }` under `[dev-dependencies]` (`use veyrheim::test::TestClient;`).
+- Removed the redundant `examples/bookstore` example in favor of the complete `examples/korsholm-api` e-commerce reference API (`make dev` now launches `korsholm-api`).
+
 ## [cli-v0.5.0] - 2026-12-06
 
 ### CLI

@@ -1,0 +1,18 @@
+---
+source: crates/veyrheim/tests/hydra_docs_snapshots.rs
+expression: "build_entrypoint_context_document(&resources, \"/docs.jsonld\")"
+---
+{
+  "@context": {
+    "@vocab": "/docs.jsonld#",
+    "hydra": "http://www.w3.org/ns/hydra/core#",
+    "author": {
+      "@id": "Entrypoint/author",
+      "@type": "@id"
+    },
+    "book": {
+      "@id": "Entrypoint/book",
+      "@type": "@id"
+    }
+  }
+}

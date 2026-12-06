@@ -564,14 +564,14 @@ veyrheim = { version = "0.1.0", features = ["orm", "swagger-ui"] }
     }
 
     #[test]
-    fn discovers_workspace_member_bookstore() {
+    fn discovers_workspace_member_korsholm_api() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
             .parent()
             .unwrap();
-        let ctx = ProjectContext::discover(Some(workspace_root), Some("bookstore")).unwrap();
-        assert_eq!(ctx.package_name.as_deref(), Some("bookstore"));
+        let ctx = ProjectContext::discover(Some(workspace_root), Some("korsholm-api")).unwrap();
+        assert_eq!(ctx.package_name.as_deref(), Some("korsholm-api"));
         assert_eq!(ctx.workspace_root.as_deref(), Some(workspace_root));
         assert!(ctx.has_orm);
         assert_ne!(ctx.find_rust_files(), Vec::<PathBuf>::new());

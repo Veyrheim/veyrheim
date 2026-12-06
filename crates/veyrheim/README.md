@@ -14,7 +14,7 @@
   <a href="https://github.com/Veyrheim/veyrheim/blob/main/LICENSE.md"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg" /></a>
 </p>
 
-`veyrheim` is the facade crate for the **Veyrheim** compile-time JSON-LD and Hydra REST API framework for Rust. It re-exports `veyrheim-core`, `veyrheim-macros`, `veyrheim-jsonld`, and optional modules behind feature flags so application crates depend on a single entry point.
+`veyrheim` is the main library crate for the **Veyrheim** compile-time JSON-LD and Hydra REST API framework for Rust. It ships `core`, `jsonld`, and standalone `schema` modules unconditionally (zero HTTP, OpenAPI, ORM, or `reqwest` dependencies) and gates `macros`, `http`, `openapi`, `orm`, `cache`, `varnish`, `auto-discovery`, and `test-utils` behind Cargo feature flags.
 
 ## Installation
 
@@ -22,26 +22,28 @@ Add `veyrheim` to your `Cargo.toml` (requires Rust 1.94+):
 
 ```toml
 [dependencies]
-veyrheim = { version = "0.5", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
+veyrheim = { version = "0.6", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm", "cache"] }
 
 [dev-dependencies]
-veyrheim-test = "0.5"
+veyrheim = { version = "0.6", features = ["test-utils"] }
 ```
 
 ## Feature flags
 
 | Feature | Default | Description |
 | --- | --- | --- |
-| `http` | yes | HTTP transport layer, request pipelines, content negotiation, and `App` builder (`veyrheim-http`) |
-| `openapi` | yes | OpenAPI 3.1 specification and JSON Schema Draft 2020-12 endpoints (`veyrheim-openapi`) |
+| `macros` | yes | Procedural macros (`#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider]`, `#[processor]`) via `veyrheim-macros` |
+| `http` | yes | HTTP transport layer, request pipelines, content negotiation, `/schemas/*.json`, and `App` builder |
+| `openapi` | yes | OpenAPI 3.1 specification generation and `/docs.json` endpoint via `utoipa` |
 | `swagger-ui` | no | Mounts interactive Swagger UI at `/docs` |
 | `redoc` | no | Mounts ReDoc at `/redoc` |
 | `scalar` | no | Mounts Scalar API Reference at `/scalar` |
-| `orm` | no | Reusable SeaORM helpers, `OrmProvider`, `OrmProcessor`, `connect`, and filter/pagination builders (`veyrheim-orm`) |
-| `cache` | no | HTTP `ETag`, `304 Not Modified`, `Cache-Control`, `Cache-Tags`, and IRI invalidation (`veyrheim-cache`) |
-| `auto-discovery` | no | Compile-time resource registration via `inventory` |
-| `test-utils` | no | Re-exports `veyrheim-test` under `veyrheim::test` (prefer `veyrheim-test` in `[dev-dependencies]`) |
-| `full` | no | Enables `http`, `openapi`, `swagger-ui`, `redoc`, `scalar`, `orm`, `cache`, and `auto-discovery` |
+| `orm` | no | Reusable SeaORM helpers, `OrmProvider`, `OrmProcessor`, `connect`, and filter/pagination builders |
+| `cache` | no | Pure-Rust HTTP `ETag`, `304 Not Modified`, `Cache-Control`, `Vary`, `Cache-Tags`, and `InMemoryCachePurger` (zero `reqwest`) |
+| `varnish` | no | Enables `cache` plus `reqwest`-backed `VarnishBanPurger` for Varnish and Souin `BAN` invalidation |
+| `auto-discovery` | no | Compile-time resource registration via `inventory` (implies `http`) |
+| `test-utils` | no | In-process `TestClient`, JSON-LD / Hydra / JSON Schema assertions, and in-memory fakes under `veyrheim::test` (implies `http`, zero `utoipa`) |
+| `full` | no | Enables `macros`, `http`, `openapi`, `swagger-ui`, `redoc`, `scalar`, `orm`, `cache`, `varnish`, and `auto-discovery` |
 
 ## Example
 

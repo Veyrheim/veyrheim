@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use syn::{Fields, Item, ItemStruct, Type};
-use veyrheim_core::{
+use veyrheim::core::{
     AppManifest, ContainerManifest, EndpointsManifest, FilterManifest, MANIFEST_ARG,
     MANIFEST_ENV_VAR, MANIFEST_FRAMED_ENV_VAR, MANIFEST_SCHEMA_VERSION, ManifestSource,
     OperationManifest, PropertyManifest, ResourceManifest, RouteKind, RouteManifest,
@@ -877,7 +877,7 @@ mod tests {
     use std::path::Path;
 
     use serde_json::json;
-    use veyrheim_core::{MANIFEST_BEGIN_MARKER, MANIFEST_END_MARKER};
+    use veyrheim::core::{MANIFEST_BEGIN_MARKER, MANIFEST_END_MARKER};
 
     use super::*;
 
@@ -980,27 +980,30 @@ pub struct Widget {
     }
 
     #[test]
-    fn scans_real_bookstore_example_statically() {
+    fn scans_real_korsholm_api_example_statically() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
             .parent()
             .unwrap();
-        let project = ProjectContext::discover(Some(workspace_root), Some("bookstore")).unwrap();
+        let project = ProjectContext::discover(Some(workspace_root), Some("korsholm-api")).unwrap();
         let manifest = inspect_static(&project).unwrap();
 
         assert_eq!(manifest.source, ManifestSource::StaticSource);
         assert!(
-            manifest.resources.iter().any(|r| r.short_name == "Book"),
-            "expected Book resource in bookstore"
+            manifest.resources.iter().any(|r| r.short_name == "Product"),
+            "expected Product resource in korsholm-api"
         );
         assert!(
-            manifest.resources.iter().any(|r| r.short_name == "Author"),
-            "expected Author resource in bookstore"
+            manifest
+                .resources
+                .iter()
+                .any(|r| r.short_name == "Category"),
+            "expected Category resource in korsholm-api"
         );
         assert!(
-            manifest.routes.iter().any(|r| r.path == "/api/books"),
-            "expected /api/books route in bookstore"
+            manifest.routes.iter().any(|r| r.path == "/api/products"),
+            "expected /api/products route in korsholm-api"
         );
     }
 

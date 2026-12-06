@@ -917,39 +917,49 @@ mod tests {
     use crate::db::{create_database, migrations};
 
     #[test]
-    fn scans_bookstore_sea_orm_entities() {
+    fn scans_korsholm_api_sea_orm_entities() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
             .parent()
             .unwrap();
-        let bookstore_src = workspace_root.join("examples/bookstore/src");
-        let entities = scan_sea_orm_entities(&bookstore_src, DbBackendKind::Sqlite).unwrap();
+        let example_src = workspace_root.join("examples/korsholm-api/src");
+        let entities = scan_sea_orm_entities(&example_src, DbBackendKind::Sqlite).unwrap();
 
         let names: Vec<&str> = entities.iter().map(|e| e.table_name.as_str()).collect();
-        assert_eq!(names, vec!["authors", "books", "reviews"]);
+        assert!(names.contains(&"categories"));
+        assert!(names.contains(&"products"));
+        assert!(names.contains(&"orders"));
+        assert!(names.contains(&"users"));
 
-        let authors = &entities[0];
-        let author_cols: Vec<&str> = authors.columns.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(author_cols, vec!["id", "name", "bio"]);
-        assert!(authors.columns[0].primary_key);
-        assert!(!authors.columns[0].auto_increment);
-        assert!(authors.columns[2].nullable);
-
-        let books = &entities[1];
-        let book_cols: Vec<&str> = books.columns.iter().map(|c| c.name.as_str()).collect();
+        let categories = entities
+            .iter()
+            .find(|e| e.table_name == "categories")
+            .expect("categories entity");
+        let cat_cols: Vec<&str> = categories.columns.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(
-            book_cols,
+            cat_cols,
             vec![
                 "id",
-                "title",
-                "price",
-                "summary",
-                "published_year",
-                "author_id",
-                "published_at"
+                "name",
+                "slug",
+                "description",
+                "sort_order",
+                "parent_id"
             ]
         );
+        assert!(categories.columns[0].primary_key);
+        assert!(!categories.columns[0].auto_increment);
+        assert!(categories.columns[3].nullable);
+
+        let products = entities
+            .iter()
+            .find(|e| e.table_name == "products")
+            .expect("products entity");
+        let product_cols: Vec<&str> = products.columns.iter().map(|c| c.name.as_str()).collect();
+        assert!(product_cols.contains(&"base_price"));
+        assert!(product_cols.contains(&"category_id"));
+        assert!(product_cols.contains(&"created_at"));
     }
 
     #[tokio::test]
@@ -960,7 +970,7 @@ mod tests {
             .parent()
             .unwrap();
         let mut project =
-            ProjectContext::discover(Some(workspace_root), Some("bookstore")).unwrap();
+            ProjectContext::discover(Some(workspace_root), Some("korsholm-api")).unwrap();
 
         let temp_root = std::env::temp_dir().join(format!(
             "veyrheim_cli_diff_{}_{}",
@@ -971,7 +981,7 @@ mod tests {
         fs::create_dir_all(&mig_dir).unwrap();
         project.migrations_dir = mig_dir.clone();
 
-        let db_path = temp_root.join("bookstore.db");
+        let db_path = temp_root.join("korsholm.db");
         let url = format!("sqlite://{}?mode=rwc", db_path.display());
         create_database(&url, false).await.unwrap();
 
@@ -981,7 +991,7 @@ mod tests {
                 .unwrap();
         assert!(!valid_before);
         assert!(report_before.contains("missing_table"));
-        assert!(report_before.contains("books"));
+        assert!(report_before.contains("products"));
         assert!(!report_before.contains('\x1b'));
 
         let (styled_before, _) =
@@ -1007,7 +1017,7 @@ mod tests {
         let gen_msg = generate_diff_migration_styled(
             &project,
             &url,
-            Some("init_bookstore"),
+            Some("init_korsholm"),
             false,
             Theme::plain(),
         )

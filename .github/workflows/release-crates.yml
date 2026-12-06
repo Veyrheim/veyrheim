@@ -82,14 +82,7 @@ jobs:
 
           VERSION="$(python3 -c 'import re; t = open("Cargo.toml").read(); m = re.search(r"(?ms)^\[workspace\.package\]\s*(.*?)(?=^\[|\Z)", t); print(re.search(r"(?m)^version\s*=\s*\"([^\"]+)\"", m.group(1)).group(1))')"
           CRATES=(
-            veyrheim-core
             veyrheim-macros
-            veyrheim-jsonld
-            veyrheim-cache
-            veyrheim-orm
-            veyrheim-openapi
-            veyrheim-http
-            veyrheim-test
             veyrheim
           )
 

@@ -5,17 +5,16 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser};
 use uuid::Uuid;
+use veyrheim::openapi::{OpenApiInfo, build_openapi};
+use veyrheim::{
+    ApiError, ApiResource, CollectionContext, CollectionProvider, ItemContext, ItemProvider, Page,
+    ProcessContext, Processor, SingleId,
+};
 use veyrheim_cli::{
     Cli, DbKind, FieldSpec, MakeResourceOptions, OperationKind, ProjectScaffoldSpec,
     TsCodegenOptions, create_project_for_spec, create_resource, execute, generate_resource_files,
     generate_typescript_from_openapi,
 };
-use veyrheim_core::{
-    ApiError, ApiResource, CollectionContext, CollectionProvider, ItemContext, ItemProvider, Page,
-    ProcessContext, Processor, SingleId,
-};
-use veyrheim_macros::ApiResource;
-use veyrheim_openapi::{OpenApiInfo, build_openapi};
 
 struct DummyState;
 
@@ -49,7 +48,6 @@ impl Processor<Article, Article, Article, SingleId<Uuid>> for DummyState {
 
 #[derive(ApiResource, Default, Clone, Debug)]
 #[api(
-    crate = ::veyrheim_core,
     short_name = "Article",
     path = "/articles",
     types = ["https://schema.org/Article"],
@@ -294,8 +292,8 @@ async fn cli_execute_generate_ts_from_file_to_file_and_types_only() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
-fn bookstore_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bookstore")
+fn korsholm_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/korsholm-api")
 }
 
 async fn run_cli(args: &[&str]) -> anyhow::Result<String> {
@@ -388,13 +386,13 @@ async fn cli_execute_list_about_completions() {
     assert!(list_out.contains("make:resource"));
     assert!(list_out.contains("migrations:migrate"));
 
-    let bookstore = bookstore_dir();
-    let bookstore_str = bookstore.to_str().unwrap();
+    let example = korsholm_dir();
+    let example_str = example.to_str().unwrap();
 
-    let about_table = run_cli(&["about", "--static-only", "--project-dir", bookstore_str])
+    let about_table = run_cli(&["about", "--static-only", "--project-dir", example_str])
         .await
         .expect("about table");
-    assert!(about_table.contains("bookstore"));
+    assert!(about_table.contains("korsholm-api"));
 
     let about_json = run_cli(&[
         "about",
@@ -402,7 +400,7 @@ async fn cli_execute_list_about_completions() {
         "json",
         "--static-only",
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect("about json");
@@ -414,62 +412,52 @@ async fn cli_execute_list_about_completions() {
 }
 
 #[tokio::test]
-async fn cli_execute_route_list_and_match_against_bookstore() {
-    let bookstore = bookstore_dir();
-    let bookstore_str = bookstore.to_str().unwrap();
+async fn cli_execute_route_list_and_match_against_korsholm_api() {
+    let example = korsholm_dir();
+    let example_str = example.to_str().unwrap();
 
-    let routes = run_cli(&[
-        "route:list",
-        "--static-only",
-        "--project-dir",
-        bookstore_str,
-    ])
-    .await
-    .expect("route:list");
-    assert!(routes.contains("/api/books"));
+    let routes = run_cli(&["route:list", "--static-only", "--project-dir", example_str])
+        .await
+        .expect("route:list");
+    assert!(routes.contains("/api/products"));
 
     let matched = run_cli(&[
         "route:match",
         "GET",
-        "/api/books/123",
+        "/api/products/123",
         "--static-only",
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect("route:match");
-    assert!(matched.contains("/api/books/{id}"));
+    assert!(matched.contains("/api/products/{id}"));
     assert!(matched.contains("123"));
 
     let res = run_cli(&[
         "debug:resource",
-        "Book",
+        "Product",
         "--static-only",
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect("debug:resource");
-    assert!(res.contains("Book"));
+    assert!(res.contains("Product"));
 
     let sec = run_cli(&[
         "debug:security",
         "--static-only",
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect("debug:security");
     assert!(sec.contains("Security"));
 
-    let state = run_cli(&[
-        "debug:state",
-        "--static-only",
-        "--project-dir",
-        bookstore_str,
-    ])
-    .await
-    .expect("debug:state");
+    let state = run_cli(&["debug:state", "--static-only", "--project-dir", example_str])
+        .await
+        .expect("debug:state");
     assert!(state.contains("Container") || state.contains("State"));
 
     let missing_res = run_cli(&[
@@ -477,7 +465,7 @@ async fn cli_execute_route_list_and_match_against_bookstore() {
         "DoesNotExist",
         "--static-only",
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect_err("unknown resource must error");
@@ -489,7 +477,7 @@ async fn cli_execute_route_list_and_match_against_bookstore() {
         "/api/does-not-exist",
         "--static-only",
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect("route:match 404");
@@ -506,7 +494,7 @@ async fn cli_execute_route_list_and_match_against_bookstore() {
         "json",
         "--static-only",
         "--project-dir",
-        bookstore_str,
+        example_str,
         "--database-url",
         &doctor_db,
     ])
@@ -770,13 +758,13 @@ async fn cli_execute_db_and_migrations_end_to_end() {
     .expect("migrations:rollback");
     assert!(down_out.contains("Rolled back 1 migration"));
 
-    let bookstore = bookstore_dir();
-    let bookstore_str = bookstore.to_str().unwrap();
+    let example = korsholm_dir();
+    let example_str = example.to_str().unwrap();
     let diff_out = run_cli(&[
         "migrations:diff",
         "--dry-run",
         "--project-dir",
-        bookstore_str,
+        example_str,
         "--database-url",
         &db_url,
     ])
@@ -787,7 +775,7 @@ async fn cli_execute_db_and_migrations_end_to_end() {
     let validate_err = run_cli(&[
         "db:schema:validate",
         "--project-dir",
-        bookstore_str,
+        example_str,
         "--database-url",
         &db_url,
     ])
@@ -928,8 +916,8 @@ async fn color_flags_control_ansi_output_and_json_stays_plain() {
         "expected zero ANSI escapes with `--no-color`"
     );
 
-    let bookstore = bookstore_dir();
-    let bookstore_str = bookstore.to_str().unwrap();
+    let example = korsholm_dir();
+    let example_str = example.to_str().unwrap();
     let about_json = run_cli(&[
         "about",
         "--format",
@@ -938,7 +926,7 @@ async fn color_flags_control_ansi_output_and_json_stays_plain() {
         "always",
         "--static-only",
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect("about json with color always");
@@ -952,17 +940,17 @@ async fn color_flags_control_ansi_output_and_json_stays_plain() {
     let colored_match = run_cli(&[
         "route:match",
         "GET",
-        "/api/books/123",
+        "/api/products/123",
         "--color",
         "always",
         "--static-only",
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect("colored route:match");
     assert!(colored_match.contains('\x1b'));
-    assert!(strip_ansi(&colored_match).contains("/api/books/{id}"));
+    assert!(strip_ansi(&colored_match).contains("/api/products/{id}"));
 }
 
 fn strip_ansi(input: &str) -> String {
@@ -1074,8 +1062,8 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
     use veyrheim_cli::prompt::NonInteractivePrompter;
     use veyrheim_cli::{Theme, rewrite_argv};
 
-    let bookstore = bookstore_dir();
-    let bookstore_str = bookstore.to_str().unwrap();
+    let example = korsholm_dir();
+    let example_str = example.to_str().unwrap();
     let mut non_int = NonInteractivePrompter;
 
     let route_argv = rewrite_argv(
@@ -1086,7 +1074,7 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
             "r:l".to_owned(),
             "--static-only".to_owned(),
             "--project-dir".to_owned(),
-            bookstore_str.to_owned(),
+            example_str.to_owned(),
         ],
         &mut non_int,
         Theme::plain(),
@@ -1095,7 +1083,7 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
     assert_eq!(route_argv[3], "route:list");
     let route_cli = Cli::try_parse_from(&route_argv).expect("parse rewritten route:list");
     let route_out = execute(route_cli).await.expect("execute route:list");
-    assert!(route_out.contains("/api/books"));
+    assert!(route_out.contains("/api/products"));
 
     let tmp = unique_temp_dir("abbrev-make");
     let src_dir = tmp.join("src");
@@ -1127,7 +1115,7 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
             "-n".to_owned(),
             "db:s:v".to_owned(),
             "--project-dir".to_owned(),
-            bookstore_str.to_owned(),
+            example_str.to_owned(),
             "--database-url".to_owned(),
             sqlite_url,
         ],
@@ -1383,8 +1371,8 @@ async fn cli_new_rejects_none_db_and_scaffolds_sqlite_postgres_mysql() {
 
 #[tokio::test]
 async fn cli_db_commands_reject_in_memory_sqlite() {
-    let bookstore = bookstore_dir();
-    let bookstore_str = bookstore.to_str().unwrap();
+    let example = korsholm_dir();
+    let example_str = example.to_str().unwrap();
 
     for mem_url in ["sqlite::memory:", "sqlite://:memory:"] {
         let create_err = run_cli(&["db:create", "--database-url", mem_url])
@@ -1400,7 +1388,7 @@ async fn cli_db_commands_reject_in_memory_sqlite() {
         let validate_err = run_cli(&[
             "db:schema:validate",
             "--project-dir",
-            bookstore_str,
+            example_str,
             "--database-url",
             mem_url,
         ])
@@ -1556,29 +1544,29 @@ async fn run_live_server_db_e2e_inner(
     .await?;
     assert!(down_out.contains("Rolled back 1 migration"));
 
-    let bookstore = bookstore_dir();
-    let bookstore_str = bookstore.to_str().unwrap();
+    let example = korsholm_dir();
+    let example_str = example.to_str().unwrap();
 
     let validate_before = run_cli(&[
         "db:schema:validate",
         "--project-dir",
-        bookstore_str,
+        example_str,
         "--database-url",
         db_url,
     ])
     .await
-    .expect_err("empty database should fail schema validation against bookstore");
+    .expect_err("empty database should fail schema validation against korsholm-api");
     assert!(validate_before.to_string().contains("missing_table"));
 
-    let diff_dir = tmp.join("bookstore_migrations");
+    let diff_dir = tmp.join("korsholm_migrations");
     let diff_dir_str = diff_dir.to_str().unwrap();
     let diff_out = run_cli(&[
         "migrations:diff",
-        "init_bookstore",
+        "init_korsholm",
         "--dir",
         diff_dir_str,
         "--project-dir",
-        bookstore_str,
+        example_str,
         "--database-url",
         db_url,
     ])
@@ -1598,7 +1586,7 @@ async fn run_live_server_db_e2e_inner(
     let validate_after = run_cli(&[
         "db:schema:validate",
         "--project-dir",
-        bookstore_str,
+        example_str,
         "--database-url",
         db_url,
     ])
@@ -1644,20 +1632,20 @@ async fn cli_execute_inspect_json_exports_cache_purge_and_completions() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    let bookstore = bookstore_dir();
-    let bookstore_str = bookstore.to_str().unwrap();
+    let example = korsholm_dir();
+    let example_str = example.to_str().unwrap();
 
     let routes_json = run_cli(&[
         "route:list",
         "--method",
         "GET",
         "--resource",
-        "Book",
+        "Product",
         "--format",
         "json",
         "--static-only",
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect("route:list json");
@@ -1671,7 +1659,7 @@ async fn cli_execute_inspect_json_exports_cache_purge_and_completions() {
             "json",
             "--static-only",
             "--project-dir",
-            bookstore_str,
+            example_str,
         ])
         .await
         .unwrap_or_else(|e| panic!("{cmd} json failed: {e}"));
@@ -1686,7 +1674,7 @@ async fn cli_execute_inspect_json_exports_cache_purge_and_completions() {
             "openapi:export",
             "--static-only",
             "--project-dir",
-            bookstore_str,
+            example_str,
         ])
         .await
         .is_err()
@@ -1696,7 +1684,7 @@ async fn cli_execute_inspect_json_exports_cache_purge_and_completions() {
             "hydra:export",
             "--static-only",
             "--project-dir",
-            bookstore_str,
+            example_str,
         ])
         .await
         .is_err()
@@ -1748,7 +1736,7 @@ async fn cli_execute_inspect_json_exports_cache_purge_and_completions() {
         "--url",
         &base_url,
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect("openapi:export live");
@@ -1759,7 +1747,7 @@ async fn cli_execute_inspect_json_exports_cache_purge_and_completions() {
         "--url",
         &base_url,
         "--project-dir",
-        bookstore_str,
+        example_str,
     ])
     .await
     .expect("hydra:export live");

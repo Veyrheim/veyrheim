@@ -77,7 +77,7 @@ impl CollectionProvider<Book> for BookCollectionProvider {
 }
 ```
 
-## Quickstart with `veyrheim-cli` and `veyrheim-test`
+## Quickstart with `veyrheim-cli` and `veyrheim::test`
 
 Install the prebuilt `veyrheim` binary on macOS or Linux:
 
@@ -108,9 +108,11 @@ veyrheim serve --open
 veyrheim generate:ts --input http://127.0.0.1:3000/docs.json --output frontend/src/api.ts
 ```
 
-Test full JSON-LD and Hydra request pipelines in-process with `veyrheim-test`:
+Test full JSON-LD and Hydra request pipelines in-process with `veyrheim::test` (enabled via `features = ["test-utils"]` in `[dev-dependencies]`):
 
 ```rust,ignore
+use veyrheim::test::TestClient;
+
 let client = TestClient::from_app(app).with_bearer_token(jwt);
 client
     .post("/products", &json!({ "name": "Compass" }))
@@ -123,7 +125,7 @@ client
 
 ## Performance vs raw HTTP router
 
-Measured with `make bench` (`crates/veyrheim-http/benches/http_overhead.rs`, in-memory store, release profile):
+Measured with `make bench` (`crates/veyrheim/benches/http_overhead.rs`, in-memory store, release profile):
 
 | Workload | Raw HTTP router | Veyrheim | Delta |
 | --- | --- | --- | --- |
@@ -136,22 +138,14 @@ Measured with `make bench` (`crates/veyrheim-http/benches/http_overhead.rs`, in-
 ```text
 veyrheim/
 ├── crates/
-│   ├── veyrheim/           # Facade crate, re-exports, feature flags
-│   ├── veyrheim-core/      # Metadata, provider/processor traits, contexts, Page<R>, Iri<T>/Embedded<T>, security, hooks, filters (no HTTP, no DB)
-│   ├── veyrheim-macros/    # Proc macros (#[derive(ApiResource)], #[provider], #[processor])
-│   ├── veyrheim-http/      # HTTP transport layer, request flows, content negotiation, startup DI registry, decorators, Criterion benchmarks
-│   ├── veyrheim-orm/       # Reusable ORM helpers (OrmResource, OrmProvider, OrmProcessor, connect, filters, paginate, ensure_iri_exists, typed DbErr mapping)
-│   ├── veyrheim-jsonld/    # JSON-LD/Hydra serializer, @context, collections, views, search, Hydra docs, entrypoint
-│   ├── veyrheim-openapi/   # OpenAPI 3.1 (servers, tags, auto security, ApiDto refs) and JSON Schema Draft 2020-12
-│   ├── veyrheim-cache/     # HTTP caching (SHA-256 ETag, 304, Cache-Control, Vary, Cache-Tags) and IRI cache purging
-│   ├── veyrheim-test/      # In-process TestClient, JSON-LD/Hydra/Schema assertions, InMemoryStore and StaticFixtureProvider fakes
+│   ├── veyrheim/           # Main library crate: always-on core, jsonld, and schema; feature-gated macros, http, openapi, orm, cache, varnish, auto-discovery, and test-utils; Criterion benchmarks
+│   ├── veyrheim-macros/    # Proc macros (#[derive(ApiResource)], #[derive(ApiDto)], #[provider], #[processor])
 │   └── veyrheim-cli/       # 41-command CLI console (publish = false, distributed as prebuilt binaries)
 ├── examples/
-│   ├── bookstore/          # Multi-driver reference API (.env + SQLite, PostgreSQL, and MySQL tests, non-SQL FeaturedQuote, JWT, HTTP caching)
-│   └── korsholm-api/       # End-to-end clothing e-commerce API (14 resources, Argon2id + JWT auth, transactional checkout, promo codes, customized OpenAPI 3.1)
+│   └── korsholm-api/       # End-to-end clothing e-commerce API (14 resources, Argon2id + JWT auth, transactional checkout, promo codes, HTTP caching, customized OpenAPI 3.1)
 ├── compose.yaml            # Local PostgreSQL 17 and MySQL 8.4 containers for multi-database tests
 └── docs/
-    └── adr/                # Architecture Decision Records (ADRs 0001 to 0008)
+    └── adr/                # Architecture Decision Records (ADRs 0001 to 0009)
 ```
 
 ## Documentation and ADRs
@@ -166,23 +160,24 @@ veyrheim/
   - [ADR 0006: HTTP Caching Architecture](docs/adr/0006-http-caching.md)
   - [ADR 0007: CLI console, `AppManifest` introspection, SQL migrations, and interactive makers](docs/adr/0007-cli-console-and-migrations.md)
   - [ADR 0008: `ApiDto`, OpenAPI 3.1 Customization, Generic ORM Handlers, and 3-File Resource Slices](docs/adr/0008-apidto-openapi-and-orm-handlers.md)
+  - [ADR 0009: Workspace Crate Consolidation, Feature Isolation, and Cache Split](docs/adr/0009-workspace-crate-consolidation.md)
 - [Brand and design system (`Veyrheim/brand`)](https://github.com/Veyrheim/brand)
 
 ## Capabilities
 
 - **Contracts and code generation.** `#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider]`, and `#[processor]` macros with fail-fast `App::build()` dependency validation, typed read/write/patch DTOs, named serialization groups, name converters (`camelCase` and `snake_case`), zero-config enum resources, custom operations with validated typed `input` and `output` DTOs, doc-comment descriptions, property `example` attributes, and opt-in resource auto-discovery.
-- **Data layer and querying.** Exhaustive `{Resource}Filterable` enums, generic `OrmProvider<R>` and `OrmProcessor<R>` handlers backed by `OrmResource`/`OrmMutableResource`, `veyrheim::orm::connect()`, typed `DbErr::sql_err()` HTTP `409`/`422` mapping, `veyrheim-orm` query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`), numbered/partial/cursor pagination, `Iri<T>` and `Embedded<T>` relations with `max_depth`, typed subresources, `PUT` and RFC 7396 `PATCH`, and per-operation validation groups.
-- **Hypermedia and API docs.** Strict `application/ld+json` negotiation, Hydra Entrypoint (`/`), standalone `/contexts/*` documents, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, `hydra:view` and `hydra:search`, operation overrides (`status`, `deprecated`, `sunset`, `tag`), customer-ready OpenAPI 3.1 (`servers`, `tags`, `contact`, `license`, auto security requirements, `App::customize_openapi`), JSON Schema Draft 2020-12 (`/schemas/{ShortName}.json`), and built-in Swagger UI, ReDoc, and customizable Scalar routes (`App::scalar_html`).
+- **Data layer and querying.** Exhaustive `{Resource}Filterable` enums, generic `OrmProvider<R>` and `OrmProcessor<R>` handlers backed by `OrmResource`/`OrmMutableResource`, `veyrheim::orm::connect()`, typed `DbErr::sql_err()` HTTP `409`/`422` mapping, `veyrheim::orm` query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`), numbered/partial/cursor pagination, `Iri<T>` and `Embedded<T>` relations with `max_depth`, typed subresources, `PUT` and RFC 7396 `PATCH`, and per-operation validation groups.
+- **Hypermedia and API docs.** Strict `application/ld+json` negotiation, Hydra Entrypoint (`/`), standalone `/contexts/*` documents, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, `hydra:view` and `hydra:search`, operation overrides (`status`, `deprecated`, `sunset`, `tag`), customer-ready OpenAPI 3.1 (`servers`, `tags`, `contact`, `license`, auto security requirements, `App::customize_openapi`), zero-`utoipa` JSON Schema Draft 2020-12 (`/schemas/{ShortName}.json`), and built-in Swagger UI, ReDoc, and customizable Scalar routes (`App::scalar_html`).
 - **Security and extensibility.** Compile-time `SecurityExpr` rules, typed guards (`security_fn`, `security_post_denormalize_fn`), property-level field redaction, `SecurityVoter`, pluggable `Authenticator`, `LifecycleHook` stages (`PreRead` to `PostProcess`), `App::decorate_*` provider and processor decoration, and async `messenger` dispatch (`202 Accepted`).
-- **HTTP caching and invalidation.** `veyrheim-cache`, `#[api(cache(...))]`, strong SHA-256 `ETag`, conditional `If-None-Match` returning `304 Not Modified`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`, and IRI-based purging (`CachePurger`, `VarnishBanPurger`, `InMemoryCachePurger`).
-- **Testing, CLI, and benchmarks.** `veyrheim-test` (`TestClient`, JSON-LD, Hydra, and JSON Schema Draft 2020-12 assertions, `InMemoryStore`, `StaticFixtureProvider`), 41-command `veyrheim-cli` console (`new`, `serve`, 3-file `make:resource`, `make:*`, `route:list`, `migrations:*`, `generate:ts`), `bookstore` and `korsholm-api` workspace examples, and Criterion HTTP overhead benchmarks (`make bench`).
+- **HTTP caching and invalidation.** Pure-Rust `cache` feature with `#[api(cache(...))]`, strong SHA-256 `ETag`, conditional `If-None-Match` returning `304 Not Modified`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`, and `InMemoryCachePurger` (zero `reqwest`), plus the opt-in `varnish` feature for `VarnishBanPurger`.
+- **Testing, CLI, and benchmarks.** `veyrheim::test` (`test-utils` feature: `TestClient`, JSON-LD, Hydra, and JSON Schema Draft 2020-12 assertions, `InMemoryStore`, `StaticFixtureProvider`), 41-command `veyrheim-cli` console (`new`, `serve`, 3-file `make:resource`, `make:*`, `route:list`, `migrations:*`, `generate:ts`), the `korsholm-api` e-commerce reference example, and Criterion HTTP overhead benchmarks (`make bench`).
 
 ## Development
 
 Requires Rust 1.94+. Run `make help` to list all targets, including `fmt`, `install-cli`, `release`, and `clean`:
 
 ```bash
-make dev                  # Run the seeded bookstore dev server with hot reload
+make dev                  # Run the seeded korsholm-api dev server with hot reload
 make cli ARGS="list"      # Run the workspace veyrheim CLI
 make lint                 # Check rustfmt, Clippy (-D warnings), and strict rustdoc
 make test                 # Run workspace tests with --all-features and --no-default-features
@@ -205,7 +200,7 @@ docker compose down -v
 Framework crates and `veyrheim-cli` release on independent tags. Pass `DRY_RUN=1` to preview a release without changing files or git state:
 
 ```bash
-# Bump the 9 publishable crates and create annotated tag vX.Y.Z
+# Bump the 2 publishable crates (veyrheim-macros and veyrheim) and create annotated tag vX.Y.Z
 make release TARGET=crates VERSION=X.Y.Z
 
 # Bump crates/veyrheim-cli/Cargo.toml and create annotated tag cli-vX.Y.Z
@@ -214,7 +209,7 @@ make release TARGET=cli VERSION=X.Y.Z
 
 Pushing a release tag runs the matching GitHub Actions workflow:
 
-- `vX.Y.Z` runs `.github/workflows/release-crates.yml`. The workflow verifies the workspace, publishes the 9 framework crates to crates.io in dependency order, and creates a GitHub Release.
+- `vX.Y.Z` runs `.github/workflows/release-crates.yml`. The workflow verifies the workspace, publishes `veyrheim-macros` and `veyrheim` to crates.io in dependency order, and creates a GitHub Release.
 - `cli-vX.Y.Z` runs `.github/workflows/release-cli.yml`. The workflow builds prebuilt `veyrheim` binaries for Linux, macOS, and Windows and publishes them with `SHA256SUMS.txt` and `install.sh` on a GitHub Release.
 
 ## Contributing and security

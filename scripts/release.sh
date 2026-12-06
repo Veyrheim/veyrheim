@@ -5,14 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 PUBLISH_CRATES=(
-  veyrheim-core
   veyrheim-macros
-  veyrheim-jsonld
-  veyrheim-cache
-  veyrheim-orm
-  veyrheim-openapi
-  veyrheim-http
-  veyrheim-test
   veyrheim
 )
 
@@ -25,7 +18,7 @@ Usage:
 
 Commands:
   check    Verify crate metadata, publish order, packaging, scripts, and workflows
-  crates   Cut a local release commit and annotated tag v<VERSION> for the 9 crates
+  crates   Cut a local release commit and annotated tag v<VERSION> for the 2 crates
   cli      Cut a local release commit and annotated tag cli-v<VERSION> for veyrheim-cli
 EOF
 }
@@ -155,7 +148,7 @@ for crate in publish_order:
                     + " which is not earlier in PUBLISH_CRATES"
                 )
 
-for private_crate in ("veyrheim-cli", "bookstore", "korsholm-api"):
+for private_crate in ("veyrheim-cli", "korsholm-api"):
     if private_crate not in packages:
         errors.append("private crate missing from cargo metadata: " + private_crate)
         continue
@@ -171,11 +164,11 @@ if errors:
     sys.exit(1)
 
 print("  OK workspace version: " + workspace_version)
-print("  OK 9 publishable crates verified in topological order")
-print("  OK private crates (veyrheim-cli, bookstore, korsholm-api) have publish = false")
+print("  OK " + str(len(publish_order)) + " publishable crates verified in topological order")
+print("  OK private crates (veyrheim-cli, korsholm-api) have publish = false")
 PY
 
-  echo "==> Checking crate LICENSE.md copies and cargo package file lists for all 9 publishable crates..."
+  echo "==> Checking crate LICENSE.md copies and cargo package file lists for all ${#PUBLISH_CRATES[@]} publishable crates..."
   for crate_dir in crates/*; do
     if [[ ! -f "$crate_dir/LICENSE.md" ]] || ! cmp -s LICENSE.md "$crate_dir/LICENSE.md"; then
       die "$crate_dir/LICENSE.md is missing or differs from root LICENSE.md"
@@ -347,7 +340,7 @@ run_crates_release() {
   if [[ "$dry_run" == "1" ]]; then
     echo "[dry-run] Planned crates release: ${tag}"
     echo "  - Update [workspace.package].version to \"${version}\" in Cargo.toml"
-    echo "  - Update 9 internal [workspace.dependencies] versions to \"${version}\" in Cargo.toml:"
+    echo "  - Update ${#PUBLISH_CRATES[@]} internal [workspace.dependencies] versions to \"${version}\" in Cargo.toml:"
     for crate in "${PUBLISH_CRATES[@]}"; do
       echo "      * ${crate}"
     done

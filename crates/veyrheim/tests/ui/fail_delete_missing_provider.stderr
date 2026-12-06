@@ -29,7 +29,7 @@ help: the trait `ApiResource` is not implemented for `Book`
    | ^^^^^^^^^^^^^^^
 
 error[E0277]: the trait bound `Book: ApiResource` is not satisfied
- --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+ --> src/core/state.rs
   |
   |         ctx: &ProcessContext<R, V>,
   |              ^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
@@ -41,7 +41,7 @@ help: the trait `ApiResource` is not implemented for `Book`
   | ^^^^^^^^^^^^^^^
 
 error[E0277]: the trait bound `Book: ApiResource` is not satisfied
- --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+ --> src/core/state.rs
   |
   |     ) -> impl Future<Output = Result<Option<Output>, ApiError>> + Send;
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound

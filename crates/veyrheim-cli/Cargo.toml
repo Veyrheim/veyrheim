@@ -37,13 +37,12 @@ similar.workspace = true
 syn.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "process", "signal", "time", "sync"] }
 toml.workspace = true
-veyrheim-core.workspace = true
+veyrheim = { workspace = true, default-features = false, features = ["orm"] }
 
 [dev-dependencies]
 insta.workspace = true
 uuid.workspace = true
-veyrheim-macros.workspace = true
-veyrheim-openapi.workspace = true
+veyrheim = { workspace = true, default-features = false, features = ["macros", "openapi"] }
 
 [lints]
 workspace = true

@@ -7,13 +7,13 @@
 
 Procedural macros for [Veyrheim](https://veyrheim.dev): `#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider(...)]`, and `#[processor(...)]`.
 
-Most applications consume these macros through the [`veyrheim`](https://crates.io/crates/veyrheim) facade crate.
+Most applications consume these macros through the [`veyrheim`](https://crates.io/crates/veyrheim) crate.
 
 ## Installation
 
 ```toml
 [dependencies]
-veyrheim-macros = "0.5"
+veyrheim-macros = "0.6"
 ```
 
 ## Macros provided

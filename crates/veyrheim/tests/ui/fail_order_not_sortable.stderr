@@ -16,7 +16,7 @@ help: the trait `ApiResource` is not implemented for `Book`
  9 | pub struct Book {
    | ^^^^^^^^^^^^^^^
 note: required by a bound in `CollectionContext`
-  --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+  --> src/core/state.rs
    |
    | pub struct CollectionContext<R: ApiResource, V = ()> {
    |                                 ^^^^^^^^^^^ required by this bound in `CollectionContext`
@@ -33,7 +33,7 @@ help: the trait `ApiResource` is not implemented for `Book`
  9 | pub struct Book {
    | ^^^^^^^^^^^^^^^
 note: required by a bound in `CollectionContext`
-  --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+  --> src/core/state.rs
    |
    | pub struct CollectionContext<R: ApiResource, V = ()> {
    |                                 ^^^^^^^^^^^ required by this bound in `CollectionContext`
@@ -50,7 +50,7 @@ help: the trait `ApiResource` is not implemented for `Book`
  9 | pub struct Book {
    | ^^^^^^^^^^^^^^^
 note: required by a bound in `veyrheim::CollectionProvider`
-  --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+  --> src/core/state.rs
    |
    | pub trait CollectionProvider<R: ApiResource, V: UriVariables = ()>: Send + Sync + 'static {
    |                                 ^^^^^^^^^^^ required by this bound in `CollectionProvider`
@@ -67,7 +67,7 @@ help: the trait `ApiResource` is not implemented for `Book`
  9 | pub struct Book {
    | ^^^^^^^^^^^^^^^
 note: required by a bound in `CollectionContext`
-  --> $WORKSPACE/crates/veyrheim-core/src/state.rs
+  --> src/core/state.rs
    |
    | pub struct CollectionContext<R: ApiResource, V = ()> {
    |                                 ^^^^^^^^^^^ required by this bound in `CollectionContext`
