@@ -112,17 +112,33 @@ pub fn build_inline_context_map(metadata: &ResourceMetadata) -> Map<String, Valu
     build_inline_context_map_with_docs(metadata, "/docs.jsonld")
 }
 
-/// Builds the compact inline `@context` map for a resource referencing `docs_jsonld_path`.
-pub fn build_inline_context_map_with_docs(
-    metadata: &ResourceMetadata,
-    docs_jsonld_path: &str,
-) -> Map<String, Value> {
+fn base_context_map(docs_jsonld_path: &str) -> Map<String, Value> {
     let mut ctx = Map::new();
     ctx.insert(
         "@vocab".to_owned(),
         Value::String(format!("{docs_jsonld_path}#")),
     );
     ctx.insert("hydra".to_owned(), Value::String(HYDRA_VOCAB.to_owned()));
+    ctx
+}
+
+fn wrap_context_doc(
+    docs_jsonld_path: &str,
+    populate: impl FnOnce(&mut Map<String, Value>),
+) -> Value {
+    let mut ctx = base_context_map(docs_jsonld_path);
+    populate(&mut ctx);
+    let mut root = Map::new();
+    root.insert("@context".to_owned(), Value::Object(ctx));
+    Value::Object(root)
+}
+
+/// Builds the compact inline `@context` map for a resource referencing `docs_jsonld_path`.
+pub fn build_inline_context_map_with_docs(
+    metadata: &ResourceMetadata,
+    docs_jsonld_path: &str,
+) -> Map<String, Value> {
+    let mut ctx = base_context_map(docs_jsonld_path);
     for prop in metadata.properties {
         if let Some(iri) = prop.iri {
             ctx.insert(
@@ -142,34 +158,25 @@ pub fn build_resource_context_document(
     metadata: &ResourceMetadata,
     docs_jsonld_path: &str,
 ) -> Value {
-    let mut ctx = Map::new();
-    ctx.insert(
-        "@vocab".to_owned(),
-        Value::String(format!("{docs_jsonld_path}#")),
-    );
-    ctx.insert("hydra".to_owned(), Value::String(HYDRA_VOCAB.to_owned()));
+    wrap_context_doc(docs_jsonld_path, |ctx| {
+        for prop in metadata.properties {
+            let term_iri = prop.iri.map_or_else(
+                || format!("{}/{}", metadata.short_name, prop.serialized_name),
+                str::to_owned,
+            );
 
-    for prop in metadata.properties {
-        let term_iri = prop.iri.map_or_else(
-            || format!("{}/{}", metadata.short_name, prop.serialized_name),
-            str::to_owned,
-        );
-
-        let term_value = match prop.relation {
-            RelationKind::Iri { .. } => {
-                let mut rel = Map::new();
-                rel.insert("@id".to_owned(), Value::String(term_iri));
-                rel.insert("@type".to_owned(), Value::String("@id".to_owned()));
-                Value::Object(rel)
-            }
-            RelationKind::None | RelationKind::Embedded { .. } => Value::String(term_iri),
-        };
-        ctx.insert(prop.serialized_name.to_owned(), term_value);
-    }
-
-    let mut root = Map::new();
-    root.insert("@context".to_owned(), Value::Object(ctx));
-    Value::Object(root)
+            let term_value = match prop.relation {
+                RelationKind::Iri { .. } => {
+                    let mut rel = Map::new();
+                    rel.insert("@id".to_owned(), Value::String(term_iri));
+                    rel.insert("@type".to_owned(), Value::String("@id".to_owned()));
+                    Value::Object(rel)
+                }
+                RelationKind::None | RelationKind::Embedded { .. } => Value::String(term_iri),
+            };
+            ctx.insert(prop.serialized_name.to_owned(), term_value);
+        }
+    })
 }
 
 /// Builds the standalone JSON-LD context document served at `GET /contexts/Entrypoint`.
@@ -177,87 +184,62 @@ pub fn build_entrypoint_context_document(
     resources: &[&'static ResourceMetadata],
     docs_jsonld_path: &str,
 ) -> Value {
-    let mut ctx = Map::new();
-    ctx.insert(
-        "@vocab".to_owned(),
-        Value::String(format!("{docs_jsonld_path}#")),
-    );
-    ctx.insert("hydra".to_owned(), Value::String(HYDRA_VOCAB.to_owned()));
-
-    for resource in resources {
-        let key = crate::entrypoint::entrypoint_property_name(resource.short_name);
-        let mut entry = Map::new();
-        entry.insert("@id".to_owned(), Value::String(format!("Entrypoint/{key}")));
-        entry.insert("@type".to_owned(), Value::String("@id".to_owned()));
-        ctx.insert(key, Value::Object(entry));
-    }
-
-    let mut root = Map::new();
-    root.insert("@context".to_owned(), Value::Object(ctx));
-    Value::Object(root)
+    wrap_context_doc(docs_jsonld_path, |ctx| {
+        for resource in resources {
+            let key = crate::entrypoint::entrypoint_property_name(resource.short_name);
+            let mut entry = Map::new();
+            entry.insert("@id".to_owned(), Value::String(format!("Entrypoint/{key}")));
+            entry.insert("@type".to_owned(), Value::String("@id".to_owned()));
+            ctx.insert(key, Value::Object(entry));
+        }
+    })
 }
 
 /// Builds the standalone JSON-LD context document served at `GET /contexts/Error`.
 pub fn build_error_context_document(docs_jsonld_path: &str) -> Value {
-    let mut ctx = Map::new();
-    ctx.insert(
-        "@vocab".to_owned(),
-        Value::String(format!("{docs_jsonld_path}#")),
-    );
-    ctx.insert("hydra".to_owned(), Value::String(HYDRA_VOCAB.to_owned()));
-    ctx.insert("title".to_owned(), Value::String("hydra:title".to_owned()));
-    ctx.insert(
-        "detail".to_owned(),
-        Value::String("hydra:description".to_owned()),
-    );
-    ctx.insert(
-        "status".to_owned(),
-        Value::String("Error/status".to_owned()),
-    );
-    ctx.insert("type".to_owned(), Value::String("Error/type".to_owned()));
-
-    let mut root = Map::new();
-    root.insert("@context".to_owned(), Value::Object(ctx));
-    Value::Object(root)
+    wrap_context_doc(docs_jsonld_path, |ctx| {
+        ctx.insert("title".to_owned(), Value::String("hydra:title".to_owned()));
+        ctx.insert(
+            "detail".to_owned(),
+            Value::String("hydra:description".to_owned()),
+        );
+        ctx.insert(
+            "status".to_owned(),
+            Value::String("Error/status".to_owned()),
+        );
+        ctx.insert("type".to_owned(), Value::String("Error/type".to_owned()));
+    })
 }
 
 /// Builds the standalone JSON-LD context document served at `GET /contexts/ConstraintViolation`.
 pub fn build_constraint_violation_context_document(docs_jsonld_path: &str) -> Value {
-    let mut ctx = Map::new();
-    ctx.insert(
-        "@vocab".to_owned(),
-        Value::String(format!("{docs_jsonld_path}#")),
-    );
-    ctx.insert("hydra".to_owned(), Value::String(HYDRA_VOCAB.to_owned()));
-    ctx.insert("title".to_owned(), Value::String("hydra:title".to_owned()));
-    ctx.insert(
-        "detail".to_owned(),
-        Value::String("hydra:description".to_owned()),
-    );
-    ctx.insert(
-        "status".to_owned(),
-        Value::String("ConstraintViolation/status".to_owned()),
-    );
-    ctx.insert(
-        "type".to_owned(),
-        Value::String("ConstraintViolation/type".to_owned()),
-    );
-    ctx.insert(
-        "violations".to_owned(),
-        Value::String("ConstraintViolation/violations".to_owned()),
-    );
-    ctx.insert(
-        "propertyPath".to_owned(),
-        Value::String("ConstraintViolation/propertyPath".to_owned()),
-    );
-    ctx.insert(
-        "message".to_owned(),
-        Value::String("ConstraintViolation/message".to_owned()),
-    );
-
-    let mut root = Map::new();
-    root.insert("@context".to_owned(), Value::Object(ctx));
-    Value::Object(root)
+    wrap_context_doc(docs_jsonld_path, |ctx| {
+        ctx.insert("title".to_owned(), Value::String("hydra:title".to_owned()));
+        ctx.insert(
+            "detail".to_owned(),
+            Value::String("hydra:description".to_owned()),
+        );
+        ctx.insert(
+            "status".to_owned(),
+            Value::String("ConstraintViolation/status".to_owned()),
+        );
+        ctx.insert(
+            "type".to_owned(),
+            Value::String("ConstraintViolation/type".to_owned()),
+        );
+        ctx.insert(
+            "violations".to_owned(),
+            Value::String("ConstraintViolation/violations".to_owned()),
+        );
+        ctx.insert(
+            "propertyPath".to_owned(),
+            Value::String("ConstraintViolation/propertyPath".to_owned()),
+        );
+        ctx.insert(
+            "message".to_owned(),
+            Value::String("ConstraintViolation/message".to_owned()),
+        );
+    })
 }
 
 /// Builds the JSON-LD `@type` value from [`ResourceMetadata`].

@@ -306,12 +306,73 @@ pub fn build_openapi(info: &OpenApiInfo, resources: &[&'static ResourceMetadata]
 
 /// Builds a complete OpenAPI 3.1 document from [`ResourceMetadata`] descriptors and per-operation
 /// [`OperationDtoSchemas`] bindings produced by `#[derive(ApiDto)]`.
-#[allow(clippy::too_many_lines)]
 pub fn build_openapi_with_schemas(
     info: &OpenApiInfo,
     resources: &[&'static ResourceMetadata],
     dto_schemas: &[OperationDtoSchemas],
 ) -> OpenApi {
+    let info_obj = build_info_object(info);
+    let known_resources: HashSet<&str> = resources.iter().map(|r| r.short_name).collect();
+    let dto_map: BTreeMap<&str, OperationDtoSchemas> = dto_schemas
+        .iter()
+        .copied()
+        .map(|entry| (entry.operation_name, entry))
+        .collect();
+    let scheme_names: Vec<&str> = info
+        .security_schemes
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+
+    let mut components = build_base_components(info, resources, dto_schemas);
+    let mut paths = PathsBuilder::new();
+    if info.include_entrypoint {
+        paths = paths.path(
+            &info.entrypoint_path,
+            PathItem::new(
+                UtoipaMethod::Get,
+                build_entrypoint_operation(&info.entrypoint_tag),
+            ),
+        );
+    }
+
+    let build_ctx = OpenApiBuildCtx {
+        known_resources: &known_resources,
+        dto_map: &dto_map,
+        scheme_names: &scheme_names,
+        api_prefix: &info.api_prefix,
+    };
+    let mut registered_group_schemas: HashSet<String> = HashSet::new();
+    for resource in resources {
+        (components, paths) = register_resource_schemas_and_paths(
+            components,
+            paths,
+            resource,
+            &build_ctx,
+            &mut registered_group_schemas,
+        );
+    }
+
+    let mut doc = OpenApiBuilder::new()
+        .openapi(OpenApiVersion::Version31)
+        .info(info_obj)
+        .paths(paths.build())
+        .components(Some(components.build()));
+
+    if !info.servers.is_empty() {
+        doc = doc.servers(Some(info.servers.clone()));
+    }
+    if !info.tags.is_empty() {
+        doc = doc.tags(Some(info.tags.clone()));
+    }
+    if let Some(ext) = &info.external_docs {
+        doc = doc.external_docs(Some(ext.clone()));
+    }
+
+    doc.build()
+}
+
+fn build_info_object(info: &OpenApiInfo) -> utoipa::openapi::Info {
     let mut info_builder = InfoBuilder::new().title(&info.title).version(&info.version);
     if let Some(desc) = &info.description {
         info_builder = info_builder.description(Some(desc));
@@ -325,26 +386,19 @@ pub fn build_openapi_with_schemas(
     if let Some(license) = &info.license {
         info_builder = info_builder.license(Some(license.clone()));
     }
+    info_builder.build()
+}
 
-    let known_resources: HashSet<&str> = resources.iter().map(|r| r.short_name).collect();
-    let dto_map: BTreeMap<&str, OperationDtoSchemas> = dto_schemas
-        .iter()
-        .copied()
-        .map(|entry| (entry.operation_name, entry))
-        .collect();
-    let scheme_names: Vec<&str> = info
-        .security_schemes
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .collect();
-
+fn build_base_components(
+    info: &OpenApiInfo,
+    resources: &[&'static ResourceMetadata],
+    dto_schemas: &[OperationDtoSchemas],
+) -> ComponentsBuilder {
     let api_prefix = &info.api_prefix;
-    let entrypoint_path = &info.entrypoint_path;
-
     let mut components = ComponentsBuilder::new()
         .schema(
             "HydraEntrypoint",
-            build_entrypoint_schema(resources, api_prefix, entrypoint_path),
+            build_entrypoint_schema(resources, api_prefix, &info.entrypoint_path),
         )
         .schema("HydraError", build_hydra_error_schema(api_prefix))
         .schema(
@@ -367,156 +421,191 @@ pub fn build_openapi_with_schemas(
     for (name, scheme) in &info.security_schemes {
         components = components.security_scheme(name, scheme.clone());
     }
+    components
+}
 
-    let mut paths = PathsBuilder::new();
-    if info.include_entrypoint {
-        paths = paths.path(
-            entrypoint_path,
-            PathItem::new(
-                UtoipaMethod::Get,
-                build_entrypoint_operation(&info.entrypoint_tag),
-            ),
-        );
+fn is_custom_collection_op(op: &OperationMetadata) -> bool {
+    op.kind == OperationKind::Custom
+        && op.processor_type.is_none()
+        && op.provider_type.is_some()
+        && op.method == HttpMethod::Get
+        && !op.uri_template.contains("{id}")
+}
+
+fn ensure_group_schema(
+    components: ComponentsBuilder,
+    registered: &mut HashSet<String>,
+    name: String,
+    build: impl FnOnce() -> Schema,
+) -> (ComponentsBuilder, String) {
+    let components = if registered.insert(name.clone()) {
+        components.schema(&name, build())
+    } else {
+        components
+    };
+    (components, name)
+}
+
+struct OpenApiBuildCtx<'a> {
+    known_resources: &'a HashSet<&'static str>,
+    dto_map: &'a BTreeMap<&'static str, OperationDtoSchemas>,
+    scheme_names: &'a [&'a str],
+    api_prefix: &'a str,
+}
+
+struct DefaultResourceSchemas {
+    read: String,
+    write: String,
+    patch: String,
+    collection: String,
+}
+
+fn register_resource_schemas_and_paths(
+    mut components: ComponentsBuilder,
+    mut paths: PathsBuilder,
+    resource: &ResourceMetadata,
+    ctx: &OpenApiBuildCtx<'_>,
+    registered_group_schemas: &mut HashSet<String>,
+) -> (ComponentsBuilder, PathsBuilder) {
+    let short = resource.short_name;
+    let defaults = DefaultResourceSchemas {
+        read: format!("{short}.jsonld"),
+        write: format!("{short}Write"),
+        patch: format!("{short}Patch"),
+        collection: format!("HydraCollection.{short}"),
+    };
+
+    let needs_default_write = resource.operations.iter().any(|op| {
+        matches!(op.kind, OperationKind::Post | OperationKind::Put)
+            && op.denormalization_groups.is_empty()
+            && ctx.dto_map.get(op.name).is_none_or(|e| e.input.is_none())
+    });
+    let needs_default_patch = resource.operations.iter().any(|op| {
+        op.kind == OperationKind::Patch
+            && op.denormalization_groups.is_empty()
+            && ctx.dto_map.get(op.name).is_none_or(|e| e.input.is_none())
+    });
+    let needs_default_collection = resource.operations.iter().any(|op| {
+        (op.kind == OperationKind::GetCollection && op.normalization_groups.is_empty())
+            || is_custom_collection_op(op)
+    });
+
+    components = components.schema(
+        &defaults.read,
+        build_read_schema(resource, ctx.known_resources, ctx.api_prefix, &[]),
+    );
+    if needs_default_write {
+        components = components.schema(&defaults.write, build_write_schema(resource, false, &[]));
     }
-
-    let mut registered_group_schemas: HashSet<String> = HashSet::new();
-
-    for resource in resources {
-        let short = resource.short_name;
-        let read_schema_name = format!("{short}.jsonld");
-        let write_schema_name = format!("{short}Write");
-        let patch_schema_name = format!("{short}Patch");
-        let collection_schema_name = format!("HydraCollection.{short}");
-
-        let needs_default_write = resource.operations.iter().any(|op| {
-            matches!(op.kind, OperationKind::Post | OperationKind::Put)
-                && op.denormalization_groups.is_empty()
-                && dto_map.get(op.name).is_none_or(|e| e.input.is_none())
-        });
-        let needs_default_patch = resource.operations.iter().any(|op| {
-            op.kind == OperationKind::Patch
-                && op.denormalization_groups.is_empty()
-                && dto_map.get(op.name).is_none_or(|e| e.input.is_none())
-        });
-        let needs_default_collection = resource.operations.iter().any(|op| {
-            (op.kind == OperationKind::GetCollection && op.normalization_groups.is_empty())
-                || (op.kind == OperationKind::Custom
-                    && op.processor_type.is_none()
-                    && op.provider_type.is_some()
-                    && op.method == HttpMethod::Get
-                    && !op.uri_template.contains("{id}"))
-        });
-
+    if needs_default_patch {
+        components = components.schema(&defaults.patch, build_write_schema(resource, true, &[]));
+    }
+    if needs_default_collection {
         components = components.schema(
-            &read_schema_name,
-            build_read_schema(resource, &known_resources, api_prefix, &[]),
+            &defaults.collection,
+            build_collection_schema(resource, &defaults.read, ctx.api_prefix),
         );
-        if needs_default_write {
-            components =
-                components.schema(&write_schema_name, build_write_schema(resource, false, &[]));
-        }
-        if needs_default_patch {
-            components =
-                components.schema(&patch_schema_name, build_write_schema(resource, true, &[]));
-        }
-        if needs_default_collection {
-            components = components.schema(
-                &collection_schema_name,
-                build_collection_schema(resource, &read_schema_name, api_prefix),
-            );
-        }
-
-        for op in resource.operations {
-            let op_read_schema = if op.normalization_groups.is_empty() {
-                read_schema_name.clone()
-            } else {
-                let name = format!("{short}.{}.jsonld", op.normalization_groups.join("_"));
-                if registered_group_schemas.insert(name.clone()) {
-                    components = components.schema(
-                        &name,
-                        build_read_schema(
-                            resource,
-                            &known_resources,
-                            api_prefix,
-                            op.normalization_groups,
-                        ),
-                    );
-                }
-                name
-            };
-            let op_collection_schema = if op.normalization_groups.is_empty() {
-                collection_schema_name.clone()
-            } else {
-                let name = format!(
-                    "HydraCollection.{short}.{}",
-                    op.normalization_groups.join("_")
-                );
-                if registered_group_schemas.insert(name.clone()) {
-                    components = components.schema(
-                        &name,
-                        build_collection_schema(resource, &op_read_schema, api_prefix),
-                    );
-                }
-                name
-            };
-            let op_write_schema = if op.denormalization_groups.is_empty() {
-                write_schema_name.clone()
-            } else {
-                let name = format!("{short}.{}Write", op.denormalization_groups.join("_"));
-                if registered_group_schemas.insert(name.clone()) {
-                    components = components.schema(
-                        &name,
-                        build_write_schema(resource, false, op.denormalization_groups),
-                    );
-                }
-                name
-            };
-            let op_patch_schema = if op.denormalization_groups.is_empty() {
-                patch_schema_name.clone()
-            } else {
-                let name = format!("{short}.{}Patch", op.denormalization_groups.join("_"));
-                if registered_group_schemas.insert(name.clone()) {
-                    components = components.schema(
-                        &name,
-                        build_write_schema(resource, true, op.denormalization_groups),
-                    );
-                }
-                name
-            };
-
-            let method = map_method(op.method);
-            let dto_entry = dto_map.get(op.name).copied();
-            let operation = build_operation(
-                resource,
-                op,
-                &op_read_schema,
-                &op_write_schema,
-                &op_patch_schema,
-                &op_collection_schema,
-                dto_entry,
-                &scheme_names,
-            );
-            paths = paths.path(op.uri_template, PathItem::new(method, operation));
-        }
     }
 
-    let mut doc = OpenApiBuilder::new()
-        .openapi(OpenApiVersion::Version31)
-        .info(info_builder.build())
-        .paths(paths.build())
-        .components(Some(components.build()));
+    for op in resource.operations {
+        let resolved;
+        (components, resolved) = resolve_operation_schemas(
+            components,
+            resource,
+            op,
+            &defaults,
+            ctx,
+            registered_group_schemas,
+        );
+        let schemas = OperationSchemas {
+            read: &resolved.read,
+            write: &resolved.write,
+            patch: &resolved.patch,
+            collection: &resolved.collection,
+            dto: ctx.dto_map.get(op.name).copied(),
+        };
+        let operation = build_operation(resource, op, &schemas, ctx.scheme_names);
+        paths = paths.path(
+            op.uri_template,
+            PathItem::new(map_method(op.method), operation),
+        );
+    }
 
-    if !info.servers.is_empty() {
-        doc = doc.servers(Some(info.servers.clone()));
-    }
-    if !info.tags.is_empty() {
-        doc = doc.tags(Some(info.tags.clone()));
-    }
-    if let Some(ext) = &info.external_docs {
-        doc = doc.external_docs(Some(ext.clone()));
-    }
+    (components, paths)
+}
 
-    doc.build()
+fn resolve_operation_schemas(
+    mut components: ComponentsBuilder,
+    resource: &ResourceMetadata,
+    op: &OperationMetadata,
+    defaults: &DefaultResourceSchemas,
+    ctx: &OpenApiBuildCtx<'_>,
+    registered_group_schemas: &mut HashSet<String>,
+) -> (ComponentsBuilder, DefaultResourceSchemas) {
+    let short = resource.short_name;
+    let read;
+    (components, read) = if op.normalization_groups.is_empty() {
+        (components, defaults.read.clone())
+    } else {
+        ensure_group_schema(
+            components,
+            registered_group_schemas,
+            format!("{short}.{}.jsonld", op.normalization_groups.join("_")),
+            || {
+                build_read_schema(
+                    resource,
+                    ctx.known_resources,
+                    ctx.api_prefix,
+                    op.normalization_groups,
+                )
+            },
+        )
+    };
+    let collection;
+    (components, collection) = if op.normalization_groups.is_empty() {
+        (components, defaults.collection.clone())
+    } else {
+        ensure_group_schema(
+            components,
+            registered_group_schemas,
+            format!(
+                "HydraCollection.{short}.{}",
+                op.normalization_groups.join("_")
+            ),
+            || build_collection_schema(resource, &read, ctx.api_prefix),
+        )
+    };
+    let write;
+    (components, write) = if op.denormalization_groups.is_empty() {
+        (components, defaults.write.clone())
+    } else {
+        ensure_group_schema(
+            components,
+            registered_group_schemas,
+            format!("{short}.{}Write", op.denormalization_groups.join("_")),
+            || build_write_schema(resource, false, op.denormalization_groups),
+        )
+    };
+    let patch;
+    (components, patch) = if op.denormalization_groups.is_empty() {
+        (components, defaults.patch.clone())
+    } else {
+        ensure_group_schema(
+            components,
+            registered_group_schemas,
+            format!("{short}.{}Patch", op.denormalization_groups.join("_")),
+            || build_write_schema(resource, true, op.denormalization_groups),
+        )
+    };
+    (
+        components,
+        DefaultResourceSchemas {
+            read,
+            write,
+            patch,
+            collection,
+        },
+    )
 }
 
 fn build_entrypoint_operation(tag: &str) -> utoipa::openapi::path::Operation {
@@ -1078,15 +1167,18 @@ fn operation_requires_auth(op: &OperationMetadata) -> bool {
         || op.has_security_fn
 }
 
-#[allow(clippy::too_many_arguments)]
+struct OperationSchemas<'a> {
+    read: &'a str,
+    write: &'a str,
+    patch: &'a str,
+    collection: &'a str,
+    dto: Option<OperationDtoSchemas>,
+}
+
 fn build_operation(
     resource: &ResourceMetadata,
     op: &OperationMetadata,
-    read_schema: &str,
-    write_schema: &str,
-    patch_schema: &str,
-    collection_schema: &str,
-    dto_entry: Option<OperationDtoSchemas>,
+    schemas: &OperationSchemas<'_>,
     scheme_names: &[&str],
 ) -> utoipa::openapi::path::Operation {
     let summary = op.summary.map_or_else(
@@ -1132,9 +1224,9 @@ fn build_operation(
         builder = builder.parameter(property_filter_parameter());
     }
 
-    builder = apply_request_body(builder, op, write_schema, patch_schema, dto_entry);
+    builder = apply_request_body(builder, op, schemas.write, schemas.patch, schemas.dto);
 
-    let responses = build_responses(op, read_schema, collection_schema, dto_entry);
+    let responses = build_responses(op, schemas.read, schemas.collection, schemas.dto);
     builder.responses(responses).build()
 }
 
@@ -1370,6 +1462,22 @@ fn success_jsonld_response(
     )
 }
 
+fn with_write_error_responses(builder: ResponsesBuilder) -> ResponsesBuilder {
+    builder
+        .response(
+            "400",
+            jsonld_response("Invalid input payload", "HydraError"),
+        )
+        .response(
+            "415",
+            jsonld_response("Unsupported media type", "HydraError"),
+        )
+        .response(
+            "422",
+            jsonld_response("Validation failed", "HydraConstraintViolation"),
+        )
+}
+
 fn build_responses(
     op: &OperationMetadata,
     read_schema: &str,
@@ -1397,41 +1505,17 @@ fn build_responses(
                 "400",
                 jsonld_response("Invalid pagination or query parameters", "HydraError"),
             ),
-        OperationKind::Post => ResponsesBuilder::new()
-            .response(
-                status_key,
-                success_jsonld_response("Resource created", success_schema, op),
-            )
-            .response(
-                "400",
-                jsonld_response("Invalid input payload", "HydraError"),
-            )
-            .response(
-                "415",
-                jsonld_response("Unsupported media type", "HydraError"),
-            )
-            .response(
-                "422",
-                jsonld_response("Validation failed", "HydraConstraintViolation"),
-            ),
-        OperationKind::Patch | OperationKind::Put => ResponsesBuilder::new()
-            .response(
+        OperationKind::Post => with_write_error_responses(ResponsesBuilder::new().response(
+            status_key,
+            success_jsonld_response("Resource created", success_schema, op),
+        )),
+        OperationKind::Patch | OperationKind::Put => {
+            with_write_error_responses(ResponsesBuilder::new().response(
                 status_key,
                 success_jsonld_response("Resource updated", success_schema, op),
-            )
-            .response(
-                "400",
-                jsonld_response("Invalid input payload", "HydraError"),
-            )
+            ))
             .response("404", jsonld_response("Resource not found", "HydraError"))
-            .response(
-                "415",
-                jsonld_response("Unsupported media type", "HydraError"),
-            )
-            .response(
-                "422",
-                jsonld_response("Validation failed", "HydraConstraintViolation"),
-            ),
+        }
         OperationKind::Delete => ResponsesBuilder::new()
             .response(
                 status_key,
@@ -1496,11 +1580,7 @@ fn build_custom_responses(
                 ),
             op,
         )
-    } else if op.processor_type.is_none()
-        && op.provider_type.is_some()
-        && op.method == HttpMethod::Get
-        && !op.uri_template.contains("{id}")
-    {
+    } else if is_custom_collection_op(op) {
         success_jsonld_response("Hydra collection retrieved", collection_schema, op)
     } else {
         success_jsonld_response("Operation succeeded", read_schema, op)
@@ -1511,19 +1591,7 @@ fn build_custom_responses(
         op.method,
         HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch
     ) {
-        builder = builder
-            .response(
-                "400",
-                jsonld_response("Invalid input payload", "HydraError"),
-            )
-            .response(
-                "415",
-                jsonld_response("Unsupported media type", "HydraError"),
-            )
-            .response(
-                "422",
-                jsonld_response("Validation failed", "HydraConstraintViolation"),
-            );
+        builder = with_write_error_responses(builder);
     }
     if op.uri_template.contains("{id}") || op.provider_type.is_some() {
         builder = builder.response("404", jsonld_response("Resource not found", "HydraError"));

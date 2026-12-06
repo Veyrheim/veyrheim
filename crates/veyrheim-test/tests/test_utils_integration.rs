@@ -46,6 +46,7 @@ struct Gadget {
     short_name = "Notice",
     path = "/notices",
     provider = StaticFixtureProvider<Notice>,
+    cache(etag = true),
     operations(get, get_collection),
 )]
 struct Notice {
@@ -187,4 +188,93 @@ async fn test_client_in_memory_store_auth_validation_and_pagination() {
         .assert_ok()
         .assert_matches_resource_schema::<Notice>()
         .assert_json_contains(&json!({ "message": "Maintenance tonight" }));
+}
+
+#[tokio::test]
+async fn test_client_headers_anonymous_json_as_and_store_helpers() {
+    use serde::Deserialize;
+    use veyrheim_core::{
+        ApiResource, CollectionContext, CollectionProvider, PaginationConfig, PaginationInput,
+    };
+
+    #[derive(Deserialize)]
+    struct NoticeView {
+        message: String,
+    }
+
+    let seq_store = InMemoryStore::<Notice>::with_sequential_i32(|n, id| n.id = id).seed([
+        Notice {
+            id: 1,
+            message: "One".to_owned(),
+        },
+        Notice {
+            id: 2,
+            message: "Two".to_owned(),
+        },
+    ]);
+    assert_eq!(seq_store.len(), 2);
+    assert!(!seq_store.is_empty());
+    seq_store.insert(Notice {
+        id: 3,
+        message: "Three".to_owned(),
+    });
+    assert_eq!(seq_store.all().len(), 3);
+    assert_eq!(seq_store.get(&2).unwrap().message, "Two");
+    assert_eq!(seq_store.remove(&2).unwrap().id, 2);
+    seq_store.clear();
+    assert!(seq_store.is_empty());
+
+    let notices = StaticFixtureProvider::new(vec![
+        Notice {
+            id: 1,
+            message: "First".to_owned(),
+        },
+        Notice {
+            id: 2,
+            message: "Second".to_owned(),
+        },
+        Notice {
+            id: 3,
+            message: "Third".to_owned(),
+        },
+    ]);
+    assert_eq!(notices.items().len(), 3);
+
+    let list_op = &Notice::METADATA.operations[1];
+    let partial_cfg = PaginationConfig {
+        items_per_page: 2,
+        partial: true,
+        ..PaginationConfig::DEFAULT
+    };
+    let partial_pagination =
+        PaginationInput::from_query(Some(1), None, partial_cfg).expect("pagination");
+    let partial_ctx = CollectionContext::<Notice, ()>::new((), partial_pagination, list_op, None);
+    let partial_page = notices.provide(&partial_ctx).await.expect("partial page");
+    assert_eq!(partial_page.items.len(), 2);
+    assert!(partial_page.total_items().is_none());
+
+    let app = App::new()
+        .authenticator(FixedTokenAuth)
+        .provider(notices)
+        .resource::<Notice>()
+        .build()
+        .expect("build app");
+
+    let client = TestClient::from_app(app)
+        .with_bearer_token("secret-token")
+        .with_header("x-trace-id", "trace-1");
+    let anon = client.anonymous();
+
+    let resp = anon.get("/notices/1").await;
+    resp.assert_ok()
+        .assert_header("content-type", "application/ld+json; charset=utf-8");
+    let parsed: NoticeView = resp.json_as();
+    assert_eq!(parsed.message, "First");
+
+    let etag_router = axum::Router::new().route(
+        "/etag",
+        axum::routing::get(|| async { ([("etag", "\"v1\"")], "ok") }),
+    );
+    let etag_resp = TestClient::new(etag_router).get("/etag").await;
+    assert_eq!(etag_resp.assert_ok().assert_etag(), "\"v1\"");
 }

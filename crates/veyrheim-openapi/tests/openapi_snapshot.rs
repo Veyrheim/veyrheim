@@ -320,3 +320,292 @@ fn snapshot_openapi_31_book_resource() {
     let json = serde_json::to_value(&doc).expect("serialize openapi");
     insta::assert_json_snapshot!("openapi_book", json);
 }
+
+const CUSTOM_INPUT: veyrheim_core::DtoSchemaMetadata = veyrheim_core::DtoSchemaMetadata {
+    name: "PublishInput",
+    description: Some("Input payload for publish"),
+    fields: &[veyrheim_core::SchemaFieldMetadata {
+        name: "notify",
+        serialized_name: "notify",
+        property_type: PropertyType::Boolean,
+        nullable: false,
+        required: true,
+        description: Some("Send notifications"),
+        example: Some("true"),
+        target_schema: None,
+    }],
+};
+
+const CUSTOM_OUTPUT: veyrheim_core::DtoSchemaMetadata = veyrheim_core::DtoSchemaMetadata {
+    name: "PublishOutput",
+    description: None,
+    fields: &[veyrheim_core::SchemaFieldMetadata {
+        name: "book",
+        serialized_name: "book",
+        property_type: PropertyType::Iri,
+        nullable: false,
+        required: true,
+        description: None,
+        example: None,
+        target_schema: Some("Article"),
+    }],
+};
+
+const ARTICLE_METADATA: ResourceMetadata = ResourceMetadata {
+    short_name: "Article",
+    rust_type_name: "Article",
+    base_path: "/articles",
+    jsonld_types: &["https://schema.org/Article"],
+    description: Some("An article"),
+    tag: Some("Editorial"),
+    properties: &[
+        PropertyMetadata {
+            name: "id",
+            serialized_name: "id",
+            rust_type: "i32",
+            property_type: PropertyType::Integer,
+            nullable: false,
+            required: true,
+            identifier: true,
+            readable: true,
+            writable: false,
+            sortable: false,
+            read_groups: &["public"],
+            write_groups: &[],
+            iri: None,
+            description: None,
+            example: Some("42"),
+            relation: RelationKind::None,
+            security: None,
+        },
+        PropertyMetadata {
+            name: "tags",
+            serialized_name: "tags",
+            rust_type: "Vec<String>",
+            property_type: PropertyType::Array,
+            nullable: false,
+            required: true,
+            identifier: false,
+            readable: true,
+            writable: true,
+            sortable: false,
+            read_groups: &["public"],
+            write_groups: &["edit"],
+            iri: None,
+            description: Some("Article tags"),
+            example: Some(r#"["rust","api"]"#),
+            relation: RelationKind::None,
+            security: None,
+        },
+        PropertyMetadata {
+            name: "meta",
+            serialized_name: "meta",
+            rust_type: "Option<serde_json::Value>",
+            property_type: PropertyType::Object,
+            nullable: true,
+            required: false,
+            identifier: false,
+            readable: true,
+            writable: true,
+            sortable: false,
+            read_groups: &["public"],
+            write_groups: &["edit"],
+            iri: None,
+            description: None,
+            example: Some(r#"{"featured":true}"#),
+            relation: RelationKind::None,
+            security: None,
+        },
+    ],
+    operations: &[
+        OperationMetadata {
+            name: "list_articles",
+            kind: OperationKind::GetCollection,
+            method: HttpMethod::Get,
+            uri_template: "/articles",
+            status_code: StatusCode::OK,
+            provider_type: Some("ArticleProvider"),
+            processor_type: None,
+            summary: None,
+            description: None,
+            tag: None,
+            deprecated: false,
+            deprecation_reason: None,
+            sunset: None,
+            validation_groups: &[],
+            normalization_groups: &["public"],
+            denormalization_groups: &[],
+            uri_variables: &[],
+            is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            has_security_fn: false,
+            messenger: false,
+            cache_headers: None,
+        },
+        OperationMetadata {
+            name: "patch_article",
+            kind: OperationKind::Patch,
+            method: HttpMethod::Patch,
+            uri_template: "/articles/{id}",
+            status_code: StatusCode::OK,
+            provider_type: Some("ArticleProvider"),
+            processor_type: Some("ArticleProcessor"),
+            summary: None,
+            description: None,
+            tag: None,
+            deprecated: true,
+            deprecation_reason: Some("Use v2"),
+            sunset: Some("Sun, 01 Jan 2028 00:00:00 GMT"),
+            validation_groups: &[],
+            normalization_groups: &["public"],
+            denormalization_groups: &["edit"],
+            uri_variables: &[],
+            is_subresource: false,
+            security: Some(&veyrheim_core::SecurityExpr::IsAuthenticated),
+            security_post_denormalize: None,
+            security_message: None,
+            has_security_fn: false,
+            messenger: false,
+            cache_headers: None,
+        },
+        OperationMetadata {
+            name: "publish_article",
+            kind: OperationKind::Custom,
+            method: HttpMethod::Post,
+            uri_template: "/articles/{id}/publish",
+            status_code: StatusCode::OK,
+            provider_type: Some("ArticleProvider"),
+            processor_type: Some("PublishProcessor"),
+            summary: Some("Publish an article"),
+            description: None,
+            tag: None,
+            deprecated: false,
+            deprecation_reason: None,
+            sunset: None,
+            validation_groups: &[],
+            normalization_groups: &[],
+            denormalization_groups: &[],
+            uri_variables: &[],
+            is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            has_security_fn: false,
+            messenger: false,
+            cache_headers: None,
+        },
+    ],
+    pagination: PaginationConfig {
+        items_per_page: 20,
+        max_items_per_page: 100,
+        client_items_per_page: true,
+        partial: false,
+        client_partial: true,
+        cursor: true,
+    },
+    filters: &[
+        FilterMetadata {
+            variable: "published",
+            property: "published",
+            kind: FilterKind::Boolean,
+            required: false,
+        },
+        FilterMetadata {
+            variable: "exists[meta]",
+            property: "meta",
+            kind: FilterKind::Exists,
+            required: false,
+        },
+    ],
+    default_order: &[],
+    property_filter_enabled: false,
+    max_depth: None,
+    security: None,
+    cache_headers: None,
+};
+
+#[test]
+fn openapi_info_builders_group_schemas_dtos_and_filters() {
+    use veyrheim_core::OperationDtoSchemas;
+    use veyrheim_openapi::build_openapi_with_schemas;
+
+    let info = OpenApiInfo::default()
+        .with_api_prefix("/api")
+        .with_terms_of_service("https://example.com/tos")
+        .with_contact(
+            Some("Team"),
+            Some("https://example.com"),
+            Some("api@example.com"),
+        )
+        .with_license("MIT", Some("https://opensource.org/licenses/MIT"))
+        .with_server("https://api.example.com", Some("Production"))
+        .with_tag("Editorial", Some("Editorial endpoints"))
+        .with_external_docs("https://docs.example.com", Some("Full docs"))
+        .with_api_key_header("apiKey", "X-API-Key")
+        .hide_entrypoint();
+    assert!(format!("{info:?}").contains("OpenApiInfo"));
+
+    let dto_schemas = [OperationDtoSchemas {
+        operation_name: "publish_article",
+        input: Some(&CUSTOM_INPUT),
+        output: Some(&CUSTOM_OUTPUT),
+        has_custom_input: true,
+        has_custom_output: true,
+    }];
+
+    let doc = build_openapi_with_schemas(&info, &[&ARTICLE_METADATA], &dto_schemas);
+    let json = serde_json::to_value(&doc).expect("serialize");
+
+    assert!(json["paths"].get("/api").is_none());
+    assert_eq!(json["info"]["termsOfService"], "https://example.com/tos");
+    assert_eq!(json["info"]["contact"]["email"], "api@example.com");
+    assert_eq!(json["info"]["license"]["name"], "MIT");
+    assert_eq!(json["servers"][0]["url"], "https://api.example.com");
+    assert_eq!(json["tags"][0]["name"], "Editorial");
+    assert_eq!(json["externalDocs"]["url"], "https://docs.example.com");
+    assert!(
+        json["components"]["securitySchemes"]
+            .get("apiKey")
+            .is_some()
+    );
+
+    let schemas = &json["components"]["schemas"];
+    assert!(schemas.get("Article.public.jsonld").is_some());
+    assert!(schemas.get("HydraCollection.Article.public").is_some());
+    assert!(schemas.get("Article.editPatch").is_some());
+    assert!(schemas.get("PublishInput").is_some());
+    assert!(schemas.get("PublishOutput").is_some());
+    assert_eq!(
+        schemas["Article.jsonld"]["properties"]["tags"]["examples"][0],
+        serde_json::json!(["rust", "api"])
+    );
+    assert_eq!(
+        schemas["Article.jsonld"]["properties"]["meta"]["examples"][0],
+        serde_json::json!({"featured": true})
+    );
+
+    let params = json["paths"]["/articles"]["get"]["parameters"]
+        .as_array()
+        .expect("params");
+    let names: Vec<&str> = params.iter().filter_map(|p| p["name"].as_str()).collect();
+    assert!(names.contains(&"cursor"));
+    assert!(names.contains(&"partial"));
+    assert!(names.contains(&"published"));
+    assert!(names.contains(&"exists[meta]"));
+
+    let patch_op = &json["paths"]["/articles/{id}"]["patch"];
+    assert_eq!(patch_op["deprecated"], true);
+    assert!(
+        patch_op["responses"]["200"]["headers"]
+            .get("Deprecation")
+            .is_some()
+    );
+    assert!(
+        patch_op["responses"]["200"]["headers"]
+            .get("Sunset")
+            .is_some()
+    );
+    assert!(patch_op["security"].is_array());
+}

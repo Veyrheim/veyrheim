@@ -480,4 +480,48 @@ mod tests {
                 .unwrap_err();
         assert_eq!(errs.len(), 3);
     }
+
+    #[test]
+    fn schema_validation_handles_refs_combinators_const_enum_items_and_union_types() {
+        let schema = json!({
+            "$defs": {
+                "Tag": { "type": "string", "enum": ["rust", "hydra"] }
+            },
+            "type": "object",
+            "properties": {
+                "kind": { "const": "Book" },
+                "subtitle": { "type": ["string", "null"] },
+                "tags": { "type": "array", "items": { "$ref": "#/$defs/Tag" } },
+                "one": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "integer", "maximum": 10 }] },
+                "any": { "anyOf": [{ "type": "string" }, { "type": "boolean" }] },
+                "all": { "allOf": [{ "type": "integer", "minimum": 1 }, { "type": "integer", "maximum": 5 }] }
+            }
+        });
+
+        let valid = json!({
+            "kind": "Book",
+            "subtitle": null,
+            "tags": ["rust", "hydra"],
+            "one": 20,
+            "any": true,
+            "all": 3
+        });
+        assert!(validate_against_json_schema(&valid, &schema).is_ok());
+        assert!(validate_against_json_schema(&json!({ "subtitle": "A novel" }), &schema).is_ok());
+
+        let invalid = json!({
+            "kind": "Author",
+            "subtitle": 42,
+            "tags": ["unknown"],
+            "one": 5,
+            "any": 123,
+            "all": 10
+        });
+        let errs = validate_against_json_schema(&invalid, &schema).unwrap_err();
+        assert_eq!(errs.len(), 6);
+
+        let one_of_zero =
+            validate_against_json_schema(&json!({ "one": "nope" }), &schema).unwrap_err();
+        assert!(one_of_zero[0].contains("matched 0 `oneOf` branches"));
+    }
 }

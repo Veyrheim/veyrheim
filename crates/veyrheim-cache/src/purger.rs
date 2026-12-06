@@ -238,6 +238,25 @@ impl<R, P, Purger> InvalidatingProcessorDecorator<R, P, Purger> {
     }
 }
 
+fn handle_purge_result(
+    result: Result<(), CacheError>,
+    fail_open: bool,
+    short_name: &str,
+) -> Result<(), ApiError> {
+    if let Err(err) = result {
+        if fail_open {
+            tracing::warn!(
+                error = %err,
+                resource = short_name,
+                "cache purge failed (fail_open enabled)"
+            );
+        } else {
+            return Err(ApiError::internal(err.to_string()));
+        }
+    }
+    Ok(())
+}
+
 impl<R, P, Purger> Processor<R, R, R, R::UriVariables>
     for InvalidatingProcessorDecorator<R, P, Purger>
 where
@@ -253,13 +272,11 @@ where
         let fallback_iri = data.iri();
         let result = self.inner.process(data, ctx).await?;
         let tags = collect_invalidation_iris(result.as_ref(), &fallback_iri, ctx);
-        if let Err(err) = self.purger.purge(&tags).await {
-            if self.fail_open {
-                tracing::warn!(error = %err, resource = R::METADATA.short_name, "cache purge failed (fail_open enabled)");
-            } else {
-                return Err(ApiError::internal(err.to_string()));
-            }
-        }
+        handle_purge_result(
+            self.purger.purge(&tags).await,
+            self.fail_open,
+            R::METADATA.short_name,
+        )?;
         Ok(result)
     }
 }
@@ -296,13 +313,11 @@ impl<R: ApiResource> Processor<R, R, R, R::UriVariables> for ErasedInvalidatingD
         let fallback_iri = data.iri();
         let result = self.inner.process_erased(data, ctx).await?;
         let tags = collect_invalidation_iris(result.as_ref(), &fallback_iri, ctx);
-        if let Err(err) = self.purger.purge_erased(&tags).await {
-            if self.fail_open {
-                tracing::warn!(error = %err, resource = R::METADATA.short_name, "cache purge failed (fail_open enabled)");
-            } else {
-                return Err(ApiError::internal(err.to_string()));
-            }
-        }
+        handle_purge_result(
+            self.purger.purge_erased(&tags).await,
+            self.fail_open,
+            R::METADATA.short_name,
+        )?;
         Ok(result)
     }
 }

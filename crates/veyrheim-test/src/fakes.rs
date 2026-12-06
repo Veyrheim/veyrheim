@@ -153,6 +153,32 @@ where
     }
 }
 
+fn paginate_iter<'a, R: Clone + 'a>(
+    items: impl ExactSizeIterator<Item = &'a R>,
+    pagination: &veyrheim_core::PaginationInput,
+) -> Page<R> {
+    let total = items.len() as u64;
+    let offset = usize::try_from(pagination.offset()).unwrap_or(usize::MAX);
+    let limit = usize::try_from(pagination.items_per_page()).unwrap_or(0);
+    let page_items: Vec<R> = items.skip(offset).take(limit).cloned().collect();
+    if pagination.is_partial() {
+        let has_next = (offset as u64 + page_items.len() as u64) < total;
+        Page::partial(
+            page_items,
+            pagination.page(),
+            pagination.items_per_page(),
+            has_next,
+        )
+    } else {
+        Page::numbered(
+            page_items,
+            pagination.page(),
+            pagination.items_per_page(),
+            total,
+        )
+    }
+}
+
 impl<R> CollectionProvider<R, ()> for InMemoryStore<R>
 where
     R: ApiResource,
@@ -163,26 +189,7 @@ where
         ctx: &CollectionContext<R, ()>,
     ) -> impl Future<Output = Result<Page<R>, ApiError>> + Send {
         let guard = self.items.lock().unwrap_or_else(PoisonError::into_inner);
-        let total = guard.len() as u64;
-        let offset = usize::try_from(ctx.pagination().offset()).unwrap_or(usize::MAX);
-        let limit = usize::try_from(ctx.pagination().items_per_page()).unwrap_or(0);
-        let page_items: Vec<R> = guard.values().skip(offset).take(limit).cloned().collect();
-        let page = if ctx.pagination().is_partial() {
-            let has_next = (offset as u64 + page_items.len() as u64) < total;
-            Page::partial(
-                page_items,
-                ctx.pagination().page(),
-                ctx.pagination().items_per_page(),
-                has_next,
-            )
-        } else {
-            Page::numbered(
-                page_items,
-                ctx.pagination().page(),
-                ctx.pagination().items_per_page(),
-                total,
-            )
-        };
+        let page = paginate_iter(guard.values(), ctx.pagination());
         std::future::ready(Ok(page))
     }
 }
@@ -254,21 +261,6 @@ impl<R: ApiResource> CollectionProvider<R, ()> for StaticFixtureProvider<R> {
         &self,
         ctx: &CollectionContext<R, ()>,
     ) -> impl Future<Output = Result<Page<R>, ApiError>> + Send {
-        let total = self.items.len() as u64;
-        let offset = usize::try_from(ctx.pagination().offset()).unwrap_or(usize::MAX);
-        let limit = usize::try_from(ctx.pagination().items_per_page()).unwrap_or(0);
-        let page_items: Vec<R> = self
-            .items
-            .iter()
-            .skip(offset)
-            .take(limit)
-            .cloned()
-            .collect();
-        std::future::ready(Ok(Page::numbered(
-            page_items,
-            ctx.pagination().page(),
-            ctx.pagination().items_per_page(),
-            total,
-        )))
+        std::future::ready(Ok(paginate_iter(self.items.iter(), ctx.pagination())))
     }
 }

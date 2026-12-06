@@ -456,3 +456,122 @@ fn redacts_hidden_security_properties_and_wraps_custom_dto() {
     assert_eq!(custom["@type"], "https://schema.org/Book");
     assert_eq!(custom["discountedPrice"], "15.00");
 }
+
+#[test]
+fn partial_and_cursor_pagination_views_preserve_query_params() {
+    let book = SampleBook {
+        id: 1,
+        title: "Dune".to_owned(),
+        price_cents: 1999,
+    };
+    let query = QueryParams::parse(Some("title=Dune&page=2"));
+
+    let single_partial = Page::partial(vec![book.clone()], 1, 10, false);
+    let doc = serialize_collection_with_options(
+        &single_partial,
+        "/books",
+        &QueryParams::default(),
+        &SerializeOptions::default(),
+    )
+    .expect("serialize");
+    assert!(doc.get("hydra:view").is_none());
+    assert!(doc.get("hydra:totalItems").is_none());
+
+    let mid_partial = Page::partial(vec![book.clone()], 2, 10, true);
+    let doc = serialize_collection_with_options(
+        &mid_partial,
+        "/books",
+        &query,
+        &SerializeOptions::default(),
+    )
+    .expect("serialize");
+    let view = &doc["hydra:view"];
+    assert_eq!(view["@id"], "/books?title=Dune&page=2");
+    assert_eq!(view["hydra:previous"], "/books?title=Dune&page=1");
+    assert_eq!(view["hydra:next"], "/books?title=Dune&page=3");
+
+    let empty_cursor = Page::cursor(vec![book.clone()], 10, None, None, None);
+    let doc = serialize_collection_with_options(
+        &empty_cursor,
+        "/books",
+        &QueryParams::default(),
+        &SerializeOptions::default(),
+    )
+    .expect("serialize");
+    assert!(doc.get("hydra:view").is_none());
+
+    let cursor_query = QueryParams::parse(Some("title=Dune&cursor=cur_2"));
+    let mid_cursor = Page::cursor(
+        vec![book],
+        10,
+        Some("cur_3".to_owned()),
+        Some("cur_1".to_owned()),
+        None,
+    );
+    let doc = serialize_collection_with_options(
+        &mid_cursor,
+        "/books",
+        &cursor_query,
+        &SerializeOptions::default(),
+    )
+    .expect("serialize");
+    let view = &doc["hydra:view"];
+    assert_eq!(view["@id"], "/books?title=Dune&cursor=cur_2");
+    assert_eq!(view["hydra:previous"], "/books?title=Dune&cursor=cur_1");
+    assert_eq!(view["hydra:next"], "/books?title=Dune&cursor=cur_3");
+}
+
+#[test]
+fn custom_dto_edge_cases_resource_type_and_join_prefix() {
+    let scalar = veyrheim_jsonld::serialize_custom_dto(
+        SampleBook::METADATA,
+        serde_json::json!([1, 2, 3]),
+        ContextMode::External,
+    );
+    assert_eq!(scalar, serde_json::json!([1, 2, 3]));
+
+    let pre_ctx = veyrheim_jsonld::serialize_custom_dto(
+        SampleBook::METADATA,
+        serde_json::json!({ "@context": "/contexts/Custom", "ok": true }),
+        ContextMode::External,
+    );
+    assert_eq!(pre_ctx["@context"], "/contexts/Custom");
+    assert!(pre_ctx.get("@type").is_none());
+
+    let pre_type = veyrheim_jsonld::serialize_custom_dto_with_prefix(
+        SampleBook::METADATA,
+        serde_json::json!({ "@type": "CustomDto", "ok": true }),
+        ContextMode::External,
+        "/api",
+        "/api/docs.jsonld",
+    );
+    assert_eq!(pre_type["@context"], "/api/contexts/Book");
+    assert_eq!(pre_type["@type"], "CustomDto");
+
+    let multi_meta = ResourceMetadata {
+        jsonld_types: &["https://schema.org/Book", "https://schema.org/CreativeWork"],
+        ..*SampleBook::METADATA
+    };
+    assert_eq!(
+        veyrheim_jsonld::context::build_resource_type(&multi_meta),
+        serde_json::json!(["https://schema.org/Book", "https://schema.org/CreativeWork"])
+    );
+    let empty_meta = ResourceMetadata {
+        jsonld_types: &[],
+        ..*SampleBook::METADATA
+    };
+    assert_eq!(
+        veyrheim_jsonld::context::build_resource_type(&empty_meta),
+        serde_json::json!("Book")
+    );
+
+    assert_eq!(veyrheim_jsonld::join_prefix("", "/books"), "/books");
+    assert_eq!(veyrheim_jsonld::join_prefix("", ""), "/");
+    assert_eq!(veyrheim_jsonld::join_prefix("/api/", "/"), "/api");
+    assert_eq!(veyrheim_jsonld::join_prefix("api", "books"), "/api/books");
+    assert_eq!(
+        veyrheim_jsonld::join_prefix("/api", "/api/books"),
+        "/api/books"
+    );
+    assert_eq!(veyrheim_jsonld::join_prefix("/api", "/api"), "/api");
+}

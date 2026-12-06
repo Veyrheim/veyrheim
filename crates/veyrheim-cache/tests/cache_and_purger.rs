@@ -11,13 +11,15 @@ use chrono::{TimeZone, Utc};
 use serde_json::json;
 use tokio::net::TcpListener;
 use veyrheim_cache::{
-    CachePurger, DEFAULT_BAN_HEADER, InMemoryCachePurger, InvalidatingProcessorDecorator,
-    VarnishBanPurger, compute_strong_etag, extract_cache_tags, format_cache_control,
-    format_http_date, format_vary, is_not_modified_since, matches_if_none_match,
+    CacheError, CachePurger, DEFAULT_BAN_HEADER, ErasedCachePurger, ErasedInvalidatingDecorator,
+    InMemoryCachePurger, InvalidatingProcessorDecorator, VarnishBanPurger,
+    cache_invalidation_decorator, compute_strong_etag, compute_weak_etag, extract_cache_tags,
+    format_cache_control, format_cache_tags, format_http_date, format_vary, is_not_modified_since,
+    matches_if_none_match,
 };
 use veyrheim_core::{
-    ApiError, ApiResource, CacheHeadersConfig, Iri, ItemContext, ItemProvider, ProcessContext,
-    Processor,
+    ApiError, ApiResource, CacheHeadersConfig, ErasedProcessor, Iri, ItemContext, ItemProvider,
+    ProcessContext, Processor,
 };
 use veyrheim_macros::ApiResource;
 
@@ -229,4 +231,196 @@ async fn invalidating_processor_decorator_purges_item_collection_and_related_iri
         purger.purged_batches()[1],
         vec!["/novels", "/novels/42", "/writers/9"]
     );
+}
+
+#[test]
+fn headers_edge_cases_and_tag_filtering() {
+    let weak = compute_weak_etag(b"payload");
+    assert!(weak.starts_with("W/\"") && weak.ends_with('"'));
+    assert!(matches_if_none_match(
+        &weak,
+        &compute_strong_etag(b"payload")
+    ));
+
+    assert_eq!(format_cache_tags(&[]), None);
+    assert_eq!(
+        format_cache_tags(&["/novels".to_owned(), "/novels/1".to_owned()]).as_deref(),
+        Some("/novels,/novels/1")
+    );
+
+    let private_cfg = CacheHeadersConfig {
+        public: Some(false),
+        max_age: Some(10),
+        ..CacheHeadersConfig::DEFAULT
+    };
+    assert_eq!(
+        format_cache_control(&private_cfg).as_deref(),
+        Some("private, max-age=10")
+    );
+    assert_eq!(format_cache_control(&CacheHeadersConfig::DEFAULT), None);
+    assert_eq!(
+        format_vary(&CacheHeadersConfig {
+            vary: &[],
+            ..CacheHeadersConfig::DEFAULT
+        }),
+        None
+    );
+
+    let dt = Utc
+        .with_ymd_and_hms(2026, 12, 5, 10, 30, 0)
+        .unwrap()
+        .checked_add_signed(chrono::TimeDelta::nanoseconds(999_999_999))
+        .unwrap();
+    assert!(!is_not_modified_since("not-a-date", dt));
+    assert!(is_not_modified_since("Sat, 05 Dec 2026 10:30:00 GMT", dt));
+    assert!(is_not_modified_since("Sat, 05 Dec 2026 10:30:01 GMT", dt));
+    assert!(!is_not_modified_since("Sat, 05 Dec 2026 10:29:59 GMT", dt));
+
+    let payload = json!({
+        "@context": "/contexts/Novel",
+        "@id": "/novels?page=2&sort=title",
+        "meta_context": "/contexts/Novel",
+        "nested_context": "/api/contexts/Novel",
+        "docs": "/docs",
+        "docs_jsonld": "/api/docs.jsonld",
+        "docs_json": "/api/docs.json",
+        "schema": "/schemas/Novel",
+        "nested_schema": "/api/schemas/Novel",
+        "not_iri": "/novels with space",
+        "query_rel": "/novels/1?foo=bar",
+        "valid_rel": "/writers/7"
+    });
+    assert_eq!(extract_cache_tags(&payload), vec!["/novels", "/writers/7"]);
+}
+
+#[test]
+fn varnish_ban_regex_escapes_all_regex_metacharacters() {
+    let raw = r"/items/a.b+c?d(e)f[g]h*i^j$k|l\m{n}".to_owned();
+    let regex = VarnishBanPurger::build_ban_regex(&[raw]);
+    assert_eq!(
+        regex,
+        r"(^|,)(/items/a\.b\+c\?d\(e\)f\[g\]h\*i\^j\$k\|l\\m\{n\})(,|$)"
+    );
+}
+
+#[tokio::test]
+async fn varnish_ban_purger_early_returns_custom_header_client_and_errors() {
+    let empty_urls = VarnishBanPurger::new(vec![]);
+    empty_urls
+        .purge(&["/novels".to_owned()])
+        .await
+        .expect("empty proxy_urls is a no-op");
+
+    let unreachable = VarnishBanPurger::new(vec!["http://127.0.0.1:1".to_owned()]);
+    unreachable.purge(&[]).await.expect("empty iris is a no-op");
+
+    let err = unreachable
+        .purge(&["/novels".to_owned()])
+        .await
+        .expect_err("unreachable port should fail with Transport");
+    assert!(matches!(err, CacheError::Transport(_)));
+
+    let seen_header: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let seen_clone = Arc::clone(&seen_header);
+    let proxy = Router::new().fallback(any(move |headers: HeaderMap| {
+        let seen = Arc::clone(&seen_clone);
+        async move {
+            *seen.lock().expect("lock") = headers
+                .get("X-Custom-Ban")
+                .and_then(|v| v.to_str().ok())
+                .map(ToOwned::to_owned);
+            (StatusCode::FORBIDDEN, "denied")
+        }
+    }));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server = tokio::spawn(async move {
+        axum::serve(listener, proxy).await.expect("serve");
+    });
+
+    let purger = VarnishBanPurger::new(vec![format!("http://{addr}")])
+        .with_ban_header("X-Custom-Ban")
+        .with_client(reqwest::Client::new());
+
+    let err = purger
+        .purge(&["/novels/1".to_owned()])
+        .await
+        .expect_err("403 should return ProxyRejected");
+    match err {
+        CacheError::ProxyRejected { status, body } => {
+            assert_eq!(status, 403);
+            assert_eq!(body, "denied");
+        }
+        other @ CacheError::Transport(_) => panic!("expected ProxyRejected, got {other:?}"),
+    }
+    assert_eq!(
+        seen_header.lock().expect("lock").as_deref(),
+        Some("(^|,)(/novels/1)(,|$)")
+    );
+    server.abort();
+}
+
+struct FailingPurger;
+impl CachePurger for FailingPurger {
+    fn purge(&self, _iris: &[String]) -> impl Future<Output = Result<(), CacheError>> + Send {
+        std::future::ready(Err(CacheError::ProxyRejected {
+            status: 502,
+            body: "bad gateway".to_owned(),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn decorators_respect_fail_open_and_erased_factory() {
+    let post_op = &Novel::METADATA.operations[1];
+    let ctx = ProcessContext::<Novel>::new(None, None, post_op, None);
+    let novel = Novel {
+        id: 0,
+        title: "Foundation".to_owned(),
+        writer: Iri::from_id(3),
+    };
+
+    let failing = Arc::new(FailingPurger);
+    let strict = InvalidatingProcessorDecorator::new(NovelProcessor, Arc::clone(&failing));
+    assert!(strict.process(novel.clone(), &ctx).await.is_err());
+
+    let lenient =
+        InvalidatingProcessorDecorator::new(NovelProcessor, Arc::clone(&failing)).fail_open(true);
+    let saved = lenient
+        .process(novel.clone(), &ctx)
+        .await
+        .expect("fail_open succeeds")
+        .expect("some");
+    assert_eq!(saved.id, 42);
+
+    let inner: Arc<dyn ErasedProcessor<Novel, Novel, Novel, <Novel as ApiResource>::UriVariables>> =
+        Arc::new(NovelProcessor);
+    let erased_purger: Arc<dyn ErasedCachePurger> = failing;
+
+    let erased_strict =
+        ErasedInvalidatingDecorator::new(Arc::clone(&inner), Arc::clone(&erased_purger), false);
+    assert!(erased_strict.process(novel.clone(), &ctx).await.is_err());
+
+    let erased_lenient = ErasedInvalidatingDecorator::new(Arc::clone(&inner), erased_purger, true);
+    let saved_erased = erased_lenient
+        .process(novel.clone(), &ctx)
+        .await
+        .expect("erased fail_open succeeds")
+        .expect("some");
+    assert_eq!(saved_erased.id, 42);
+
+    let mem_purger = Arc::new(InMemoryCachePurger::new());
+    let factory = cache_invalidation_decorator::<Novel, _>(Arc::clone(&mem_purger));
+    let wrapped = factory(inner);
+    let _ = wrapped
+        .process_erased(novel, &ctx)
+        .await
+        .expect("wrapped processor succeeds");
+    assert_eq!(
+        mem_purger.purged_tags(),
+        vec!["/novels", "/novels/42", "/writers/3"]
+    );
+    mem_purger.clear();
+    assert_eq!(mem_purger.purged_tags(), Vec::<String>::new());
 }
