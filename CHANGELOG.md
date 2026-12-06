@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [cli-v0.5.0] - 2026-12-06
+
 ### CLI
 - Fixed `Table::render_styled` collapsing columns to single characters when a PTY reports zero width (`0x0`) by enabling `ContentArrangement::Dynamic` only when terminal width is positive.
 - Fixed CLI integration and project-discovery tests failing in interactive terminals, under `CLICOLOR_FORCE=1`, or when `DATABASE_URL` is exported in the host shell.
