@@ -11,6 +11,8 @@ use axum::routing::{MethodRouter, get};
 use http::{HeaderMap, HeaderValue};
 use serde_json::Value;
 use thiserror::Error;
+#[cfg(feature = "openapi")]
+use veyrheim_core::OperationDtoSchemas;
 use veyrheim_core::{
     ApiResource, AppManifest, Authenticator, CacheHeadersConfig, CacheManifest, ContainerManifest,
     EndpointsManifest, ErasedAuthenticator, ErasedCollectionProvider, ErasedItemProvider,
@@ -46,6 +48,9 @@ type ResourceBinder = Box<
         &mut BTreeMap<String, MethodRouter>,
     ) -> Result<(), Vec<MissingBinding>>,
 >;
+
+#[cfg(feature = "openapi")]
+type OpenApiCustomizer = Box<dyn FnOnce(&mut veyrheim_openapi::utoipa::openapi::OpenApi)>;
 
 /// Error returned by [`App::build`] when startup validation fails.
 #[derive(Debug, Error)]
@@ -98,6 +103,8 @@ impl fmt::Display for BuildError {
 pub struct App {
     registry: StateRegistry,
     resources: Vec<&'static ResourceMetadata>,
+    #[cfg(feature = "openapi")]
+    dto_schemas: Vec<OperationDtoSchemas>,
     binders: Vec<ResourceBinder>,
     decorators: DecoratorRegistry,
     authenticator: Option<Arc<dyn ErasedAuthenticator>>,
@@ -122,8 +129,12 @@ pub struct App {
     redoc_path: Option<String>,
     #[cfg(feature = "scalar")]
     scalar_path: Option<String>,
+    #[cfg(feature = "scalar")]
+    scalar_custom_html: Option<String>,
     #[cfg(feature = "openapi")]
     openapi_info: veyrheim_openapi::OpenApiInfo,
+    #[cfg(feature = "openapi")]
+    openapi_customizers: Vec<OpenApiCustomizer>,
 }
 
 impl Default for App {
@@ -138,6 +149,8 @@ impl App {
         Self {
             registry: StateRegistry::new(),
             resources: Vec::new(),
+            #[cfg(feature = "openapi")]
+            dto_schemas: Vec::new(),
             binders: Vec::new(),
             decorators: DecoratorRegistry::new(),
             authenticator: None,
@@ -162,8 +175,12 @@ impl App {
             redoc_path: None,
             #[cfg(feature = "scalar")]
             scalar_path: None,
+            #[cfg(feature = "scalar")]
+            scalar_custom_html: None,
             #[cfg(feature = "openapi")]
             openapi_info: veyrheim_openapi::OpenApiInfo::default(),
+            #[cfg(feature = "openapi")]
+            openapi_customizers: Vec::new(),
         }
     }
 
@@ -280,6 +297,8 @@ impl App {
             return self;
         }
         self.resources.push(R::METADATA);
+        #[cfg(feature = "openapi")]
+        self.dto_schemas.extend(R::dto_schemas());
         self.binders.push(Box::new(
             |registry, decorators, global_hooks, runtime, routes| {
                 let mut resolved = R::resolve_operations(registry)?;
@@ -393,11 +412,27 @@ impl App {
         self
     }
 
-    /// Sets the OpenAPI 3.1 `info` metadata (title, version, description, security schemes).
+    /// Sets the OpenAPI 3.1 `info` metadata (title, version, description, servers, tags,
+    /// contact, license, and security schemes).
     #[cfg(feature = "openapi")]
     #[must_use]
     pub fn openapi_info(mut self, info: veyrheim_openapi::OpenApiInfo) -> Self {
         self.openapi_info = info;
+        self
+    }
+
+    /// Registers a post-generation OpenAPI 3.1 customizer callback executed before serving
+    /// `/docs.json`, Swagger UI, ReDoc, Scalar, or `AppManifest` exports.
+    ///
+    /// Use this to add extra non-resource paths (such as `/health`), enrich examples, attach
+    /// vendor extensions (`x-logo`, `x-tagGroups`), or tailor descriptions for customers.
+    #[cfg(feature = "openapi")]
+    #[must_use]
+    pub fn customize_openapi<F>(mut self, customizer: F) -> Self
+    where
+        F: FnOnce(&mut veyrheim_openapi::utoipa::openapi::OpenApi) + 'static,
+    {
+        self.openapi_customizers.push(Box::new(customizer));
         self
     }
 
@@ -423,6 +458,15 @@ impl App {
     #[must_use]
     pub fn scalar(mut self, path: impl Into<String>) -> Self {
         self.scalar_path = Some(path.into());
+        self
+    }
+
+    /// Overrides the HTML template rendered by Scalar (must contain `$spec` and optionally
+    /// `$title`).
+    #[cfg(feature = "scalar")]
+    #[must_use]
+    pub fn scalar_html(mut self, html: impl Into<String>) -> Self {
+        self.scalar_custom_html = Some(html.into());
         self
     }
 
@@ -658,7 +702,7 @@ impl App {
 
     #[cfg(feature = "openapi")]
     fn mount_openapi_and_schemas(
-        &self,
+        &mut self,
         mut router: Router,
         entrypoint_path: Option<&str>,
         runtime: &RuntimeConfig,
@@ -679,7 +723,14 @@ impl App {
             openapi_info = openapi_info.with_entrypoint_path(entry);
         }
 
-        let spec = veyrheim_openapi::build_openapi(&openapi_info, &self.resources);
+        let mut spec = veyrheim_openapi::build_openapi_with_schemas(
+            &openapi_info,
+            &self.resources,
+            &self.dto_schemas,
+        );
+        for customizer in std::mem::take(&mut self.openapi_customizers) {
+            customizer(&mut spec);
+        }
 
         if let Some(docs_path) = &self.docs_path {
             let prefixed = join_prefix(&self.api_prefix, docs_path);
@@ -697,14 +748,19 @@ impl App {
         if let Some(redoc_path) = &self.redoc_path {
             use utoipa_redoc::{Redoc, Servable};
             let path = join_prefix(&self.api_prefix, redoc_path);
-            router = router.merge(Redoc::with_url(path, spec.clone()).custom_html(REDOC_ESM_HTML));
+            let html = render_redoc_html(&spec.info.title);
+            router = router.merge(Redoc::with_url(path, spec.clone()).custom_html(html));
         }
 
         #[cfg(feature = "scalar")]
         if let Some(scalar_path) = &self.scalar_path {
             use utoipa_scalar::{Scalar, Servable};
             let path = join_prefix(&self.api_prefix, scalar_path);
-            router = router.merge(Scalar::with_url(path, spec.clone()));
+            let mut scalar = Scalar::with_url(path, spec.clone()).title(spec.info.title.clone());
+            if let Some(html) = self.scalar_custom_html.take() {
+                scalar = scalar.custom_html(html);
+            }
+            router = router.merge(scalar);
         }
 
         (router, Some(spec))
@@ -947,6 +1003,15 @@ const REDOC_ESM_HTML: &str = r#"<!DOCTYPE html>
 </html>
 "#;
 
+#[cfg(feature = "redoc")]
+fn render_redoc_html(title: &str) -> String {
+    let escaped = title
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    REDOC_ESM_HTML.replace("<title>ReDoc</title>", &format!("<title>{escaped}</title>"))
+}
+
 #[cfg(feature = "openapi")]
 fn mount_openapi_routes(
     router: Router,
@@ -959,7 +1024,16 @@ fn mount_openapi_routes(
         // `SwaggerUi::url` serves BOTH the OpenAPI JSON at `spec_path` AND Swagger UI at `ui_path`.
         router.merge(
             utoipa_swagger_ui::SwaggerUi::new(ui_path.to_owned())
-                .url(spec_path.to_owned(), spec.clone()),
+                .url(spec_path.to_owned(), spec.clone())
+                .config(
+                    utoipa_swagger_ui::Config::default()
+                        .persist_authorization(true)
+                        .filter(true)
+                        .try_it_out_enabled(true)
+                        .display_request_duration(true)
+                        .deep_linking(true)
+                        .doc_expansion("list"),
+                ),
         )
     }
 

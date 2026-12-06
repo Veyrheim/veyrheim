@@ -371,10 +371,18 @@ fn property_to_json_schema(prop: &PropertyMetadata) -> Value {
         },
     };
 
-    if let Some(iri) = prop.iri
-        && let Some(obj) = schema.as_object_mut()
-    {
-        obj.insert("x-jsonld-iri".to_owned(), Value::String(iri.to_owned()));
+    if let Some(obj) = schema.as_object_mut() {
+        if let Some(desc) = prop.description
+            && !obj.contains_key("description")
+        {
+            obj.insert("description".to_owned(), Value::String(desc.to_owned()));
+        }
+        if let Some(example) = prop.example {
+            obj.insert("examples".to_owned(), json!([example]));
+        }
+        if let Some(iri) = prop.iri {
+            obj.insert("x-jsonld-iri".to_owned(), Value::String(iri.to_owned()));
+        }
     }
 
     schema

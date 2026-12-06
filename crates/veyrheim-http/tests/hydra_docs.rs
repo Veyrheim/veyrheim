@@ -533,3 +533,237 @@ async fn prefixed_api_mounts_entrypoint_contexts_docs_and_schemas_under_prefix()
         assert_eq!(schema_json["$id"], "/api/schemas/PrefixedItem.json");
     }
 }
+
+#[cfg(feature = "openapi")]
+mod openapi_customization_tests {
+    use super::*;
+    use serde::{Deserialize, Serialize};
+    use veyrheim_macros::ApiDto;
+
+    /// Login credentials payload.
+    #[derive(Debug, Clone, Deserialize, veyrheim_core::garde::Validate, ApiDto)]
+    #[api(crate = ::veyrheim_core)]
+    struct DemoLoginInput {
+        /// Customer email address.
+        #[api(example = "ada@atelier.test")]
+        #[garde(email)]
+        email: String,
+    }
+
+    /// Issued session summary.
+    #[derive(Debug, Clone, Serialize, ApiDto)]
+    #[api(crate = ::veyrheim_core)]
+    struct DemoSessionOutput {
+        /// Signed bearer token.
+        #[api(example = "eyJhbGciOiJIUzI1NiJ9...")]
+        token: String,
+    }
+
+    /// Customer account profile.
+    #[derive(ApiResource, Default, Clone, Debug)]
+    #[api(
+        crate = ::veyrheim_core,
+        short_name = "Account",
+        path = "/api/accounts",
+        tag = "Accounts",
+        operations(
+            custom(
+                name = "login_account",
+                method = "POST",
+                path = "/api/auth/login",
+                processor = DemoAuthProcessor,
+                input = DemoLoginInput,
+                output = DemoSessionOutput,
+                tag = "Authentication",
+                summary = "Authenticate and obtain a bearer token",
+                description = "Exchanges customer credentials for a signed JWT.",
+                status = 200,
+            ),
+            custom(
+                name = "current_session",
+                method = "GET",
+                path = "/api/auth/me",
+                processor = DemoMeProcessor,
+                output = DemoSessionOutput,
+                security = "is_authenticated()",
+                tag = "Authentication",
+                summary = "Inspect the active session",
+                status = 200,
+            ),
+        ),
+    )]
+    struct DemoAccount {
+        /// Account identifier.
+        #[api(read, identifier)]
+        id: i32,
+        /// Primary email address.
+        #[api(read, write, example = "ada@atelier.test")]
+        email: String,
+    }
+
+    struct DemoAuthProcessor;
+
+    impl Processor<DemoAccount, DemoLoginInput, DemoSessionOutput, veyrheim_core::SingleId<i32>>
+        for DemoAuthProcessor
+    {
+        fn process(
+            &self,
+            input: DemoLoginInput,
+            _ctx: &ProcessContext<DemoAccount, veyrheim_core::SingleId<i32>>,
+        ) -> impl std::future::Future<Output = Result<Option<DemoSessionOutput>, ApiError>> + Send
+        {
+            std::future::ready(Ok(Some(DemoSessionOutput {
+                token: format!("tok:{}", input.email),
+            })))
+        }
+    }
+
+    struct DemoMeProcessor;
+
+    impl Processor<DemoAccount, (), DemoSessionOutput, veyrheim_core::SingleId<i32>>
+        for DemoMeProcessor
+    {
+        fn process(
+            &self,
+            (): (),
+            _ctx: &ProcessContext<DemoAccount, veyrheim_core::SingleId<i32>>,
+        ) -> impl std::future::Future<Output = Result<Option<DemoSessionOutput>, ApiError>> + Send
+        {
+            std::future::ready(Ok(Some(DemoSessionOutput {
+                token: "active".to_owned(),
+            })))
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    #[tokio::test]
+    async fn openapi_emits_dto_schemas_security_requirements_metadata_and_customizer() {
+        let built = App::new()
+            .prefix("/api")
+            .processor(DemoAuthProcessor)
+            .processor(DemoMeProcessor)
+            .resource::<DemoAccount>()
+            .openapi_info(
+                veyrheim_openapi::OpenApiInfo::new("Atelier Storefront API", "2.0.0")
+                    .with_description("Customer-facing commerce API.")
+                    .with_terms_of_service("https://atelier.test/terms")
+                    .with_contact(
+                        Some("Atelier Engineering"),
+                        Some("https://atelier.test/developers"),
+                        Some("api@atelier.test"),
+                    )
+                    .with_license("MIT", Some("https://opensource.org/licenses/MIT"))
+                    .with_server("https://api.atelier.test", Some("Production"))
+                    .with_tag("Authentication", Some("Sign-in and session endpoints."))
+                    .with_entrypoint_tag("Discovery")
+                    .with_bearer_jwt_auth("bearerAuth"),
+            )
+            .customize_openapi(|doc| {
+                doc.info.title = "Atelier Storefront API (Customized)".to_owned();
+            })
+            .docs("/docs")
+            .build()
+            .expect("build customized app");
+
+        let manifest = built.manifest();
+        assert_eq!(
+            manifest.openapi.as_ref().unwrap()["info"]["title"],
+            "Atelier Storefront API (Customized)"
+        );
+
+        let router = built.into_router();
+
+        let resp = get_path(&router, "/api/docs.json", None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let spec = read_json(resp).await;
+
+        assert_eq!(spec["info"]["title"], "Atelier Storefront API (Customized)");
+        assert_eq!(spec["info"]["termsOfService"], "https://atelier.test/terms");
+        assert_eq!(spec["info"]["contact"]["email"], "api@atelier.test");
+        assert_eq!(spec["info"]["license"]["name"], "MIT");
+        assert_eq!(spec["servers"][0]["url"], "https://api.atelier.test");
+        assert_eq!(spec["tags"][0]["name"], "Authentication");
+        assert_eq!(spec["paths"]["/api"]["get"]["tags"][0], "Discovery");
+
+        let login_op = &spec["paths"]["/api/auth/login"]["post"];
+        assert_eq!(login_op["tags"][0], "Authentication");
+        assert_eq!(
+            login_op["description"],
+            "Exchanges customer credentials for a signed JWT."
+        );
+        assert!(login_op.get("security").is_none());
+        assert_eq!(
+            login_op["requestBody"]["content"]["application/ld+json"]["schema"]["$ref"],
+            "#/components/schemas/DemoLoginInput"
+        );
+        assert_eq!(
+            login_op["responses"]["200"]["content"]["application/ld+json"]["schema"]["$ref"],
+            "#/components/schemas/DemoSessionOutput"
+        );
+        assert_eq!(
+            spec["components"]["schemas"]["DemoLoginInput"]["properties"]["email"]["description"],
+            "Customer email address."
+        );
+        assert_eq!(
+            spec["components"]["schemas"]["DemoLoginInput"]["properties"]["email"]["examples"][0],
+            "ada@atelier.test"
+        );
+
+        let me_op = &spec["paths"]["/api/auth/me"]["get"];
+        assert!(me_op.get("requestBody").is_none());
+        assert_eq!(me_op["security"][0]["bearerAuth"], json!([]));
+        assert_eq!(
+            me_op["responses"]["200"]["content"]["application/ld+json"]["schema"]["$ref"],
+            "#/components/schemas/DemoSessionOutput"
+        );
+
+        assert_eq!(
+            spec["components"]["schemas"]["Account.jsonld"]["description"],
+            "Customer account profile."
+        );
+        assert_eq!(
+            spec["components"]["schemas"]["Account.jsonld"]["properties"]["email"]["description"],
+            "Primary email address."
+        );
+        assert_eq!(
+            spec["components"]["schemas"]["Account.jsonld"]["properties"]["email"]["examples"][0],
+            "ada@atelier.test"
+        );
+
+        let bad_login = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/auth/login")
+                    .header(ACCEPT, "application/ld+json")
+                    .header(CONTENT_TYPE, "application/ld+json")
+                    .body(Body::from(json!({ "email": "not-an-email" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_login.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bad_json = read_json(bad_login).await;
+        assert_eq!(bad_json["@type"], "ConstraintViolation");
+        assert_eq!(bad_json["violations"][0]["propertyPath"], "email");
+
+        let ok_login = router
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/auth/login")
+                    .header(ACCEPT, "application/ld+json")
+                    .header(CONTENT_TYPE, "application/ld+json")
+                    .body(Body::from(
+                        json!({ "email": "ada@atelier.test" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_login.status(), StatusCode::OK);
+        let ok_json = read_json(ok_login).await;
+        assert_eq!(ok_json["token"], "tok:ada@atelier.test");
+    }
+}

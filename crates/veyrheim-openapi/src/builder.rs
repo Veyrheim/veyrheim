@@ -1,10 +1,12 @@
 //! Programmatic OpenAPI 3.1 document generation from static [`ResourceMetadata`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
-use serde_json::json;
+use serde_json::{Value, json};
+use utoipa::openapi::external_docs::ExternalDocsBuilder;
 use utoipa::openapi::header::HeaderBuilder;
+use utoipa::openapi::info::{Contact, ContactBuilder, License, LicenseBuilder};
 use utoipa::openapi::path::{
     HttpMethod as UtoipaMethod, OperationBuilder, Parameter, ParameterBuilder, ParameterIn,
     PathItem, PathsBuilder,
@@ -14,14 +16,19 @@ use utoipa::openapi::response::{ResponseBuilder, ResponsesBuilder};
 use utoipa::openapi::schema::{
     ArrayBuilder, ComponentsBuilder, KnownFormat, ObjectBuilder, SchemaFormat, SchemaType, Type,
 };
-use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::openapi::security::{
+    ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme,
+};
+use utoipa::openapi::server::{Server, ServerBuilder};
+use utoipa::openapi::tag::{Tag, TagBuilder};
 use utoipa::openapi::{
-    Content, Deprecated, InfoBuilder, OpenApi, OpenApiBuilder, OpenApiVersion, Ref, RefOr,
-    Required, Schema,
+    Content, Deprecated, ExternalDocs, InfoBuilder, OpenApi, OpenApiBuilder, OpenApiVersion, Ref,
+    RefOr, Required, Schema,
 };
 use veyrheim_core::{
-    FilterKind, FilterMetadata, HttpMethod, OperationKind, OperationMetadata, PropertyMetadata,
-    PropertyType, RelationKind, ResourceMetadata, UriVariableMetadata,
+    DtoSchemaMetadata, FilterKind, FilterMetadata, HttpMethod, OperationDtoSchemas, OperationKind,
+    OperationMetadata, PropertyMetadata, PropertyType, RelationKind, ResourceMetadata,
+    SchemaFieldMetadata, SecurityExpr, StatusCode, UriVariableMetadata,
 };
 use veyrheim_jsonld::{
     HYDRA_API_DOCS_LINK_REL, JSONLD_MEDIA_TYPE, MERGE_PATCH_MEDIA_TYPE, entrypoint_property_name,
@@ -51,12 +58,28 @@ pub struct OpenApiInfo {
     pub version: String,
     /// Optional Markdown API description.
     pub description: Option<String>,
+    /// Optional URL to the API terms of service.
+    pub terms_of_service: Option<String>,
+    /// Optional API contact information.
+    pub contact: Option<Contact>,
+    /// Optional API license metadata.
+    pub license: Option<License>,
+    /// Target API server entries rendered in OpenAPI `servers`.
+    pub servers: Vec<Server>,
+    /// Ordered top-level tag definitions with descriptions.
+    pub tags: Vec<Tag>,
+    /// Optional external documentation link.
+    pub external_docs: Option<ExternalDocs>,
     /// Security schemes emitted under `components.securitySchemes`.
     pub security_schemes: Vec<(String, SecurityScheme)>,
     /// Optional API route prefix (for example `"/api"`) applied to Entrypoint and `@context` examples.
     pub api_prefix: String,
     /// Hydra Entrypoint path documented in OpenAPI (defaults to `"/"`, or `api_prefix` when set).
     pub entrypoint_path: String,
+    /// Tag name assigned to the Hydra Entrypoint operation (defaults to `"Entrypoint"`).
+    pub entrypoint_tag: String,
+    /// Whether to document the Hydra Entrypoint operation in OpenAPI (defaults to `true`).
+    pub include_entrypoint: bool,
 }
 
 impl fmt::Debug for OpenApiInfo {
@@ -70,8 +93,16 @@ impl fmt::Debug for OpenApiInfo {
             .field("title", &self.title)
             .field("version", &self.version)
             .field("description", &self.description)
+            .field("terms_of_service", &self.terms_of_service)
+            .field("has_contact", &self.contact.is_some())
+            .field("has_license", &self.license.is_some())
+            .field("servers_count", &self.servers.len())
+            .field("tags_count", &self.tags.len())
+            .field("has_external_docs", &self.external_docs.is_some())
             .field("api_prefix", &self.api_prefix)
             .field("entrypoint_path", &self.entrypoint_path)
+            .field("entrypoint_tag", &self.entrypoint_tag)
+            .field("include_entrypoint", &self.include_entrypoint)
             .field("security_schemes", &scheme_names)
             .finish()
     }
@@ -84,9 +115,17 @@ impl OpenApiInfo {
             title: title.into(),
             version: version.into(),
             description: None,
+            terms_of_service: None,
+            contact: None,
+            license: None,
+            servers: Vec::new(),
+            tags: Vec::new(),
+            external_docs: None,
             security_schemes: Vec::new(),
             api_prefix: String::new(),
             entrypoint_path: "/".to_owned(),
+            entrypoint_tag: "Entrypoint".to_owned(),
+            include_entrypoint: true,
         }
     }
 
@@ -109,10 +148,110 @@ impl OpenApiInfo {
         self
     }
 
+    /// Overrides the OpenAPI tag used for the Hydra Entrypoint operation (defaults to
+    /// `"Entrypoint"`).
+    #[must_use]
+    pub fn with_entrypoint_tag(mut self, tag: impl Into<String>) -> Self {
+        self.entrypoint_tag = tag.into();
+        self
+    }
+
+    /// Hides the Hydra Entrypoint operation from the generated OpenAPI specification.
+    #[must_use]
+    pub const fn hide_entrypoint(mut self) -> Self {
+        self.include_entrypoint = false;
+        self
+    }
+
     /// Sets the optional OpenAPI description.
     #[must_use]
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// Sets the optional URL pointing to the API terms of service.
+    #[must_use]
+    pub fn with_terms_of_service(mut self, url: impl Into<String>) -> Self {
+        self.terms_of_service = Some(url.into());
+        self
+    }
+
+    /// Sets the OpenAPI `info.contact` metadata.
+    #[must_use]
+    pub fn with_contact(
+        mut self,
+        name: Option<impl Into<String>>,
+        url: Option<impl Into<String>>,
+        email: Option<impl Into<String>>,
+    ) -> Self {
+        let mut builder = ContactBuilder::new();
+        if let Some(n) = name {
+            builder = builder.name(Some(n.into()));
+        }
+        if let Some(u) = url {
+            builder = builder.url(Some(u.into()));
+        }
+        if let Some(e) = email {
+            builder = builder.email(Some(e.into()));
+        }
+        self.contact = Some(builder.build());
+        self
+    }
+
+    /// Sets the OpenAPI `info.license` metadata.
+    #[must_use]
+    pub fn with_license(mut self, name: impl Into<String>, url: Option<impl Into<String>>) -> Self {
+        let mut builder = LicenseBuilder::new().name(name.into());
+        if let Some(u) = url {
+            builder = builder.url(Some(u.into()));
+        }
+        self.license = Some(builder.build());
+        self
+    }
+
+    /// Appends a target server entry to OpenAPI `servers`.
+    #[must_use]
+    pub fn with_server(
+        mut self,
+        url: impl Into<String>,
+        description: Option<impl Into<String>>,
+    ) -> Self {
+        let mut builder = ServerBuilder::new().url(url.into());
+        if let Some(desc) = description {
+            builder = builder.description(Some(desc.into()));
+        }
+        self.servers.push(builder.build());
+        self
+    }
+
+    /// Appends a top-level OpenAPI `tag` with an optional Markdown description.
+    #[must_use]
+    pub fn with_tag(
+        mut self,
+        name: impl Into<String>,
+        description: Option<impl Into<String>>,
+    ) -> Self {
+        let mut builder = TagBuilder::new().name(name.into());
+        if let Some(desc) = description {
+            builder = builder.description(Some(desc.into()));
+        }
+        self.tags.push(builder.build());
+        self
+    }
+
+    /// Sets top-level `externalDocs` metadata on the OpenAPI document.
+    #[must_use]
+    pub fn with_external_docs(
+        mut self,
+        url: impl Into<String>,
+        description: Option<impl Into<String>>,
+    ) -> Self {
+        let mut builder = ExternalDocsBuilder::new().url(url.into());
+        if let Some(desc) = description {
+            builder = builder.description(Some(desc.into()));
+        }
+        self.external_docs = Some(builder.build());
         self
     }
 
@@ -160,14 +299,44 @@ impl Default for OpenApiInfo {
 /// `HydraCollection.{ShortName}`, `HydraPartialCollectionView`, `HydraIriTemplate`,
 /// `HydraIriTemplateMapping`, `HydraEntrypoint`, `HydraError`, and `HydraConstraintViolation`),
 /// Hydra Entrypoint (`GET /`), and path items with deprecation/sunset metadata, filter/pagination
-/// query parameters, and response headers.
+/// query parameters, security requirements, and response headers.
 pub fn build_openapi(info: &OpenApiInfo, resources: &[&'static ResourceMetadata]) -> OpenApi {
+    build_openapi_with_schemas(info, resources, &[])
+}
+
+/// Builds a complete OpenAPI 3.1 document from [`ResourceMetadata`] descriptors and per-operation
+/// [`OperationDtoSchemas`] bindings produced by `#[derive(ApiDto)]`.
+#[allow(clippy::too_many_lines)]
+pub fn build_openapi_with_schemas(
+    info: &OpenApiInfo,
+    resources: &[&'static ResourceMetadata],
+    dto_schemas: &[OperationDtoSchemas],
+) -> OpenApi {
     let mut info_builder = InfoBuilder::new().title(&info.title).version(&info.version);
     if let Some(desc) = &info.description {
         info_builder = info_builder.description(Some(desc));
     }
+    if let Some(tos) = &info.terms_of_service {
+        info_builder = info_builder.terms_of_service(Some(tos));
+    }
+    if let Some(contact) = &info.contact {
+        info_builder = info_builder.contact(Some(contact.clone()));
+    }
+    if let Some(license) = &info.license {
+        info_builder = info_builder.license(Some(license.clone()));
+    }
 
     let known_resources: HashSet<&str> = resources.iter().map(|r| r.short_name).collect();
+    let dto_map: BTreeMap<&str, OperationDtoSchemas> = dto_schemas
+        .iter()
+        .copied()
+        .map(|entry| (entry.operation_name, entry))
+        .collect();
+    let scheme_names: Vec<&str> = info
+        .security_schemes
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
 
     let api_prefix = &info.api_prefix;
     let entrypoint_path = &info.entrypoint_path;
@@ -186,14 +355,31 @@ pub fn build_openapi(info: &OpenApiInfo, resources: &[&'static ResourceMetadata]
         .schema("HydraIriTemplateMapping", build_hydra_mapping_schema())
         .schema("HydraIriTemplate", build_hydra_search_schema());
 
+    let mut registered_dtos: HashSet<&str> = HashSet::new();
+    for entry in dto_schemas {
+        for schema in [entry.input, entry.output].into_iter().flatten() {
+            if registered_dtos.insert(schema.name) {
+                components = components.schema(schema.name, build_dto_schema(schema));
+            }
+        }
+    }
+
     for (name, scheme) in &info.security_schemes {
         components = components.security_scheme(name, scheme.clone());
     }
 
-    let mut paths = PathsBuilder::new().path(
-        entrypoint_path,
-        PathItem::new(UtoipaMethod::Get, build_entrypoint_operation()),
-    );
+    let mut paths = PathsBuilder::new();
+    if info.include_entrypoint {
+        paths = paths.path(
+            entrypoint_path,
+            PathItem::new(
+                UtoipaMethod::Get,
+                build_entrypoint_operation(&info.entrypoint_tag),
+            ),
+        );
+    }
+
+    let mut registered_group_schemas: HashSet<String> = HashSet::new();
 
     for resource in resources {
         let short = resource.short_name;
@@ -202,41 +388,138 @@ pub fn build_openapi(info: &OpenApiInfo, resources: &[&'static ResourceMetadata]
         let patch_schema_name = format!("{short}Patch");
         let collection_schema_name = format!("HydraCollection.{short}");
 
-        components = components
-            .schema(
-                &read_schema_name,
-                build_read_schema(resource, &known_resources, api_prefix),
-            )
-            .schema(&write_schema_name, build_write_schema(resource, false))
-            .schema(&patch_schema_name, build_write_schema(resource, true))
-            .schema(
+        let needs_default_write = resource.operations.iter().any(|op| {
+            matches!(op.kind, OperationKind::Post | OperationKind::Put)
+                && op.denormalization_groups.is_empty()
+                && dto_map.get(op.name).is_none_or(|e| e.input.is_none())
+        });
+        let needs_default_patch = resource.operations.iter().any(|op| {
+            op.kind == OperationKind::Patch
+                && op.denormalization_groups.is_empty()
+                && dto_map.get(op.name).is_none_or(|e| e.input.is_none())
+        });
+        let needs_default_collection = resource.operations.iter().any(|op| {
+            (op.kind == OperationKind::GetCollection && op.normalization_groups.is_empty())
+                || (op.kind == OperationKind::Custom
+                    && op.processor_type.is_none()
+                    && op.provider_type.is_some()
+                    && op.method == HttpMethod::Get
+                    && !op.uri_template.contains("{id}"))
+        });
+
+        components = components.schema(
+            &read_schema_name,
+            build_read_schema(resource, &known_resources, api_prefix, &[]),
+        );
+        if needs_default_write {
+            components =
+                components.schema(&write_schema_name, build_write_schema(resource, false, &[]));
+        }
+        if needs_default_patch {
+            components =
+                components.schema(&patch_schema_name, build_write_schema(resource, true, &[]));
+        }
+        if needs_default_collection {
+            components = components.schema(
                 &collection_schema_name,
                 build_collection_schema(resource, &read_schema_name, api_prefix),
             );
+        }
 
         for op in resource.operations {
+            let op_read_schema = if op.normalization_groups.is_empty() {
+                read_schema_name.clone()
+            } else {
+                let name = format!("{short}.{}.jsonld", op.normalization_groups.join("_"));
+                if registered_group_schemas.insert(name.clone()) {
+                    components = components.schema(
+                        &name,
+                        build_read_schema(
+                            resource,
+                            &known_resources,
+                            api_prefix,
+                            op.normalization_groups,
+                        ),
+                    );
+                }
+                name
+            };
+            let op_collection_schema = if op.normalization_groups.is_empty() {
+                collection_schema_name.clone()
+            } else {
+                let name = format!(
+                    "HydraCollection.{short}.{}",
+                    op.normalization_groups.join("_")
+                );
+                if registered_group_schemas.insert(name.clone()) {
+                    components = components.schema(
+                        &name,
+                        build_collection_schema(resource, &op_read_schema, api_prefix),
+                    );
+                }
+                name
+            };
+            let op_write_schema = if op.denormalization_groups.is_empty() {
+                write_schema_name.clone()
+            } else {
+                let name = format!("{short}.{}Write", op.denormalization_groups.join("_"));
+                if registered_group_schemas.insert(name.clone()) {
+                    components = components.schema(
+                        &name,
+                        build_write_schema(resource, false, op.denormalization_groups),
+                    );
+                }
+                name
+            };
+            let op_patch_schema = if op.denormalization_groups.is_empty() {
+                patch_schema_name.clone()
+            } else {
+                let name = format!("{short}.{}Patch", op.denormalization_groups.join("_"));
+                if registered_group_schemas.insert(name.clone()) {
+                    components = components.schema(
+                        &name,
+                        build_write_schema(resource, true, op.denormalization_groups),
+                    );
+                }
+                name
+            };
+
             let method = map_method(op.method);
+            let dto_entry = dto_map.get(op.name).copied();
             let operation = build_operation(
                 resource,
                 op,
-                &read_schema_name,
-                &write_schema_name,
-                &patch_schema_name,
-                &collection_schema_name,
+                &op_read_schema,
+                &op_write_schema,
+                &op_patch_schema,
+                &op_collection_schema,
+                dto_entry,
+                &scheme_names,
             );
             paths = paths.path(op.uri_template, PathItem::new(method, operation));
         }
     }
 
-    OpenApiBuilder::new()
+    let mut doc = OpenApiBuilder::new()
         .openapi(OpenApiVersion::Version31)
         .info(info_builder.build())
         .paths(paths.build())
-        .components(Some(components.build()))
-        .build()
+        .components(Some(components.build()));
+
+    if !info.servers.is_empty() {
+        doc = doc.servers(Some(info.servers.clone()));
+    }
+    if !info.tags.is_empty() {
+        doc = doc.tags(Some(info.tags.clone()));
+    }
+    if let Some(ext) = &info.external_docs {
+        doc = doc.external_docs(Some(ext.clone()));
+    }
+
+    doc.build()
 }
 
-fn build_entrypoint_operation() -> utoipa::openapi::path::Operation {
+fn build_entrypoint_operation(tag: &str) -> utoipa::openapi::path::Operation {
     let ok_response = ResponseBuilder::new()
         .description("Hydra API Entrypoint")
         .header("Link", hydra_link_header_spec())
@@ -249,7 +532,7 @@ fn build_entrypoint_operation() -> utoipa::openapi::path::Operation {
     OperationBuilder::new()
         .operation_id(Some("get_entrypoint"))
         .summary(Some("Retrieve the Hydra API Entrypoint"))
-        .tag("Entrypoint")
+        .tag(tag)
         .responses(
             ResponsesBuilder::new()
                 .response("200", ok_response)
@@ -308,6 +591,7 @@ fn build_read_schema(
     resource: &ResourceMetadata,
     known_resources: &HashSet<&str>,
     api_prefix: &str,
+    groups: &[&str],
 ) -> Schema {
     let context_example = join_prefix(api_prefix, &format!("/contexts/{}", resource.short_name));
     let id_example = format!(
@@ -347,7 +631,13 @@ fn build_read_schema(
         obj = obj.description(Some(desc));
     }
 
-    for prop in resource.properties.iter().filter(|p| p.readable) {
+    for prop in resource.properties.iter().filter(|p| {
+        if groups.is_empty() {
+            p.readable
+        } else {
+            p.read_groups.iter().any(|g| groups.contains(g))
+        }
+    }) {
         obj = obj.property(
             prop.serialized_name,
             property_to_ref_or_schema(prop, known_resources),
@@ -360,15 +650,49 @@ fn build_read_schema(
     Schema::Object(obj.build())
 }
 
-fn build_write_schema(resource: &ResourceMetadata, is_patch: bool) -> Schema {
+fn build_write_schema(resource: &ResourceMetadata, is_patch: bool, groups: &[&str]) -> Schema {
     let mut obj = ObjectBuilder::new();
-    for prop in resource.properties.iter().filter(|p| p.writable) {
+    for prop in resource.properties.iter().filter(|p| {
+        if groups.is_empty() {
+            p.writable
+        } else {
+            p.write_groups.iter().any(|g| groups.contains(g))
+        }
+    }) {
         obj = obj.property(prop.serialized_name, property_to_schema(prop));
         if !is_patch && prop.required {
             obj = obj.required(prop.serialized_name);
         }
     }
     Schema::Object(obj.build())
+}
+
+fn build_dto_schema(dto: &DtoSchemaMetadata) -> Schema {
+    let mut obj = ObjectBuilder::new();
+    if let Some(desc) = dto.description {
+        obj = obj.description(Some(desc));
+    }
+    for field in dto.fields {
+        obj = obj.property(field.serialized_name, dto_field_to_schema(field));
+        if field.required {
+            obj = obj.required(field.serialized_name);
+        }
+    }
+    Schema::Object(obj.build())
+}
+
+fn dto_field_to_schema(field: &SchemaFieldMetadata) -> Schema {
+    let desc = field.description.map(str::to_owned).or_else(|| {
+        field
+            .target_schema
+            .map(|target| format!("IRI reference to `{target}` resource."))
+    });
+    build_typed_schema(
+        field.property_type,
+        field.nullable,
+        desc.as_deref(),
+        field.example,
+    )
 }
 
 fn build_collection_schema(
@@ -638,6 +962,15 @@ fn build_constraint_violation_schema(api_prefix: &str) -> Schema {
 }
 
 fn property_type_to_schema(kind: PropertyType, nullable: bool) -> Schema {
+    build_typed_schema(kind, nullable, None, None)
+}
+
+fn build_typed_schema(
+    kind: PropertyType,
+    nullable: bool,
+    description: Option<&str>,
+    example: Option<&str>,
+) -> Schema {
     let schema_type = |base: Type| {
         if nullable {
             SchemaType::from_iter([base, Type::Null])
@@ -646,76 +979,81 @@ fn property_type_to_schema(kind: PropertyType, nullable: bool) -> Schema {
         }
     };
 
+    if kind == PropertyType::Array {
+        let mut arr = ArrayBuilder::new()
+            .schema_type(schema_type(Type::Array))
+            .items(ObjectBuilder::new().schema_type(SchemaType::Type(Type::String)));
+        if let Some(desc) = description {
+            arr = arr.description(Some(desc));
+        }
+        if let Some(ex) = example.map(|raw| parse_typed_example(kind, raw)) {
+            arr = arr.examples([ex]);
+        }
+        return Schema::Array(arr.build());
+    }
+
+    let mut obj = match kind {
+        PropertyType::String | PropertyType::Decimal => {
+            ObjectBuilder::new().schema_type(schema_type(Type::String))
+        }
+        PropertyType::Iri => ObjectBuilder::new()
+            .schema_type(schema_type(Type::String))
+            .format(Some(SchemaFormat::Custom("iri-reference".to_owned()))),
+        PropertyType::DateTime => ObjectBuilder::new()
+            .schema_type(schema_type(Type::String))
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::DateTime))),
+        PropertyType::Uuid => ObjectBuilder::new()
+            .schema_type(schema_type(Type::String))
+            .format(Some(SchemaFormat::Custom("uuid".to_owned()))),
+        PropertyType::Integer => ObjectBuilder::new().schema_type(schema_type(Type::Integer)),
+        PropertyType::Number => ObjectBuilder::new().schema_type(schema_type(Type::Number)),
+        PropertyType::Boolean => ObjectBuilder::new().schema_type(schema_type(Type::Boolean)),
+        PropertyType::Object => ObjectBuilder::new().schema_type(schema_type(Type::Object)),
+        PropertyType::Array => unreachable!(),
+    };
+
+    if let Some(desc) = description {
+        obj = obj.description(Some(desc));
+    }
+    if let Some(ex) = example.map(|raw| parse_typed_example(kind, raw)) {
+        obj = obj.examples([ex]);
+    }
+    Schema::Object(obj.build())
+}
+
+fn parse_typed_example(kind: PropertyType, raw: &str) -> Value {
     match kind {
-        PropertyType::String | PropertyType::Decimal => Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(schema_type(Type::String))
-                .build(),
-        ),
-        PropertyType::Iri => Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(schema_type(Type::String))
-                .format(Some(SchemaFormat::Custom("iri-reference".to_owned())))
-                .build(),
-        ),
-        PropertyType::DateTime => Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(schema_type(Type::String))
-                .format(Some(SchemaFormat::KnownFormat(KnownFormat::DateTime)))
-                .build(),
-        ),
-        PropertyType::Uuid => Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(schema_type(Type::String))
-                .format(Some(SchemaFormat::Custom("uuid".to_owned())))
-                .build(),
-        ),
-        PropertyType::Integer => Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(schema_type(Type::Integer))
-                .build(),
-        ),
-        PropertyType::Number => Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(schema_type(Type::Number))
-                .build(),
-        ),
-        PropertyType::Boolean => Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(schema_type(Type::Boolean))
-                .build(),
-        ),
-        PropertyType::Array => Schema::Array(
-            ArrayBuilder::new()
-                .schema_type(schema_type(Type::Array))
-                .items(ObjectBuilder::new().schema_type(SchemaType::Type(Type::String)))
-                .build(),
-        ),
-        PropertyType::Object => Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(schema_type(Type::Object))
-                .build(),
-        ),
+        PropertyType::Integer => raw
+            .parse::<i64>()
+            .map_or_else(|_| Value::String(raw.to_owned()), |v| json!(v)),
+        PropertyType::Number => raw
+            .parse::<f64>()
+            .map_or_else(|_| Value::String(raw.to_owned()), |v| json!(v)),
+        PropertyType::Boolean => raw
+            .parse::<bool>()
+            .map_or_else(|_| Value::String(raw.to_owned()), Value::Bool),
+        PropertyType::Array | PropertyType::Object => {
+            serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_owned()))
+        }
+        _ => Value::String(raw.to_owned()),
     }
 }
 
 fn property_to_schema(prop: &PropertyMetadata) -> Schema {
     if let RelationKind::Iri { target } = prop.relation {
-        let schema_type = if prop.nullable {
-            SchemaType::from_iter([Type::String, Type::Null])
-        } else {
-            SchemaType::Type(Type::String)
-        };
-        return Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(schema_type)
-                .format(Some(SchemaFormat::Custom("iri-reference".to_owned())))
-                .description(Some(format!("IRI reference to `{target}` resource.")))
-                .build(),
+        let desc = prop.description.map_or_else(
+            || format!("IRI reference to `{target}` resource."),
+            str::to_owned,
         );
+        return build_typed_schema(PropertyType::Iri, prop.nullable, Some(&desc), prop.example);
     }
 
-    property_type_to_schema(prop.property_type, prop.nullable)
+    build_typed_schema(
+        prop.property_type,
+        prop.nullable,
+        prop.description,
+        prop.example,
+    )
 }
 
 fn property_to_ref_or_schema(
@@ -732,6 +1070,15 @@ fn property_to_ref_or_schema(
     RefOr::T(property_to_schema(prop))
 }
 
+fn operation_requires_auth(op: &OperationMetadata) -> bool {
+    op.security.is_some_and(SecurityExpr::requires_auth)
+        || op
+            .security_post_denormalize
+            .is_some_and(SecurityExpr::requires_auth)
+        || op.has_security_fn
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_operation(
     resource: &ResourceMetadata,
     op: &OperationMetadata,
@@ -739,16 +1086,19 @@ fn build_operation(
     write_schema: &str,
     patch_schema: &str,
     collection_schema: &str,
+    dto_entry: Option<OperationDtoSchemas>,
+    scheme_names: &[&str],
 ) -> utoipa::openapi::path::Operation {
     let summary = op.summary.map_or_else(
         || default_summary(resource.short_name, op.kind),
         str::to_owned,
     );
+    let tag = op.tag.or(resource.tag).unwrap_or(resource.short_name);
 
     let mut builder = OperationBuilder::new()
         .operation_id(Some(op.name))
         .summary(Some(summary))
-        .tag(resource.short_name);
+        .tag(tag);
 
     if op.deprecated {
         builder = builder.deprecated(Some(Deprecated::True));
@@ -758,7 +1108,13 @@ fn build_operation(
         builder = builder.description(Some(description));
     }
 
-    if op.is_subresource {
+    if operation_requires_auth(op) {
+        for scheme in scheme_names {
+            builder = builder.security(SecurityRequirement::new(*scheme, Vec::<String>::new()));
+        }
+    }
+
+    if !op.uri_variables.is_empty() {
         for var in op.uri_variables {
             builder = builder.parameter(uri_var_path_parameter(var));
         }
@@ -776,35 +1132,73 @@ fn build_operation(
         builder = builder.parameter(property_filter_parameter());
     }
 
-    builder = match op.kind {
-        OperationKind::Post | OperationKind::Put => builder.request_body(Some(
-            RequestBodyBuilder::new()
-                .required(Some(Required::True))
-                .content(
-                    JSONLD_MEDIA_TYPE,
-                    Content::new(Some(Ref::from_schema_name(write_schema))),
-                )
-                .build(),
-        )),
-        OperationKind::Patch => builder.request_body(Some(
-            RequestBodyBuilder::new()
-                .required(Some(Required::True))
-                .content(
-                    MERGE_PATCH_MEDIA_TYPE,
-                    Content::new(Some(Ref::from_schema_name(patch_schema))),
-                )
-                .build(),
-        )),
+    builder = apply_request_body(builder, op, write_schema, patch_schema, dto_entry);
+
+    let responses = build_responses(op, read_schema, collection_schema, dto_entry);
+    builder.responses(responses).build()
+}
+
+fn apply_request_body(
+    builder: OperationBuilder,
+    op: &OperationMetadata,
+    write_schema: &str,
+    patch_schema: &str,
+    dto_entry: Option<OperationDtoSchemas>,
+) -> OperationBuilder {
+    let input_dto = dto_entry.and_then(|e| e.input);
+    match op.kind {
+        OperationKind::Post | OperationKind::Put => {
+            let schema_name = input_dto.map_or(write_schema, |d| d.name);
+            builder.request_body(Some(
+                RequestBodyBuilder::new()
+                    .required(Some(Required::True))
+                    .content(
+                        JSONLD_MEDIA_TYPE,
+                        Content::new(Some(Ref::from_schema_name(schema_name))),
+                    )
+                    .build(),
+            ))
+        }
+        OperationKind::Patch => {
+            let schema_name = input_dto.map_or(patch_schema, |d| d.name);
+            builder.request_body(Some(
+                RequestBodyBuilder::new()
+                    .required(Some(Required::True))
+                    .content(
+                        MERGE_PATCH_MEDIA_TYPE,
+                        Content::new(Some(Ref::from_schema_name(schema_name))),
+                    )
+                    .build(),
+            ))
+        }
         OperationKind::Custom => {
-            if matches!(
+            if !matches!(
                 op.method,
                 HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch
             ) {
+                return builder;
+            }
+            let media_type = if op.method == HttpMethod::Patch {
+                MERGE_PATCH_MEDIA_TYPE
+            } else {
+                JSONLD_MEDIA_TYPE
+            };
+            if let Some(dto) = input_dto {
+                builder.request_body(Some(
+                    RequestBodyBuilder::new()
+                        .required(Some(Required::True))
+                        .content(
+                            media_type,
+                            Content::new(Some(Ref::from_schema_name(dto.name))),
+                        )
+                        .build(),
+                ))
+            } else if dto_entry.is_some_and(|e| e.has_custom_input) || op.processor_type.is_some() {
                 builder.request_body(Some(
                     RequestBodyBuilder::new()
                         .required(Some(Required::False))
                         .content(
-                            JSONLD_MEDIA_TYPE,
+                            media_type,
                             Content::new(Some(
                                 ObjectBuilder::new()
                                     .schema_type(SchemaType::Type(Type::Object))
@@ -818,14 +1212,14 @@ fn build_operation(
             }
         }
         _ => builder,
-    };
-
-    let responses = build_responses(op, read_schema, collection_schema);
-    builder.responses(responses).build()
+    }
 }
 
 fn build_operation_description(op: &OperationMetadata) -> Option<String> {
     let mut parts = Vec::new();
+    if let Some(desc) = op.description {
+        parts.push(desc.to_owned());
+    }
     if let Some(reason) = op.deprecation_reason {
         parts.push(format!("Deprecated: {reason}"));
     }
@@ -980,8 +1374,12 @@ fn build_responses(
     op: &OperationMetadata,
     read_schema: &str,
     collection_schema: &str,
+    dto_entry: Option<OperationDtoSchemas>,
 ) -> utoipa::openapi::Responses {
     let status_key = op.status_code.as_u16().to_string();
+    let output_dto = dto_entry.and_then(|e| e.output);
+    let has_custom_output = dto_entry.is_some_and(|e| e.has_custom_output);
+    let success_schema = output_dto.map_or(read_schema, |d| d.name);
 
     let responses = match op.kind {
         OperationKind::Get => ResponsesBuilder::new()
@@ -1002,7 +1400,7 @@ fn build_responses(
         OperationKind::Post => ResponsesBuilder::new()
             .response(
                 status_key,
-                success_jsonld_response("Resource created", read_schema, op),
+                success_jsonld_response("Resource created", success_schema, op),
             )
             .response(
                 "400",
@@ -1019,7 +1417,7 @@ fn build_responses(
         OperationKind::Patch | OperationKind::Put => ResponsesBuilder::new()
             .response(
                 status_key,
-                success_jsonld_response("Resource updated", read_schema, op),
+                success_jsonld_response("Resource updated", success_schema, op),
             )
             .response(
                 "400",
@@ -1043,25 +1441,17 @@ fn build_responses(
                 ),
             )
             .response("404", jsonld_response("Resource not found", "HydraError")),
-        OperationKind::Custom => ResponsesBuilder::new().response(
-            status_key,
-            success_response_with_headers(
-                ResponseBuilder::new()
-                    .description("Custom operation succeeded")
-                    .content(
-                        JSONLD_MEDIA_TYPE,
-                        Content::new(Some(
-                            ObjectBuilder::new()
-                                .schema_type(SchemaType::Type(Type::Object))
-                                .build(),
-                        )),
-                    ),
-                op,
-            ),
+        OperationKind::Custom => build_custom_responses(
+            op,
+            &status_key,
+            read_schema,
+            collection_schema,
+            output_dto,
+            has_custom_output,
         ),
     };
 
-    let responses = if op.security.is_some() || op.security_post_denormalize.is_some() {
+    let responses = if operation_requires_auth(op) {
         responses
             .response(
                 "401",
@@ -1075,6 +1465,70 @@ fn build_responses(
     responses
         .response("406", jsonld_response("Not acceptable", "HydraError"))
         .build()
+}
+
+fn build_custom_responses(
+    op: &OperationMetadata,
+    status_key: &str,
+    read_schema: &str,
+    collection_schema: &str,
+    output_dto: Option<&DtoSchemaMetadata>,
+    has_custom_output: bool,
+) -> ResponsesBuilder {
+    let success = if op.status_code == StatusCode::NO_CONTENT {
+        success_response_with_headers(
+            ResponseBuilder::new().description("Operation succeeded"),
+            op,
+        )
+    } else if let Some(dto) = output_dto {
+        success_jsonld_response("Operation succeeded", dto.name, op)
+    } else if has_custom_output {
+        success_response_with_headers(
+            ResponseBuilder::new()
+                .description("Custom operation succeeded")
+                .content(
+                    JSONLD_MEDIA_TYPE,
+                    Content::new(Some(
+                        ObjectBuilder::new()
+                            .schema_type(SchemaType::Type(Type::Object))
+                            .build(),
+                    )),
+                ),
+            op,
+        )
+    } else if op.processor_type.is_none()
+        && op.provider_type.is_some()
+        && op.method == HttpMethod::Get
+        && !op.uri_template.contains("{id}")
+    {
+        success_jsonld_response("Hydra collection retrieved", collection_schema, op)
+    } else {
+        success_jsonld_response("Operation succeeded", read_schema, op)
+    };
+
+    let mut builder = ResponsesBuilder::new().response(status_key, success);
+    if matches!(
+        op.method,
+        HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch
+    ) {
+        builder = builder
+            .response(
+                "400",
+                jsonld_response("Invalid input payload", "HydraError"),
+            )
+            .response(
+                "415",
+                jsonld_response("Unsupported media type", "HydraError"),
+            )
+            .response(
+                "422",
+                jsonld_response("Validation failed", "HydraConstraintViolation"),
+            );
+    }
+    if op.uri_template.contains("{id}") || op.provider_type.is_some() {
+        builder = builder.response("404", jsonld_response("Resource not found", "HydraError"));
+    }
+    builder
 }
 
 fn uri_var_path_parameter(var: &UriVariableMetadata) -> Parameter {
