@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [v0.7.0] - 2026-12-06
+
 ### Framework
 - Omitted the Hydra Entrypoint (`GET /` and `HydraEntrypoint` schema) from generated OpenAPI 3.1 documents by default. Opt in with `OpenApiInfo::with_entrypoint()`. Calling `App::disable_entrypoint()` automatically hides the entrypoint in OpenAPI, while the runtime Hydra Entrypoint route remains unchanged.
 
