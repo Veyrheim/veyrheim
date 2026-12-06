@@ -1,0 +1,34 @@
+[package]
+name = "korsholm-api"
+description = "End-to-end Veyrheim clothing e-commerce API example featuring Argon2id + JWT auth, transactional checkout, promo validation, ownership isolation, and customized OpenAPI 3.1."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+argon2 = { version = "0.5", features = ["std"] }
+axum.workspace = true
+chrono.workspace = true
+dotenvy.workspace = true
+garde.workspace = true
+jsonwebtoken.workspace = true
+rust_decimal.workspace = true
+sea-orm = { workspace = true, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "with-chrono", "with-rust_decimal", "with-uuid"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+veyrheim = { workspace = true, features = ["http", "openapi", "swagger-ui", "redoc", "scalar", "orm", "cache"] }
+
+[dev-dependencies]
+reqwest.workspace = true
+veyrheim-test.workspace = true
+
+[lints]
+workspace = true

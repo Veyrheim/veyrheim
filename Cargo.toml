@@ -12,6 +12,7 @@ members = [
     "crates/veyrheim-test",
     "crates/veyrheim-cli",
     "examples/bookstore",
+    "examples/korsholm-api",
 ]
 
 [workspace.package]

@@ -155,7 +155,7 @@ for crate in publish_order:
                     + " which is not earlier in PUBLISH_CRATES"
                 )
 
-for private_crate in ("veyrheim-cli", "bookstore"):
+for private_crate in ("veyrheim-cli", "bookstore", "korsholm-api"):
     if private_crate not in packages:
         errors.append("private crate missing from cargo metadata: " + private_crate)
         continue
@@ -172,7 +172,7 @@ if errors:
 
 print("  OK workspace version: " + workspace_version)
 print("  OK 9 publishable crates verified in topological order")
-print("  OK private crates (veyrheim-cli, bookstore) have publish = false")
+print("  OK private crates (veyrheim-cli, bookstore, korsholm-api) have publish = false")
 PY
 
   echo "==> Checking cargo package file lists for all 9 publishable crates..."
