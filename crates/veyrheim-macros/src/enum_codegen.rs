@@ -13,6 +13,7 @@ struct EnumAttrState {
     base_path: Option<(String, Span)>,
     jsonld_types: Vec<String>,
     description: Option<String>,
+    tag: Option<String>,
     security: Option<ParsedSecurityExpr>,
     security_message: Option<String>,
     cache_headers: Option<crate::parse::ParsedCacheHeaders>,
@@ -29,6 +30,7 @@ struct ParsedEnum<'a> {
     base_path: String,
     jsonld_types: Vec<String>,
     description: Option<String>,
+    tag: Option<String>,
     security: Option<ParsedSecurityExpr>,
     security_message: Option<String>,
     cache_headers: Option<crate::parse::ParsedCacheHeaders>,
@@ -219,6 +221,9 @@ fn parse_enum<'a>(input: &'a DeriveInput, data_enum: &'a DataEnum) -> syn::Resul
     }
 
     let uses_default_facade = state.core_crate.is_none();
+    let description = state
+        .description
+        .or_else(|| crate::parse::extract_doc_comment(&input.attrs));
     Ok(ParsedEnum {
         ident: &input.ident,
         vis: &input.vis,
@@ -230,7 +235,8 @@ fn parse_enum<'a>(input: &'a DeriveInput, data_enum: &'a DataEnum) -> syn::Resul
         short_name: state.short_name.unwrap_or_else(|| input.ident.to_string()),
         base_path,
         jsonld_types: state.jsonld_types,
-        description: state.description,
+        description,
+        tag: state.tag,
         security: state.security,
         security_message: state.security_message,
         cache_headers: state.cache_headers,
@@ -248,6 +254,10 @@ fn generate_enum_metadata(parsed: &ParsedEnum<'_>) -> TokenStream {
     let col_op_name = format!("get_{lower_short}_collection");
     let jsonld_types = &parsed.jsonld_types;
     let description_tok = parsed.description.as_deref().map_or_else(
+        || quote!(::core::option::Option::None),
+        |s| quote!(::core::option::Option::Some(#s)),
+    );
+    let tag_tok = parsed.tag.as_deref().map_or_else(
         || quote!(::core::option::Option::None),
         |s| quote!(::core::option::Option::Some(#s)),
     );
@@ -295,6 +305,7 @@ fn generate_enum_metadata(parsed: &ParsedEnum<'_>) -> TokenStream {
             base_path: #base_path,
             jsonld_types: &[#(#jsonld_types),*],
             description: #description_tok,
+            tag: #tag_tok,
             properties: &[#p_id, #p_value, #p_label],
             operations: &[#op_get, #op_col],
             pagination: #core::PaginationConfig::DEFAULT,
@@ -326,6 +337,8 @@ fn enum_prop_meta(core: &Path, name: &str, identifier: bool) -> TokenStream {
             read_groups: &[],
             write_groups: &[],
             security: ::core::option::Option::None,
+            description: ::core::option::Option::None,
+            example: ::core::option::Option::None,
         }
     }
 }
@@ -351,15 +364,20 @@ fn enum_op_meta(
             provider_type: ::core::option::Option::Some(#provider_type),
             processor_type: ::core::option::Option::None,
             summary: ::core::option::Option::None,
+            description: ::core::option::Option::None,
+            tag: ::core::option::Option::None,
             deprecated: false,
             deprecation_reason: ::core::option::Option::None,
             sunset: ::core::option::Option::None,
             validation_groups: &["Default"],
+            normalization_groups: &[],
+            denormalization_groups: &[],
             uri_variables: &[],
             is_subresource: false,
             security: #security_tok,
             security_post_denormalize: ::core::option::Option::None,
             security_message: #security_msg_tok,
+            has_security_fn: false,
             messenger: false,
             cache_headers: #cache_tok,
         }
@@ -437,6 +455,10 @@ fn parse_enum_api_attr(attr: &syn::Attribute, state: &mut EnumAttrState) -> syn:
             }
             "description" => {
                 state.description = Some(meta.value()?.parse::<LitStr>()?.value());
+                Ok(())
+            }
+            "tag" => {
+                state.tag = Some(meta.value()?.parse::<LitStr>()?.value());
                 Ok(())
             }
             "types" => {

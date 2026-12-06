@@ -22,23 +22,23 @@ pub use veyrheim_jsonld as jsonld;
 pub use veyrheim_macros as macros;
 
 pub use veyrheim_core::{
-    ApiError, ApiResource, AppManifest, AsyncDispatchProcessor, AsyncMessage, AuthRequest,
+    ApiDto, ApiError, ApiResource, AppManifest, AsyncDispatchProcessor, AsyncMessage, AuthRequest,
     Authenticator, BooleanFilter, CacheHeadersConfig, CacheManifest, CollectionContext,
     CollectionProvider, ConstraintViolation, ContainerManifest, CustomFilter, DateFilter,
-    DateNullManagement, DateTime, Decimal, Embedded, EndpointsManifest, EnumVariantResource,
-    ExactFilter, ExistsFilter, FilterCondition, FilterManifest, FilterQueryParam, FilterScalar,
-    HookEvent, HookStage, Iri, ItemContext, ItemProvider, LifecycleHook, MANIFEST_ARG,
-    MANIFEST_BEGIN_MARKER, MANIFEST_END_MARKER, MANIFEST_ENV_VAR, MANIFEST_FRAMED_ENV_VAR,
-    MANIFEST_SCHEMA_VERSION, ManifestSource, MessageDispatcher, NumericFilter, OperationManifest,
-    OrderSpec, PURGE_IRIS_ARG, PURGE_IRIS_ENV_VAR, Page, PageMode, PaginationConfig,
-    PaginationInput, PatchField, Principal, ProcessContext, Processor, PropertyManifest,
-    QueryParams, RangeFilter, ResourceFilters, ResourceManifest, ResourceMetadata, RouteKind,
-    RouteManifest, SearchFilter, SearchStrategy, SecurityCheckContext, SecurityEvaluator,
-    SecurityExpr, SecurityManifest, SecurityVoter, SingleId, SortDirection, StateRegistry,
-    StatusCode, TypedSecurityGuard, Utc, Uuid, ValidateResource, ValidationContext, Vote, garde,
-    when_group,
+    DateNullManagement, DateTime, Decimal, DtoSchemaMetadata, Embedded, EndpointsManifest,
+    EnumVariantResource, ExactFilter, ExistsFilter, FilterCondition, FilterManifest,
+    FilterQueryParam, FilterScalar, HookEvent, HookStage, Iri, ItemContext, ItemProvider,
+    LifecycleHook, MANIFEST_ARG, MANIFEST_BEGIN_MARKER, MANIFEST_END_MARKER, MANIFEST_ENV_VAR,
+    MANIFEST_FRAMED_ENV_VAR, MANIFEST_SCHEMA_VERSION, ManifestSource, MessageDispatcher,
+    NumericFilter, OperationDtoSchemas, OperationManifest, OrderSpec, PURGE_IRIS_ARG,
+    PURGE_IRIS_ENV_VAR, Page, PageMode, PaginationConfig, PaginationInput, PatchField, Principal,
+    ProcessContext, Processor, PropertyManifest, QueryParams, RangeFilter, ResourceFilters,
+    ResourceManifest, ResourceMetadata, RouteKind, RouteManifest, SchemaFieldMetadata,
+    SearchFilter, SearchStrategy, SecurityCheckContext, SecurityEvaluator, SecurityExpr,
+    SecurityManifest, SecurityVoter, SingleId, SortDirection, StateRegistry, StatusCode,
+    TypedSecurityGuard, Utc, Uuid, ValidateResource, ValidationContext, Vote, garde, when_group,
 };
-pub use veyrheim_macros::{ApiResource, processor, provider};
+pub use veyrheim_macros::{ApiDto, ApiResource, processor, provider};
 
 /// HTTP transport and `App` builder.
 #[cfg(feature = "http")]

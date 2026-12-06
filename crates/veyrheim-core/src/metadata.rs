@@ -5,7 +5,10 @@
 //! The JSON-LD, Hydra, OpenAPI, validation, and HTTP routing layers all consume this single source
 //! of truth without runtime reflection.
 
-use crate::{DateNullManagement, SearchStrategy, SecurityExpr, SortDirection, StatusCode};
+use crate::{
+    ConstraintViolation, DateNullManagement, SearchStrategy, SecurityExpr, SortDirection,
+    StatusCode,
+};
 
 /// HTTP verb associated with an API operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -315,9 +318,89 @@ pub struct PropertyMetadata {
     pub write_groups: &'static [&'static str],
     /// Optional property-level security expression controlling read visibility.
     pub security: Option<&'static SecurityExpr>,
+    /// Optional human-readable property description for OpenAPI and JSON Schema.
+    pub description: Option<&'static str>,
+    /// Optional example value string for OpenAPI documentation.
+    pub example: Option<&'static str>,
+}
+
+/// Compile-time descriptor for a single field on a custom [`ApiDto`] input or output struct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemaFieldMetadata {
+    /// Rust struct field identifier.
+    pub name: &'static str,
+    /// Serialized JSON property key.
+    pub serialized_name: &'static str,
+    /// Inferred schema primitive classification.
+    pub property_type: PropertyType,
+    /// Whether the field must be present in JSON payloads.
+    pub required: bool,
+    /// Whether `null` is accepted/emitted (`Option<T>`).
+    pub nullable: bool,
+    /// Optional human-readable field description (from `#[api(description = "...")]` or doc comments).
+    pub description: Option<&'static str>,
+    /// Optional example value string for OpenAPI documentation.
+    pub example: Option<&'static str>,
+    /// Optional referenced resource or DTO schema name (for `Iri<T>` or nested types).
+    pub target_schema: Option<&'static str>,
+}
+
+/// Complete compile-time schema metadata for a custom input or output DTO deriving `ApiDto`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DtoSchemaMetadata {
+    /// Schema component name emitted under `components.schemas`.
+    pub name: &'static str,
+    /// Optional human-readable schema description.
+    pub description: Option<&'static str>,
+    /// Declared DTO fields in declaration order.
+    pub fields: &'static [SchemaFieldMetadata],
+}
+
+impl DtoSchemaMetadata {
+    /// Maps a Rust struct field name to its serialized JSON property name.
+    pub fn serialized_name_for<'a>(&self, rust_name: &'a str) -> &'a str {
+        self.fields
+            .iter()
+            .find(|f| f.name == rust_name)
+            .map_or(rust_name, |f| f.serialized_name)
+    }
+}
+
+/// Contract implemented by `#[derive(ApiDto)]` for custom operation `input` / `output` DTOs.
+///
+/// Exposes compile-time [`DtoSchemaMetadata`] for OpenAPI 3.1 schema generation and an optional
+/// post-deserialization validation hook powered by `garde`.
+pub trait ApiDto: Sized + Send + 'static {
+    /// Static compile-time schema metadata describing this DTO.
+    const SCHEMA: &'static DtoSchemaMetadata;
+
+    /// Validates this DTO after JSON deserialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns a list of [`ConstraintViolation`] entries when validation fails.
+    fn validate_dto(&self) -> Result<(), Vec<ConstraintViolation>> {
+        Ok(())
+    }
+}
+
+/// Per-operation custom input/output [`DtoSchemaMetadata`] bindings collected at `App::resource`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OperationDtoSchemas {
+    /// Owning operation name (`OperationMetadata::name`).
+    pub operation_name: &'static str,
+    /// Optional custom input DTO schema (when `input = T` derives `ApiDto`).
+    pub input: Option<&'static DtoSchemaMetadata>,
+    /// Optional custom output DTO schema (when `output = T` derives `ApiDto`).
+    pub output: Option<&'static DtoSchemaMetadata>,
+    /// Whether the operation explicitly declared a custom `input = ...` type.
+    pub has_custom_input: bool,
+    /// Whether the operation explicitly declared a custom `output = ...` type.
+    pub has_custom_output: bool,
 }
 
 /// Compile-time metadata for a single operation declared on an API resource.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OperationMetadata {
     /// Stable operation identifier (for example `"get_book"`, `"get_book_collection"`).
@@ -336,6 +419,10 @@ pub struct OperationMetadata {
     pub processor_type: Option<&'static str>,
     /// Optional human-readable summary for OpenAPI / Hydra docs.
     pub summary: Option<&'static str>,
+    /// Optional Markdown description for OpenAPI documentation.
+    pub description: Option<&'static str>,
+    /// Optional OpenAPI tag override for this operation.
+    pub tag: Option<&'static str>,
     /// Marks the operation as deprecated (emits `Deprecation: true` header and OpenAPI flag).
     pub deprecated: bool,
     /// Optional human-readable deprecation reason.
@@ -344,6 +431,10 @@ pub struct OperationMetadata {
     pub sunset: Option<&'static str>,
     /// Validation groups active for write operations (defaults to `&["Default"]`).
     pub validation_groups: &'static [&'static str],
+    /// Normalization groups active for read serialization on this operation (empty for default).
+    pub normalization_groups: &'static [&'static str],
+    /// Denormalization groups active for write deserialization on this operation (empty for default).
+    pub denormalization_groups: &'static [&'static str],
     /// Explicit URI path variables for subresources or custom templates.
     pub uri_variables: &'static [UriVariableMetadata],
     /// Whether this operation is a subresource route.
@@ -354,6 +445,8 @@ pub struct OperationMetadata {
     pub security_post_denormalize: Option<&'static SecurityExpr>,
     /// Optional custom error detail emitted when a security rule denies access.
     pub security_message: Option<&'static str>,
+    /// Whether a typed Rust guard (`security_fn` or `security_post_denormalize_fn`) is attached.
+    pub has_security_fn: bool,
     /// Marks the operation as asynchronous message-queue dispatch (`messenger`, defaults to `202 Accepted`).
     pub messenger: bool,
     /// Optional operation-level HTTP caching directives (overrides resource-level defaults).
@@ -373,6 +466,8 @@ pub struct ResourceMetadata {
     pub jsonld_types: &'static [&'static str],
     /// Optional resource description for OpenAPI and Hydra documentation.
     pub description: Option<&'static str>,
+    /// Optional default OpenAPI tag grouping operations for this resource.
+    pub tag: Option<&'static str>,
     /// Declared resource properties in declaration order.
     pub properties: &'static [PropertyMetadata],
     /// Declared resource operations in declaration order.
@@ -409,6 +504,7 @@ impl ResourceMetadata {
     ///     base_path: "/books",
     ///     jsonld_types: &["https://schema.org/Book"],
     ///     description: None,
+    ///     tag: None,
     ///     properties: &[],
     ///     operations: &[],
     ///     pagination: PaginationConfig::DEFAULT,

@@ -12,6 +12,7 @@
 mod codegen;
 mod codegen_dtos;
 mod codegen_filters;
+mod dto_codegen;
 mod enum_codegen;
 mod handler;
 mod parse;
@@ -27,6 +28,17 @@ use syn::{DeriveInput, parse_macro_input};
 pub fn derive_api_resource(input: TokenStream) -> TokenStream {
     let derive_input = parse_macro_input!(input as DeriveInput);
     match expand_api_resource(&derive_input) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Derives `ApiDto` for custom operation `input` or `output` DTO structs, generating compile-time
+/// OpenAPI 3.1 schema metadata and optional `garde` validation integration.
+#[proc_macro_derive(ApiDto, attributes(api))]
+pub fn derive_api_dto(input: TokenStream) -> TokenStream {
+    let derive_input = parse_macro_input!(input as DeriveInput);
+    match dto_codegen::expand_api_dto(&derive_input) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }

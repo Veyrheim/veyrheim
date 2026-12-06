@@ -14,6 +14,7 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
     base_path: "/books",
     jsonld_types: &["https://schema.org/Book"],
     description: Some("A book in the bookstore catalog."),
+    tag: None,
     properties: &[
         PropertyMetadata {
             name: "id",
@@ -31,6 +32,8 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             read_groups: &[],
             write_groups: &[],
             security: None,
+            description: None,
+            example: None,
         },
         PropertyMetadata {
             name: "title",
@@ -48,6 +51,8 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             read_groups: &[],
             write_groups: &[],
             security: None,
+            description: None,
+            example: None,
         },
         PropertyMetadata {
             name: "author",
@@ -65,6 +70,8 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             read_groups: &[],
             write_groups: &[],
             security: None,
+            description: None,
+            example: None,
         },
         PropertyMetadata {
             name: "summary",
@@ -82,6 +89,8 @@ const BOOK_METADATA: ResourceMetadata = ResourceMetadata {
             read_groups: &[],
             write_groups: &[],
             security: None,
+            description: None,
+            example: None,
         },
     ],
     operations: &[],

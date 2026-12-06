@@ -41,6 +41,14 @@ pub enum SecurityExpr {
     Not(&'static Self),
 }
 
+impl SecurityExpr {
+    /// Returns `true` when this expression requires an authenticated caller or authorization check
+    /// (everything except `AllowAll`).
+    pub const fn requires_auth(&self) -> bool {
+        !matches!(self, Self::AllowAll)
+    }
+}
+
 impl fmt::Display for SecurityExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -282,6 +282,7 @@ fn generate_metadata_const(
     let base_path = validated.base_path;
     let jsonld_types = &parsed.jsonld_types;
     let description = option_str_tokens(parsed.description.as_deref());
+    let tag = option_str_tokens(parsed.tag.as_deref());
     let items_per_page = parsed.pagination.items_per_page;
     let max_items_per_page = parsed.pagination.max_items_per_page;
     let client_items_per_page = parsed.pagination.client_items_per_page;
@@ -327,6 +328,7 @@ fn generate_metadata_const(
             base_path: #base_path,
             jsonld_types: &[#(#jsonld_types),*],
             description: #description,
+            tag: #tag,
             properties: &[#(#property_entries),*],
             operations: &[#(#operation_entries),*],
             pagination: #core::PaginationConfig {
@@ -379,6 +381,8 @@ fn generate_property_metadata(
     };
 
     let security_tok = option_security_tokens(field.security.as_ref(), core);
+    let description_tok = option_str_tokens(field.description.as_deref());
+    let example_tok = option_str_tokens(field.example.as_deref());
 
     quote! {
         #core::PropertyMetadata {
@@ -397,6 +401,8 @@ fn generate_property_metadata(
             read_groups: &[#(#read_groups),*],
             write_groups: &[#(#write_groups),*],
             security: #security_tok,
+            description: #description_tok,
+            example: #example_tok,
         }
     }
 }
@@ -509,12 +515,20 @@ fn generate_operation_metadata(
     let provider_type_tok = option_str_tokens(provider_type.as_deref());
     let processor_type_tok = option_str_tokens(processor_type.as_deref());
     let summary_tok = option_str_tokens(op.summary.as_deref());
+    let description_tok = option_str_tokens(op.description.as_deref());
+    let tag_tok = option_str_tokens(op.tag.as_deref());
 
     let val_groups: Vec<&str> = if op.validation_groups.is_empty() {
         vec!["Default"]
     } else {
         op.validation_groups.iter().map(String::as_str).collect()
     };
+    let norm_groups: Vec<&str> = op.normalization_groups.iter().map(String::as_str).collect();
+    let denorm_groups: Vec<&str> = op
+        .denormalization_groups
+        .iter()
+        .map(String::as_str)
+        .collect();
 
     let uri_var_entries: Vec<TokenStream> = op
         .uri_variables
@@ -544,6 +558,7 @@ fn generate_operation_metadata(
     let security_tok = option_security_tokens(op.security.as_ref(), core);
     let post_denorm_tok = option_security_tokens(op.security_post_denormalize.as_ref(), core);
     let security_msg_tok = option_str_tokens(op.security_message.as_deref());
+    let has_security_fn = op.security_fn.is_some() || op.security_post_denormalize_fn.is_some();
     let messenger = op.messenger;
     let cache_tok = option_cache_tokens(op.cache_headers.as_ref(), core);
 
@@ -557,15 +572,20 @@ fn generate_operation_metadata(
             provider_type: #provider_type_tok,
             processor_type: #processor_type_tok,
             summary: #summary_tok,
+            description: #description_tok,
+            tag: #tag_tok,
             deprecated: #deprecated,
             deprecation_reason: #deprecation_reason_tok,
             sunset: #sunset_tok,
             validation_groups: &[#(#val_groups),*],
+            normalization_groups: &[#(#norm_groups),*],
+            denormalization_groups: &[#(#denorm_groups),*],
             uri_variables: &[#(#uri_var_entries),*],
             is_subresource: #is_subresource,
             security: #security_tok,
             security_post_denormalize: #post_denorm_tok,
             security_message: #security_msg_tok,
+            has_security_fn: #has_security_fn,
             messenger: #messenger,
             cache_headers: #cache_tok,
         }
@@ -650,6 +670,59 @@ fn generate_resolve_operations(parsed: &ParsedResource) -> TokenStream {
         .map(|(idx, op)| generate_resolve_step(parsed, idx, op))
         .collect();
 
+    let dto_schema_entries: Vec<TokenStream> = parsed
+        .operations
+        .iter()
+        .enumerate()
+        .filter(|(_, op)| op.input.is_some() || op.output.is_some())
+        .map(|(idx, op)| {
+            let op_name = operation_name(parsed, op, idx);
+            let has_custom_input = op.input.is_some();
+            let has_custom_output = op.output.is_some();
+            let input_expr = op.input.as_ref().map_or_else(
+                || quote!(::core::option::Option::None),
+                |in_ty| {
+                    let i = &in_ty.ty;
+                    quote! {{
+                        #[allow(unused_imports, clippy::needless_borrow)]
+                        use #core::__private::{DtoProbe, FallbackApiDtoSchema as _, HasApiDtoSchema as _};
+                        (&DtoProbe::<#i>::new()).dto_schema()
+                    }}
+                },
+            );
+            let output_expr = op.output.as_ref().map_or_else(
+                || quote!(::core::option::Option::None),
+                |out_ty| {
+                    let o = &out_ty.ty;
+                    quote! {{
+                        #[allow(unused_imports, clippy::needless_borrow)]
+                        use #core::__private::{DtoProbe, FallbackApiDtoSchema as _, HasApiDtoSchema as _};
+                        (&DtoProbe::<#o>::new()).dto_schema()
+                    }}
+                },
+            );
+            quote! {
+                #core::OperationDtoSchemas {
+                    operation_name: #op_name,
+                    input: #input_expr,
+                    output: #output_expr,
+                    has_custom_input: #has_custom_input,
+                    has_custom_output: #has_custom_output,
+                }
+            }
+        })
+        .collect();
+
+    let dto_schemas_method = if dto_schema_entries.is_empty() {
+        quote!()
+    } else {
+        quote! {
+            fn dto_schemas() -> ::std::vec::Vec<#core::OperationDtoSchemas> {
+                ::std::vec![#(#dto_schema_entries),*]
+            }
+        }
+    };
+
     quote! {
         impl #core::ResolveOperations for #struct_ident {
             fn resolve_operations(
@@ -670,6 +743,8 @@ fn generate_resolve_operations(parsed: &ParsedResource) -> TokenStream {
                     ::core::result::Result::Err(errors)
                 }
             }
+
+            #dto_schemas_method
         }
     }
 }
@@ -771,29 +846,55 @@ fn resolve_typed_processor_expr(op: &ParsedOperation, core: &Path) -> TokenStrea
         (Some(in_ty), Some(out_ty)) => {
             let i = &in_ty.ty;
             let o = &out_ty.ty;
-            quote! {
-                registry.resolve_typed_io_processor::<Self, #i, #o, #pr>(
+            quote! {{
+                #[allow(unused_imports, clippy::needless_borrow)]
+                use #core::__private::{DtoProbe, FallbackApiDtoValidator as _, HasApiDtoValidator as _};
+                let validator = (&DtoProbe::<#i>::new()).dto_validator();
+                registry.resolve_typed_io_processor_with_validator::<Self, #i, #o, #pr>(
                     <Self as #core::ApiResource>::METADATA.short_name,
                     op_meta,
+                    validator,
                 )
-            }
+            }}
         }
         (Some(in_ty), None) => {
             let i = &in_ty.ty;
-            quote! {
-                registry.resolve_typed_input_processor::<Self, #i, #pr>(
+            quote! {{
+                #[allow(unused_imports, clippy::needless_borrow)]
+                use #core::__private::{DtoProbe, FallbackApiDtoValidator as _, HasApiDtoValidator as _};
+                let validator = (&DtoProbe::<#i>::new()).dto_validator();
+                registry.resolve_typed_input_processor_with_validator::<Self, #i, #pr>(
                     <Self as #core::ApiResource>::METADATA.short_name,
                     op_meta,
+                    validator,
                 )
-            }
+            }}
         }
         (None, Some(out_ty)) => {
             let o = &out_ty.ty;
-            quote! {
-                registry.resolve_typed_output_processor::<Self, #o, #pr>(
-                    <Self as #core::ApiResource>::METADATA.short_name,
-                    op_meta,
-                )
+            let no_body_method = op.kind == OpKind::Custom
+                && matches!(
+                    op.custom_method
+                        .as_ref()
+                        .map_or("GET", |(m, _)| m.as_str())
+                        .to_ascii_uppercase()
+                        .as_str(),
+                    "GET" | "DELETE"
+                );
+            if no_body_method {
+                quote! {
+                    registry.resolve_typed_io_processor::<Self, (), #o, #pr>(
+                        <Self as #core::ApiResource>::METADATA.short_name,
+                        op_meta,
+                    )
+                }
+            } else {
+                quote! {
+                    registry.resolve_typed_output_processor::<Self, #o, #pr>(
+                        <Self as #core::ApiResource>::METADATA.short_name,
+                        op_meta,
+                    )
+                }
             }
         }
         (None, None) => {
@@ -1006,7 +1107,11 @@ fn generate_resolve_item_write_step(
     }
 }
 
-fn infer_property_type(ty: &Type, relation: &DetectedRelation, core: &Path) -> TokenStream {
+pub(crate) fn infer_property_type(
+    ty: &Type,
+    relation: &DetectedRelation,
+    core: &Path,
+) -> TokenStream {
     match relation {
         DetectedRelation::Iri { .. } => return quote!(#core::PropertyType::Iri),
         DetectedRelation::Embedded { .. } => return quote!(#core::PropertyType::Object),
@@ -1034,7 +1139,7 @@ fn infer_property_type(ty: &Type, relation: &DetectedRelation, core: &Path) -> T
     }
 }
 
-fn option_str_tokens(value: Option<&str>) -> TokenStream {
+pub(crate) fn option_str_tokens(value: Option<&str>) -> TokenStream {
     if let Some(text) = value {
         quote!(::core::option::Option::Some(#text))
     } else {

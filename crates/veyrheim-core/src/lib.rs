@@ -62,16 +62,16 @@ pub use manifest::{
     PropertyManifest, ResourceManifest, RouteKind, RouteManifest, SecurityManifest,
 };
 pub use metadata::{
-    CacheHeadersConfig, FilterKind, FilterMetadata, HttpMethod, OperationKind, OperationMetadata,
-    PaginationConfig, PropertyMetadata, PropertyType, RelationKind, ResourceMetadata,
-    UriVariableMetadata,
+    ApiDto, CacheHeadersConfig, DtoSchemaMetadata, FilterKind, FilterMetadata, HttpMethod,
+    OperationDtoSchemas, OperationKind, OperationMetadata, PaginationConfig, PropertyMetadata,
+    PropertyType, RelationKind, ResourceMetadata, SchemaFieldMetadata, UriVariableMetadata,
 };
 pub use pagination::{Page, PageMode, PaginationInput};
 pub use patch::PatchField;
 pub use registry::{
-    BindingRole, ErasedTypedProcessor, MissingBinding, OperationGuards, ResolveOperations,
-    ResolvedOperation, ResolvedResourceOperations, StateRegistry, TypedInputAdapter,
-    TypedIoAdapter, TypedOutputAdapter, TypedResult,
+    BindingRole, DtoValidator, ErasedTypedProcessor, MissingBinding, OperationGuards,
+    ResolveOperations, ResolvedOperation, ResolvedResourceOperations, StateRegistry,
+    TypedInputAdapter, TypedIoAdapter, TypedOutputAdapter, TypedResult,
 };
 #[cfg(feature = "auto-discovery")]
 pub use registry::{DiscoveredResourceMeta, discovered_resource_metadata};
@@ -89,17 +89,78 @@ pub use state::{
 };
 pub use uuid::Uuid;
 pub use validation::{
-    ValidateResource, ValidationContext, report_to_violations, validate_with_garde_context,
-    validate_with_garde_unit, when_group,
+    ValidateResource, ValidationContext, report_to_violations, validate_dto_with_garde_unit,
+    validate_with_garde_context, validate_with_garde_unit, when_group,
 };
 
-/// Internal re-exports consumed by code generated from `#[derive(ApiResource)]`.
+/// Internal re-exports consumed by code generated from `#[derive(ApiResource)]` and
+/// `#[derive(ApiDto)]`.
 #[doc(hidden)]
 pub mod __private {
+    use std::marker::PhantomData;
+
     #[cfg(feature = "auto-discovery")]
     pub use inventory;
     pub use serde;
     pub use serde_json;
+
+    use crate::{ApiDto, DtoSchemaMetadata, DtoValidator};
+
+    /// Zero-sized probe type for compile-time autoref detection of [`ApiDto`] implementations.
+    pub struct DtoProbe<T>(pub PhantomData<T>);
+
+    impl<T> DtoProbe<T> {
+        /// Creates a new [`DtoProbe`] for type `T`.
+        pub const fn new() -> Self {
+            Self(PhantomData)
+        }
+    }
+
+    impl<T> Default for DtoProbe<T> {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    /// Autoref helper returning `Some(T::SCHEMA)` when `T: ApiDto`.
+    pub trait HasApiDtoSchema {
+        fn dto_schema(&self) -> Option<&'static DtoSchemaMetadata>;
+    }
+
+    impl<T: ApiDto> HasApiDtoSchema for DtoProbe<T> {
+        fn dto_schema(&self) -> Option<&'static DtoSchemaMetadata> {
+            Some(T::SCHEMA)
+        }
+    }
+
+    /// Fallback autoref helper returning `None` when `T` does not derive `ApiDto`.
+    pub trait FallbackApiDtoSchema {
+        fn dto_schema(&self) -> Option<&'static DtoSchemaMetadata> {
+            None
+        }
+    }
+
+    impl<T> FallbackApiDtoSchema for &DtoProbe<T> {}
+
+    /// Autoref helper returning `Some(T::validate_dto)` when `T: ApiDto`.
+    pub trait HasApiDtoValidator<T> {
+        fn dto_validator(&self) -> Option<DtoValidator<T>>;
+    }
+
+    impl<T: ApiDto> HasApiDtoValidator<T> for DtoProbe<T> {
+        fn dto_validator(&self) -> Option<DtoValidator<T>> {
+            Some(<T as ApiDto>::validate_dto)
+        }
+    }
+
+    /// Fallback autoref helper returning `None` when `T` does not derive `ApiDto`.
+    pub trait FallbackApiDtoValidator<T> {
+        fn dto_validator(&self) -> Option<DtoValidator<T>> {
+            None
+        }
+    }
+
+    impl<T> FallbackApiDtoValidator<T> for &DtoProbe<T> {}
 }
 
 /// The crate version string from `Cargo.toml`.
@@ -110,3 +171,35 @@ pub mod __private {
 /// assert!(!veyrheim_core::VERSION.is_empty());
 /// ```
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+mod dto_probe_tests {
+    use crate::__private::{
+        DtoProbe, FallbackApiDtoSchema as _, FallbackApiDtoValidator as _, HasApiDtoSchema as _,
+        HasApiDtoValidator as _,
+    };
+    use crate::{ApiDto, DtoSchemaMetadata};
+
+    struct WithDto;
+    impl ApiDto for WithDto {
+        const SCHEMA: &'static DtoSchemaMetadata = &DtoSchemaMetadata {
+            name: "WithDto",
+            description: None,
+            fields: &[],
+        };
+    }
+
+    struct PlainStruct;
+
+    #[test]
+    #[allow(clippy::needless_borrow)]
+    fn dto_probe_distinguishes_api_dto_from_plain_types() {
+        assert_eq!(
+            (&DtoProbe::<WithDto>::new()).dto_schema().map(|s| s.name),
+            Some("WithDto")
+        );
+        assert!((&DtoProbe::<WithDto>::new()).dto_validator().is_some());
+        assert!((&DtoProbe::<PlainStruct>::new()).dto_schema().is_none());
+        assert!((&DtoProbe::<PlainStruct>::new()).dto_validator().is_none());
+    }
+}

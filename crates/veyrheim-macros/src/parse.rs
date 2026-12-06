@@ -73,6 +73,8 @@ pub struct ParsedOperation {
     pub input: Option<SpannedType>,
     pub output: Option<SpannedType>,
     pub summary: Option<String>,
+    pub description: Option<String>,
+    pub tag: Option<String>,
     pub status_code: Option<(u16, Span)>,
     pub deprecated: bool,
     pub deprecation_reason: Option<String>,
@@ -242,6 +244,8 @@ pub struct ParsedField {
     pub write_groups: Vec<String>,
     pub max_depth: Option<usize>,
     pub security: Option<ParsedSecurityExpr>,
+    pub description: Option<String>,
+    pub example: Option<String>,
 }
 
 impl ParsedField {
@@ -296,6 +300,7 @@ pub struct ParsedResource {
     pub base_path: Option<(String, Span)>,
     pub jsonld_types: Vec<String>,
     pub description: Option<String>,
+    pub tag: Option<String>,
     pub pagination: ParsedPagination,
     pub default_order: Vec<(String, ParsedSortDir, Span)>,
     pub name_converter: NameConverter,
@@ -369,6 +374,9 @@ pub fn parse_resource(input: &DeriveInput) -> syn::Result<ParsedResource> {
 
     let uses_default_facade = state.core_crate.is_none();
     apply_resource_defaults(&mut state);
+    let description = state
+        .description
+        .or_else(|| extract_doc_comment(&input.attrs));
 
     Ok(ParsedResource {
         struct_ident: input.ident.clone(),
@@ -380,7 +388,8 @@ pub fn parse_resource(input: &DeriveInput) -> syn::Result<ParsedResource> {
         short_name: state.short_name.unwrap_or_else(|| input.ident.to_string()),
         base_path: state.base_path,
         jsonld_types: state.jsonld_types,
-        description: state.description,
+        description,
+        tag: state.tag,
         pagination: state.pagination,
         default_order: state.default_order,
         name_converter: state.name_converter,
@@ -456,6 +465,7 @@ struct StructAttrState {
     base_path: Option<(String, Span)>,
     jsonld_types: Vec<String>,
     description: Option<String>,
+    tag: Option<String>,
     pagination: ParsedPagination,
     default_order: Vec<(String, ParsedSortDir, Span)>,
     name_converter: NameConverter,
@@ -526,7 +536,7 @@ fn parse_struct_api_attr(attr: &syn::Attribute, state: &mut StructAttrState) -> 
             }),
             other => Err(meta.error(format!(
                 "unknown `#[api(...)]` resource attribute `{other}`; expected one of: \
-                 `short_name`, `path`, `types`, `description`, `provider`, `processor`, \
+                 `short_name`, `path`, `types`, `description`, `tag`, `provider`, `processor`, \
                  `security`, `security_message`, `cache`, `pagination`, `order`, \
                  `name_converter`, `property_filter`, `max_depth`, `validate`, `related_filter`, \
                  `custom_filter`, `operations`, `crate`"
@@ -547,6 +557,7 @@ fn parse_struct_core_meta(
             state.base_path = Some((lit.value(), lit.span()));
         }
         "description" => state.description = Some(meta.value()?.parse::<LitStr>()?.value()),
+        "tag" => state.tag = Some(meta.value()?.parse::<LitStr>()?.value()),
         "types" => state.jsonld_types.extend(parse_string_array(meta)?),
         "crate" => {
             let value = meta.value()?;
@@ -858,6 +869,8 @@ fn parse_operation(op_meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<Pars
         input: None,
         output: None,
         summary: None,
+        description: None,
+        tag: None,
         status_code: None,
         deprecated: false,
         deprecation_reason: None,
@@ -968,6 +981,8 @@ fn parse_operation_security_and_meta(
 ) -> syn::Result<bool> {
     match key {
         "summary" => op.summary = Some(arg.value()?.parse::<LitStr>()?.value()),
+        "description" => op.description = Some(arg.value()?.parse::<LitStr>()?.value()),
+        "tag" => op.tag = Some(arg.value()?.parse::<LitStr>()?.value()),
         "status" => {
             let lit: LitInt = arg.value()?.parse()?;
             op.status_code = Some((lit.base10_parse()?, lit.span()));
@@ -1049,6 +1064,9 @@ fn parse_field(field: &syn::Field) -> syn::Result<ParsedField> {
     let option_inner = extract_option_inner(&field.ty);
     let inner_ref = option_inner.as_ref().unwrap_or(&field.ty);
     let relation = detect_relation(inner_ref);
+    let description = state
+        .description
+        .or_else(|| extract_doc_comment(&field.attrs));
 
     Ok(ParsedField {
         ident,
@@ -1068,6 +1086,8 @@ fn parse_field(field: &syn::Field) -> syn::Result<ParsedField> {
         write_groups: state.write_groups,
         max_depth: state.max_depth,
         security: state.security,
+        description,
+        example: state.example,
     })
 }
 
@@ -1087,6 +1107,8 @@ struct FieldAttrState {
     write_groups: Vec<String>,
     max_depth: Option<usize>,
     security: Option<ParsedSecurityExpr>,
+    description: Option<String>,
+    example: Option<String>,
 }
 
 fn parse_field_api_attr(attr: &syn::Attribute, state: &mut FieldAttrState) -> syn::Result<()> {
@@ -1133,6 +1155,14 @@ fn parse_field_api_attr(attr: &syn::Attribute, state: &mut FieldAttrState) -> sy
                 state.security = Some(parse_security_expr(&lit.value(), lit.span())?);
                 Ok(())
             }
+            "description" => {
+                state.description = Some(meta.value()?.parse::<LitStr>()?.value());
+                Ok(())
+            }
+            "example" => {
+                state.example = Some(meta.value()?.parse::<LitStr>()?.value());
+                Ok(())
+            }
             "groups" => parse_field_groups(&meta, &mut state.read_groups, &mut state.write_groups),
             "filter" => {
                 let parsed = parse_field_filter(&meta)?;
@@ -1142,7 +1172,7 @@ fn parse_field_api_attr(attr: &syn::Attribute, state: &mut FieldAttrState) -> sy
             other => Err(meta.error(format!(
                 "unknown field attribute `#[api({other})]`; expected one of: \
                  `read`, `write`, `identifier`, `iri`, `required`, `nullable`, \
-                 `sortable`, `filter`, `groups`, `max_depth`, `security`"
+                 `sortable`, `filter`, `groups`, `max_depth`, `security`, `description`, `example`"
             ))),
         }
     })
@@ -1291,7 +1321,7 @@ fn parse_string_array(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<Vec<
     Ok(parsed.into_iter().map(|lit| lit.value()).collect())
 }
 
-fn parse_optional_bool(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<bool> {
+pub(crate) fn parse_optional_bool(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<bool> {
     if meta.input.peek(Token![=]) {
         Ok(meta.value()?.parse::<LitBool>()?.value())
     } else {
@@ -1299,12 +1329,36 @@ fn parse_optional_bool(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<boo
     }
 }
 
+/// Extracts and joins Rust `///` doc comments (`#[doc = "..."]`) into a single trimmed string.
+pub(crate) fn extract_doc_comment(attrs: &[syn::Attribute]) -> Option<String> {
+    let mut lines = Vec::new();
+    for attr in attrs {
+        if !attr.path().is_ident("doc") {
+            continue;
+        }
+        if let syn::Meta::NameValue(nv) = &attr.meta
+            && let syn::Expr::Lit(expr_lit) = &nv.value
+            && let syn::Lit::Str(lit_str) = &expr_lit.lit
+        {
+            let raw = lit_str.value();
+            let trimmed = raw.strip_prefix(' ').unwrap_or(&raw).trim_end();
+            lines.push(trimmed.to_owned());
+        }
+    }
+    let joined = lines.join("\n").trim().to_owned();
+    if joined.is_empty() {
+        None
+    } else {
+        Some(joined)
+    }
+}
+
 /// If `ty` is `Option<T>`, returns `T`.
-fn extract_option_inner(ty: &Type) -> Option<Type> {
+pub(crate) fn extract_option_inner(ty: &Type) -> Option<Type> {
     extract_single_generic_arg(ty, "Option")
 }
 
-fn detect_relation(ty: &Type) -> DetectedRelation {
+pub(crate) fn detect_relation(ty: &Type) -> DetectedRelation {
     if let Some(inner) = extract_single_generic_arg(ty, "Iri") {
         return DetectedRelation::Iri {
             target_name: type_last_ident(&inner),

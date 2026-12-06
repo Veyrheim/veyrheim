@@ -12,10 +12,11 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::{
-    ApiError, ApiResource, BoxFuture, CollectionProvider, ErasedCollectionProvider,
-    ErasedItemProvider, ErasedProcessor, ErasedSubresourceCollectionProvider, ItemProvider,
-    OperationMetadata, Principal, ProcessContext, Processor, ResourceMetadata,
-    SubresourceCollectionAdapter, TypedSecurityGuard, UriVariables, ValidationContext,
+    ApiError, ApiResource, BoxFuture, CollectionProvider, ConstraintViolation,
+    ErasedCollectionProvider, ErasedItemProvider, ErasedProcessor,
+    ErasedSubresourceCollectionProvider, ItemProvider, OperationDtoSchemas, OperationMetadata,
+    Principal, ProcessContext, Processor, ResourceMetadata, SubresourceCollectionAdapter,
+    TypedSecurityGuard, UriVariables, ValidationContext,
 };
 
 /// Role of a state handler referenced by an operation.
@@ -149,9 +150,13 @@ pub trait ErasedTypedProcessor<R: ApiResource>: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<Option<TypedResult<R>>, ApiError>>;
 }
 
+/// Function pointer validating a deserialized custom `Input` DTO before processing.
+pub type DtoValidator<Input> = fn(&Input) -> Result<(), Vec<ConstraintViolation>>;
+
 /// Adapter for operations declaring custom `input = Input` with standard output `R`.
 pub struct TypedInputAdapter<R, Input, Pr> {
     processor: Arc<Pr>,
+    validator: Option<DtoValidator<Input>>,
     _marker: PhantomData<fn(Input) -> R>,
 }
 
@@ -160,8 +165,16 @@ impl<R, Input, Pr> TypedInputAdapter<R, Input, Pr> {
     pub const fn new(processor: Arc<Pr>) -> Self {
         Self {
             processor,
+            validator: None,
             _marker: PhantomData,
         }
+    }
+
+    /// Attaches an optional DTO validation function executed after deserialization.
+    #[must_use]
+    pub const fn with_validator(mut self, validator: Option<DtoValidator<Input>>) -> Self {
+        self.validator = validator;
+        self
     }
 }
 
@@ -181,6 +194,9 @@ where
     ) -> BoxFuture<'a, Result<Option<TypedResult<R>>, ApiError>> {
         Box::pin(async move {
             let input: Input = deserialize_typed_input(body)?;
+            if let Some(validate) = self.validator {
+                validate(&input).map_err(ApiError::validation)?;
+            }
             let ctx = ProcessContext::<R, R::UriVariables>::new(
                 uri_variables,
                 previous_data,
@@ -196,6 +212,7 @@ where
 /// Adapter for operations declaring custom `input = Input` AND custom `output = Output`.
 pub struct TypedIoAdapter<R, Input, Output, Pr> {
     processor: Arc<Pr>,
+    validator: Option<DtoValidator<Input>>,
     _marker: PhantomData<fn(Input) -> (R, Output)>,
 }
 
@@ -204,8 +221,16 @@ impl<R, Input, Output, Pr> TypedIoAdapter<R, Input, Output, Pr> {
     pub const fn new(processor: Arc<Pr>) -> Self {
         Self {
             processor,
+            validator: None,
             _marker: PhantomData,
         }
+    }
+
+    /// Attaches an optional DTO validation function executed after deserialization.
+    #[must_use]
+    pub const fn with_validator(mut self, validator: Option<DtoValidator<Input>>) -> Self {
+        self.validator = validator;
+        self
     }
 }
 
@@ -226,6 +251,9 @@ where
     ) -> BoxFuture<'a, Result<Option<TypedResult<R>>, ApiError>> {
         Box::pin(async move {
             let input: Input = deserialize_typed_input(body)?;
+            if let Some(validate) = self.validator {
+                validate(&input).map_err(ApiError::validation)?;
+            }
             let ctx = ProcessContext::<R, R::UriVariables>::new(
                 uri_variables,
                 previous_data,
@@ -645,6 +673,32 @@ impl StateRegistry {
         Ok(Arc::new(TypedInputAdapter::<R, Input, Pr>::new(arc)))
     }
 
+    /// Resolves a processor expecting custom `Input` DTO and returning resource `R`, optionally
+    /// validating `Input` after deserialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MissingBinding`] if `Pr` cannot be resolved.
+    pub fn resolve_typed_input_processor_with_validator<R, Input, Pr>(
+        &self,
+        resource_name: &'static str,
+        operation: &'static OperationMetadata,
+        validator: Option<DtoValidator<Input>>,
+    ) -> Result<Arc<dyn ErasedTypedProcessor<R>>, MissingBinding>
+    where
+        R: ApiResource,
+        Input: DeserializeOwned + Send + 'static,
+        Pr: Processor<R, Input, R, R::UriVariables>,
+    {
+        let arc = self.resolve_processor_concrete::<R, Input, R, R::UriVariables, Pr>(
+            resource_name,
+            operation,
+        )?;
+        Ok(Arc::new(
+            TypedInputAdapter::<R, Input, Pr>::new(arc).with_validator(validator),
+        ))
+    }
+
     /// Resolves a processor expecting custom `Input` DTO and returning custom `Output` DTO.
     ///
     /// # Errors
@@ -661,11 +715,38 @@ impl StateRegistry {
         Output: Serialize + Send + 'static,
         Pr: Processor<R, Input, Output, R::UriVariables>,
     {
+        self.resolve_typed_io_processor_with_validator::<R, Input, Output, Pr>(
+            resource_name,
+            operation,
+            None,
+        )
+    }
+
+    /// Resolves a processor expecting custom `Input` DTO and returning custom `Output` DTO,
+    /// optionally validating `Input` after deserialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MissingBinding`] if `Pr` cannot be resolved.
+    pub fn resolve_typed_io_processor_with_validator<R, Input, Output, Pr>(
+        &self,
+        resource_name: &'static str,
+        operation: &'static OperationMetadata,
+        validator: Option<DtoValidator<Input>>,
+    ) -> Result<Arc<dyn ErasedTypedProcessor<R>>, MissingBinding>
+    where
+        R: ApiResource,
+        Input: DeserializeOwned + Send + 'static,
+        Output: Serialize + Send + 'static,
+        Pr: Processor<R, Input, Output, R::UriVariables>,
+    {
         let arc = self.resolve_processor_concrete::<R, Input, Output, R::UriVariables, Pr>(
             resource_name,
             operation,
         )?;
-        Ok(Arc::new(TypedIoAdapter::<R, Input, Output, Pr>::new(arc)))
+        Ok(Arc::new(
+            TypedIoAdapter::<R, Input, Output, Pr>::new(arc).with_validator(validator),
+        ))
     }
 
     /// Resolves a processor accepting standard resource `R` and returning custom `Output` DTO.
@@ -808,6 +889,12 @@ pub trait ResolveOperations: ApiResource {
     fn resolve_operations(
         registry: &StateRegistry,
     ) -> Result<ResolvedResourceOperations<Self>, Vec<MissingBinding>>;
+
+    /// Returns compile-time [`OperationDtoSchemas`] bindings for any operations declaring custom
+    /// `input` or `output` DTO types.
+    fn dto_schemas() -> Vec<OperationDtoSchemas> {
+        Vec::new()
+    }
 }
 
 /// Static metadata entry submitted to `inventory` when the `auto-discovery` feature is enabled.

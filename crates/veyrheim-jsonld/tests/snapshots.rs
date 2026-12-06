@@ -49,6 +49,7 @@ impl ApiResource for SampleAuthor {
         base_path: "/authors",
         jsonld_types: &["https://schema.org/Person"],
         description: None,
+        tag: None,
         properties: &[],
         operations: &[],
         pagination: PaginationConfig::DEFAULT,
@@ -128,6 +129,7 @@ impl ApiResource for SampleBook {
         base_path: "/books",
         jsonld_types: &["https://schema.org/Book"],
         description: Some("A book resource"),
+        tag: None,
         properties: &[
             PropertyMetadata {
                 name: "id",
@@ -145,6 +147,8 @@ impl ApiResource for SampleBook {
                 read_groups: &[],
                 write_groups: &[],
                 security: None,
+                description: None,
+                example: None,
             },
             PropertyMetadata {
                 name: "title",
@@ -162,6 +166,8 @@ impl ApiResource for SampleBook {
                 read_groups: &[],
                 write_groups: &[],
                 security: None,
+                description: None,
+                example: None,
             },
             PropertyMetadata {
                 name: "price_cents",
@@ -179,6 +185,8 @@ impl ApiResource for SampleBook {
                 read_groups: &[],
                 write_groups: &[],
                 security: None,
+                description: None,
+                example: None,
             },
         ],
         operations: &[],

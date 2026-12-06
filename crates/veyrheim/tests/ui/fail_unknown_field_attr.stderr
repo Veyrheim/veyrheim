@@ -1,4 +1,4 @@
-error: unknown field attribute `#[api(column)]`; expected one of: `read`, `write`, `identifier`, `iri`, `required`, `nullable`, `sortable`, `filter`, `groups`, `max_depth`, `security`
+error: unknown field attribute `#[api(column)]`; expected one of: `read`, `write`, `identifier`, `iri`, `required`, `nullable`, `sortable`, `filter`, `groups`, `max_depth`, `security`, `description`, `example`
  --> tests/ui/fail_unknown_field_attr.rs:9:29
   |
 9 |     #[api(read, identifier, column = "book_id")]

@@ -313,6 +313,7 @@ mod tests {
             base_path: "/authors",
             jsonld_types: &["https://schema.org/Person"],
             description: None,
+            tag: None,
             properties: &[],
             operations: &[],
             pagination: PaginationConfig::DEFAULT,

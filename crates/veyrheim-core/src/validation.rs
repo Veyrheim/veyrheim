@@ -1,6 +1,6 @@
 //! Post-denormalization validation trait, validation groups, and `garde` integration (ADR 0003).
 
-use crate::{ConstraintViolation, ResourceMetadata};
+use crate::{ConstraintViolation, DtoSchemaMetadata, ResourceMetadata};
 
 /// Lifetime-free validation context passed into [`ValidateResource`] and `garde` validators
 /// (`#[garde(context(ValidationContext))]`).
@@ -135,6 +135,39 @@ where
     resource
         .validate_with(ctx)
         .map_err(|report| report_to_violations(&report, metadata))
+}
+
+/// Helper invoked by `#[derive(ApiDto)]` for custom input DTOs deriving `garde::Validate` with
+/// default `Context = ()`.
+///
+/// # Errors
+///
+/// Returns converted [`ConstraintViolation`]s when `garde::Validate::validate` fails.
+pub fn validate_dto_with_garde_unit<T>(
+    dto: &T,
+    schema: &DtoSchemaMetadata,
+) -> Result<(), Vec<ConstraintViolation>>
+where
+    T: garde::Validate<Context = ()>,
+{
+    dto.validate().map_err(|report| {
+        report
+            .iter()
+            .map(|(path, error)| {
+                let raw_path = path.to_string();
+                let mapped_path = if let Some((head, rest)) = raw_path.split_once('.') {
+                    format!("{}.{rest}", schema.serialized_name_for(head))
+                } else if let Some((head, rest)) = raw_path.split_once('[') {
+                    format!("{}[{rest}", schema.serialized_name_for(head))
+                } else if raw_path.is_empty() {
+                    String::new()
+                } else {
+                    schema.serialized_name_for(&raw_path).to_owned()
+                };
+                ConstraintViolation::new(mapped_path, error.message().to_owned())
+            })
+            .collect()
+    })
 }
 
 /// Composable `garde` custom validator helper that runs `rule` only when `group` is active in

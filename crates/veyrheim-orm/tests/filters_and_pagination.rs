@@ -93,6 +93,7 @@ const PRODUCT_METADATA: ResourceMetadata = ResourceMetadata {
     base_path: "/products",
     jsonld_types: &["Product"],
     description: None,
+    tag: None,
     properties: &[],
     operations: &[],
     pagination: PaginationConfig::DEFAULT,
