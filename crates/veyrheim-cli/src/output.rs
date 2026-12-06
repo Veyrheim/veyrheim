@@ -129,10 +129,10 @@ impl Table {
         }
 
         let mut table = ComfyTable::new();
-        table
-            .load_style(UTF8_FULL_ROUNDED)
-            .set_content_arrangement(ContentArrangement::Dynamic)
-            .enforce_styling();
+        table.load_style(UTF8_FULL_ROUNDED).enforce_styling();
+        if table.width().is_some_and(|width| width > 0) {
+            table.set_content_arrangement(ContentArrangement::Dynamic);
+        }
 
         if !self.headers.is_empty() {
             let header_cells: Vec<Cell> = self
@@ -258,13 +258,6 @@ impl KeyValueSection {
 }
 
 /// Renders categorized command groups with flush-left headings and vertically aligned descriptions
-/// (plain text).
-#[must_use]
-pub fn render_command_groups(groups: &[(&str, &[(&str, &str)])]) -> String {
-    render_command_groups_styled(groups, Theme::plain())
-}
-
-/// Renders categorized command groups with flush-left headings and vertically aligned descriptions
 /// styled with `theme`.
 #[must_use]
 pub fn render_command_groups_styled(groups: &[(&str, &[(&str, &str)])], theme: Theme) -> String {
@@ -306,24 +299,7 @@ pub fn render_command_groups_styled(groups: &[(&str, &[(&str, &str)])], theme: T
     out
 }
 
-/// Renders a Symfony Console-style grouped command list.
-#[must_use]
-pub fn render_grouped_list(
-    title: &str,
-    version: &str,
-    groups: &[(&str, &[(&str, &str)])],
-) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "{title} {version}");
-    out.push('\n');
-    let _ = writeln!(out, "Usage: veyrheim [OPTIONS] <command>");
-    out.push('\n');
-    out.push_str(&render_command_groups(groups));
-    out
-}
-
-/// Renders a Symfony Console-style grouped command list with Veyrheim brand styling when
-/// `theme.is_enabled()`, or delegates to [`render_grouped_list`] when color is disabled.
+/// Renders a Symfony Console-style grouped command list styled with `theme`.
 #[must_use]
 pub fn render_grouped_list_styled(
     title: &str,
@@ -331,25 +307,27 @@ pub fn render_grouped_list_styled(
     groups: &[(&str, &[(&str, &str)])],
     theme: Theme,
 ) -> String {
-    if !theme.is_enabled() {
-        return render_grouped_list(title, version, groups);
-    }
-
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "{} {} {}",
-        theme.accent("◆"),
-        theme.heading(title),
-        theme.muted(version)
-    );
-    out.push('\n');
-    let _ = writeln!(
-        out,
-        "{} veyrheim [OPTIONS] {}",
-        theme.heading("Usage:"),
-        theme.path("<command>")
-    );
+    if theme.is_enabled() {
+        let _ = writeln!(
+            out,
+            "{} {} {}",
+            theme.accent("◆"),
+            theme.heading(title),
+            theme.muted(version)
+        );
+        out.push('\n');
+        let _ = writeln!(
+            out,
+            "{} veyrheim [OPTIONS] {}",
+            theme.heading("Usage:"),
+            theme.path("<command>")
+        );
+    } else {
+        let _ = writeln!(out, "{title} {version}");
+        out.push('\n');
+        let _ = writeln!(out, "Usage: veyrheim [OPTIONS] <command>");
+    }
     out.push('\n');
     out.push_str(&render_command_groups_styled(groups, theme));
     out
@@ -429,13 +407,14 @@ mod tests {
 
     #[test]
     fn renders_grouped_command_list() {
-        let rendered = render_grouped_list(
+        let rendered = render_grouped_list_styled(
             "Veyrheim CLI",
             "0.1.0",
             &[
                 ("make", &[("make:resource", "Generate a new API resource")]),
                 ("debug", &[("debug:router", "Display current routes")]),
             ],
+            Theme::plain(),
         );
         assert!(
             rendered.starts_with("Veyrheim CLI 0.1.0\n\nUsage: veyrheim [OPTIONS] <command>\n\n")

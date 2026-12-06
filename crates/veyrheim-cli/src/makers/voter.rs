@@ -4,12 +4,10 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-use crate::makers::{MakerOutput, format_maker_summary, maybe_wire};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, TextPrompt};
-use crate::scaffold_resource::{GeneratedFile, write_generated_files};
-use crate::wiring::WireItem;
+use crate::scaffold_resource::GeneratedFile;
 
 /// Options for `veyrheim make:voter`.
 #[derive(Debug, Clone)]
@@ -182,47 +180,22 @@ impl SecurityVoter for {pascal} {{
     }])
 }
 
-/// Writes the generated voter file to `opts.dir` and optionally wires it into `src/lib.rs`.
-///
-/// # Errors
-///
-/// Returns an error if validation, writing, or wiring fails.
-pub fn create_voter(opts: &MakeVoterOptions) -> Result<MakerOutput> {
-    let pascal = to_pascal_case(&opts.name);
-    let snake = to_snake_case(&pascal);
-    let files = generate_voter_files(opts)?;
-    let written = write_generated_files(&opts.dir, &files, opts.force)?;
-    let wire_report = maybe_wire(
-        &opts.dir,
-        WireItem::Voter {
-            mod_name: snake,
-            struct_name: pascal,
-        },
-        opts.no_wire,
-    )?;
-
-    let mut output = MakerOutput {
-        written,
-        wire_report,
-        summary: String::new(),
-    };
-    output.summary = format_maker_summary(
-        &output,
-        &[format!(
-            "Reference `is_granted('{}')` in `#[api(security = \"...\")]`.",
-            opts.attribute
-        )],
-    );
-    Ok(output)
-}
-
 #[cfg(test)]
 mod tests {
+    use crate::console::Console;
+    use crate::makers::plan_from_generated;
+    use crate::prompt::NonInteractivePrompter;
+    use crate::wiring::WireItem;
+
     use super::*;
 
     #[test]
     fn generates_and_wires_voter() {
-        let dir = std::env::temp_dir().join(format!("veyrheim-voter-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "veyrheim-voter-test-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let lib_rs = dir.join("lib.rs");
@@ -232,18 +205,35 @@ mod tests {
         )
         .unwrap();
 
-        let out = create_voter(&MakeVoterOptions {
+        let opts = MakeVoterOptions {
             name: "BookOwnerVoter".to_owned(),
             resource: Some("Book".to_owned()),
             attribute: "BOOK_EDIT".to_owned(),
             dir: dir.clone(),
             no_wire: false,
             force: false,
-        })
+        };
+        let files = generate_voter_files(&opts).unwrap();
+        let wire_item = WireItem::Voter {
+            mod_name: "book_owner_voter".to_owned(),
+            struct_name: "BookOwnerVoter".to_owned(),
+        };
+        let plan = plan_from_generated(
+            "Create voter `BookOwnerVoter`",
+            &opts.dir,
+            &files,
+            Some((&opts.dir, &wire_item, opts.no_wire)),
+            &[],
+        )
         .unwrap();
 
-        assert_eq!(out.written.len(), 1);
-        assert!(out.wire_report.as_ref().unwrap().modified);
+        let mut prompter = NonInteractivePrompter;
+        let outcome = plan
+            .confirm_and_apply(&mut prompter, &Console::plain(), false, true)
+            .unwrap();
+        assert!(outcome.applied);
+        assert!(dir.join("book_owner_voter.rs").is_file());
+
         let updated = std::fs::read_to_string(&lib_rs).unwrap();
         assert!(updated.contains("pub mod book_owner_voter;"));
         assert!(updated.contains(".voter(book_owner_voter::BookOwnerVoter)"));

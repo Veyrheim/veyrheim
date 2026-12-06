@@ -4,11 +4,10 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, TextPrompt};
-use crate::scaffold_resource::{GeneratedFile, write_generated_files};
+use crate::scaffold_resource::GeneratedFile;
 
 /// Options for `veyrheim make:test`.
 #[derive(Debug, Clone)]
@@ -169,29 +168,6 @@ async fn {snake}_crud_and_hydra_round_trip() {{
         relative_path: PathBuf::from(format!("{snake}_http.rs")),
         contents,
     }])
-}
-
-/// Writes the generated integration test file to `opts.dir`.
-///
-/// # Errors
-///
-/// Returns an error if validation or writing fails.
-pub fn create_test(opts: &MakeTestOptions) -> Result<MakerOutput> {
-    let files = generate_test_files(opts)?;
-    let written = write_generated_files(&opts.dir, &files, opts.force)?;
-    let snake = to_snake_case(&to_pascal_case(&opts.resource));
-    let mut output = MakerOutput {
-        written,
-        wire_report: None,
-        summary: String::new(),
-    };
-    output.summary = format_maker_summary(
-        &output,
-        &[format!(
-            "Run `cargo test --test {snake}_http` to execute the suite."
-        )],
-    );
-    Ok(output)
 }
 
 #[cfg(test)]

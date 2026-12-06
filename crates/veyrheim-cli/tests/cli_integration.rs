@@ -299,9 +299,16 @@ fn bookstore_dir() -> PathBuf {
 }
 
 async fn run_cli(args: &[&str]) -> anyhow::Result<String> {
-    let mut full = Vec::with_capacity(args.len() + 2);
+    let has_color_flag = args
+        .iter()
+        .any(|arg| *arg == "--no-color" || *arg == "--color" || arg.starts_with("--color="));
+    let mut full = Vec::with_capacity(args.len() + 4);
     full.push("veyrheim");
     full.push("--no-interaction");
+    if !has_color_flag {
+        full.push("--color");
+        full.push("never");
+    }
     full.extend_from_slice(args);
     let cli = Cli::try_parse_from(full)?;
     execute(cli).await
@@ -338,7 +345,7 @@ fn cli_command_and_execute_stay_stack_safe() {
 
 #[test]
 fn every_listed_command_parses_in_clap() {
-    let listed = veyrheim_cli::inspect_cmds::run_list();
+    let listed = veyrheim_cli::inspect_cmds::run_list_styled(veyrheim_cli::Theme::plain());
     let cmd = Cli::command();
     let subcommand_names: std::collections::HashSet<&str> =
         cmd.get_subcommands().map(clap::Command::get_name).collect();
@@ -464,6 +471,50 @@ async fn cli_execute_route_list_and_match_against_bookstore() {
     .await
     .expect("debug:state");
     assert!(state.contains("Container") || state.contains("State"));
+
+    let missing_res = run_cli(&[
+        "debug:resource",
+        "DoesNotExist",
+        "--static-only",
+        "--project-dir",
+        bookstore_str,
+    ])
+    .await
+    .expect_err("unknown resource must error");
+    assert!(missing_res.to_string().contains("DoesNotExist"));
+
+    let unmatched = run_cli(&[
+        "route:match",
+        "GET",
+        "/api/does-not-exist",
+        "--static-only",
+        "--project-dir",
+        bookstore_str,
+    ])
+    .await
+    .expect("route:match 404");
+    assert!(unmatched.contains("404") || unmatched.contains("No route"));
+
+    let doctor_tmp = unique_temp_dir("doctor-db");
+    let doctor_db = format!(
+        "sqlite://{}?mode=rwc",
+        doctor_tmp.join("doctor.sqlite").display()
+    );
+    let doctor_json = run_cli(&[
+        "doctor",
+        "--format",
+        "json",
+        "--static-only",
+        "--project-dir",
+        bookstore_str,
+        "--database-url",
+        &doctor_db,
+    ])
+    .await
+    .expect("doctor json");
+    let doctor_val: serde_json::Value = serde_json::from_str(&doctor_json).expect("valid json");
+    assert!(doctor_val.get("checks").is_some());
+    let _ = fs::remove_dir_all(&doctor_tmp);
 }
 
 #[tokio::test]
@@ -897,6 +948,39 @@ async fn color_flags_control_ansi_output_and_json_stays_plain() {
     );
     let parsed: serde_json::Value = serde_json::from_str(&about_json).expect("valid json");
     assert!(parsed.get("veyrheim").is_some());
+
+    let colored_match = run_cli(&[
+        "route:match",
+        "GET",
+        "/api/books/123",
+        "--color",
+        "always",
+        "--static-only",
+        "--project-dir",
+        bookstore_str,
+    ])
+    .await
+    .expect("colored route:match");
+    assert!(colored_match.contains('\x1b'));
+    assert!(strip_ansi(&colored_match).contains("/api/books/{id}"));
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 #[tokio::test]
@@ -998,6 +1082,7 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
         vec![
             "veyrheim".to_owned(),
             "-n".to_owned(),
+            "--no-color".to_owned(),
             "r:l".to_owned(),
             "--static-only".to_owned(),
             "--project-dir".to_owned(),
@@ -1007,7 +1092,7 @@ async fn symfony_abbreviations_rewrite_and_execute_end_to_end() {
         Theme::plain(),
     )
     .expect("rewrite r:l");
-    assert_eq!(route_argv[2], "route:list");
+    assert_eq!(route_argv[3], "route:list");
     let route_cli = Cli::try_parse_from(&route_argv).expect("parse rewritten route:list");
     let route_out = execute(route_cli).await.expect("execute route:list");
     assert!(route_out.contains("/api/books"));
@@ -1551,6 +1636,210 @@ async fn run_live_server_db_e2e_inner(
     assert!(drop_out.contains("Dropped"));
 
     Ok(())
+}
+
+#[allow(clippy::too_many_lines)]
+#[tokio::test]
+async fn cli_execute_inspect_json_exports_cache_purge_and_completions() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let bookstore = bookstore_dir();
+    let bookstore_str = bookstore.to_str().unwrap();
+
+    let routes_json = run_cli(&[
+        "route:list",
+        "--method",
+        "GET",
+        "--resource",
+        "Book",
+        "--format",
+        "json",
+        "--static-only",
+        "--project-dir",
+        bookstore_str,
+    ])
+    .await
+    .expect("route:list json");
+    let routes_val: serde_json::Value = serde_json::from_str(&routes_json).expect("valid json");
+    assert!(routes_val.is_array());
+
+    for cmd in ["debug:resource", "debug:security", "debug:state"] {
+        let out = run_cli(&[
+            cmd,
+            "--format",
+            "json",
+            "--static-only",
+            "--project-dir",
+            bookstore_str,
+        ])
+        .await
+        .unwrap_or_else(|e| panic!("{cmd} json failed: {e}"));
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&out).is_ok(),
+            "{cmd} output should be valid JSON: {out}"
+        );
+    }
+
+    assert!(
+        run_cli(&[
+            "openapi:export",
+            "--static-only",
+            "--project-dir",
+            bookstore_str,
+        ])
+        .await
+        .is_err()
+    );
+    assert!(
+        run_cli(&[
+            "hydra:export",
+            "--static-only",
+            "--project-dir",
+            bookstore_str,
+        ])
+        .await
+        .is_err()
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+
+    let openapi_body = serde_json::json!({
+        "openapi": "3.1.0",
+        "info": { "title": "CLI Mock", "version": "1.0.0" },
+        "paths": {}
+    })
+    .to_string();
+    let hydra_body = serde_json::json!({
+        "@context": "https://www.w3.org/ns/hydra/core",
+        "@type": "ApiDocumentation",
+        "title": "CLI Mock"
+    })
+    .to_string();
+
+    let server = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = [0u8; 2048];
+            let Ok(n) = socket.read(&mut buf).await else {
+                continue;
+            };
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let (status, content_type, body) = if req.starts_with("GET /docs.json ") {
+                ("200 OK", "application/json", openapi_body.as_str())
+            } else if req.starts_with("GET /docs.jsonld ") {
+                ("200 OK", "application/ld+json", hydra_body.as_str())
+            } else if req.starts_with("BAN ") {
+                ("200 OK", "text/plain", "purged")
+            } else {
+                ("404 Not Found", "text/plain", "not found")
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    let openapi_out = run_cli(&[
+        "openapi:export",
+        "--url",
+        &base_url,
+        "--project-dir",
+        bookstore_str,
+    ])
+    .await
+    .expect("openapi:export live");
+    assert!(openapi_out.contains("CLI Mock"));
+
+    let hydra_out = run_cli(&[
+        "hydra:export",
+        "--url",
+        &base_url,
+        "--project-dir",
+        bookstore_str,
+    ])
+    .await
+    .expect("hydra:export live");
+    assert!(hydra_out.contains("ApiDocumentation"));
+
+    let purge_out = run_cli(&["cache:purge", "/api/books/1", "--url", &base_url])
+        .await
+        .expect("cache:purge");
+    assert!(purge_out.contains("200") || purge_out.contains("Purged"));
+
+    server.abort();
+
+    for shell in ["bash", "fish", "powershell"] {
+        let comp = run_cli(&["completions", shell])
+            .await
+            .unwrap_or_else(|e| panic!("completions {shell} failed: {e}"));
+        assert_ne!(comp.trim(), "");
+    }
+}
+
+#[tokio::test]
+async fn cli_execute_db_flags_and_json_outputs() {
+    let tmp = unique_temp_dir("cli-db-flags");
+    let mig_dir = tmp.join("migrations");
+    fs::create_dir_all(&mig_dir).unwrap();
+    let db_path = tmp.join("flags.sqlite");
+    let db_url = format!("sqlite://{}?mode=rwc", db_path.display());
+
+    run_cli(&["db:create", "--if-not-exists", "--database-url", &db_url])
+        .await
+        .expect("first db:create --if-not-exists");
+    run_cli(&["db:create", "--if-not-exists", "--database-url", &db_url])
+        .await
+        .expect("second db:create --if-not-exists");
+
+    let status_json = run_cli(&[
+        "migrations:status",
+        "--dir",
+        mig_dir.to_str().unwrap(),
+        "--format",
+        "json",
+        "--database-url",
+        &db_url,
+    ])
+    .await
+    .expect("migrations:status json");
+    assert!(serde_json::from_str::<serde_json::Value>(&status_json).is_ok());
+
+    let query_json = run_cli(&[
+        "db:query",
+        "SELECT 1 AS ok",
+        "--format",
+        "json",
+        "--database-url",
+        &db_url,
+    ])
+    .await
+    .expect("db:query json");
+    assert!(query_json.contains("\"ok\": 1"));
+
+    run_cli(&[
+        "db:drop",
+        "--if-exists",
+        "--force",
+        "--database-url",
+        &db_url,
+    ])
+    .await
+    .expect("first db:drop --if-exists --force");
+    run_cli(&[
+        "db:drop",
+        "--if-exists",
+        "--force",
+        "--database-url",
+        &db_url,
+    ])
+    .await
+    .expect("second db:drop --if-exists --force");
+
+    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[tokio::test]

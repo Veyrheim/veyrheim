@@ -182,7 +182,7 @@ fn scan_sources(
 ) -> ProjectIndex {
     let mut rust_files = Vec::new();
     if src_dir.is_dir() {
-        collect_rust_files(src_dir, &mut rust_files);
+        crate::project::collect_rust_files(src_dir, &mut rust_files);
     }
     rust_files.sort();
 
@@ -254,20 +254,6 @@ fn scan_sources(
     }
 }
 
-fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_rust_files(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            out.push(path);
-        }
-    }
-}
-
 fn collect_migrations(dir: &Path) -> Vec<String> {
     let mut names = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
@@ -296,7 +282,7 @@ fn collect_migrations(dir: &Path) -> Vec<String> {
     names
 }
 
-fn has_derive(attrs: &[Attribute], target: &str) -> bool {
+pub(crate) fn has_derive(attrs: &[Attribute], target: &str) -> bool {
     for attr in attrs {
         if !attr.path().is_ident("derive") {
             continue;
@@ -507,7 +493,7 @@ fn parse_indexed_entity(
     }
 }
 
-fn extract_relation_variants(items: &[Item]) -> Vec<String> {
+pub(crate) fn extract_relation_variants(items: &[Item]) -> Vec<String> {
     for item in items {
         if let Item::Enum(ItemEnum {
             ident, variants, ..
@@ -588,13 +574,13 @@ fn extract_is_granted_attributes(source: &str, out: &mut BTreeSet<String>) {
     }
 }
 
-fn parse_lit_str(meta: &syn::meta::ParseNestedMeta<'_>) -> Option<String> {
+pub(crate) fn parse_lit_str(meta: &syn::meta::ParseNestedMeta<'_>) -> Option<String> {
     let val = meta.value().ok()?;
     let lit = val.parse::<syn::LitStr>().ok()?;
     Some(lit.value())
 }
 
-fn consume_unknown_meta(meta: &syn::meta::ParseNestedMeta<'_>) {
+pub(crate) fn consume_unknown_meta(meta: &syn::meta::ParseNestedMeta<'_>) {
     if meta.input.peek(syn::Token![=]) {
         if let Ok(val) = meta.value() {
             let _ = val.parse::<Expr>();
@@ -611,7 +597,7 @@ fn consume_unknown_meta(meta: &syn::meta::ParseNestedMeta<'_>) {
     }
 }
 
-fn type_to_compact_string(ty: &Type) -> String {
+pub(crate) fn type_to_compact_string(ty: &Type) -> String {
     match ty {
         Type::Path(tp) => tp
             .path

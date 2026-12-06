@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use syn::{Attribute, Fields, Item, ItemEnum, ItemStruct};
+use syn::{Fields, Item, ItemStruct};
 
 use crate::db::DbBackendKind;
 use crate::makers::entity::{
@@ -16,7 +16,9 @@ use crate::makers::entity::{
 };
 use crate::makers::plan::FileEditPlan;
 use crate::naming::{to_pascal_case, to_snake_case};
+use crate::project_index::{extract_relation_variants, has_derive};
 use crate::scaffold_resource::{FieldSpec, render_resource_field};
+use crate::wiring::join_lines;
 
 /// Extracts all named field identifiers from the first struct in `source` carrying
 /// `#[derive(... <derive_name> ...)]`.
@@ -697,40 +699,6 @@ pub fn plan_entity_changes(
     Ok(plan)
 }
 
-/// Plans an in-place update adding `new_fields` and `belongs_to` relations to an existing
-/// `SeaORM` entity under `<dir>/<snake>/entity/mod.rs`.
-///
-/// # Errors
-///
-/// Returns an error if the entity file does not exist or fails to parse.
-pub fn plan_entity_update(
-    dir: &Path,
-    name: &str,
-    new_fields: &[FieldSpec],
-    belongs_to: &[String],
-) -> Result<FileEditPlan> {
-    let pascal = to_pascal_case(name);
-    let snake = to_snake_case(&pascal);
-    let entity_rs = dir.join(&snake).join("entity/mod.rs");
-
-    if !entity_rs.exists() {
-        bail!("entity `{pascal}` not found at `{}`", entity_rs.display());
-    }
-
-    let mut plan = FileEditPlan::new(format!("Update entity `{pascal}`"));
-    let before = fs::read_to_string(&entity_rs)
-        .with_context(|| format!("failed to read `{}`", entity_rs.display()))?;
-    let (after, changes) = add_fields_to_entity_source(&before, new_fields, belongs_to)?;
-    if after != before {
-        plan.add_modify(entity_rs, before, after, changes);
-        plan.add_next_step(
-            "Run `veyrheim migrations:diff` to generate a SQL migration for the updated entity.",
-        );
-    }
-
-    Ok(plan)
-}
-
 fn find_struct_with_derive<'a>(items: &'a [Item], derive_name: &str) -> Option<&'a ItemStruct> {
     items.iter().find_map(|item| {
         if let Item::Struct(item_struct) = item
@@ -743,30 +711,6 @@ fn find_struct_with_derive<'a>(items: &'a [Item], derive_name: &str) -> Option<&
     })
 }
 
-fn has_derive(attrs: &[Attribute], target: &str) -> bool {
-    for attr in attrs {
-        if !attr.path().is_ident("derive") {
-            continue;
-        }
-        let mut found = false;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta
-                .path
-                .segments
-                .last()
-                .is_some_and(|seg| seg.ident == target)
-            {
-                found = true;
-            }
-            Ok(())
-        });
-        if found {
-            return true;
-        }
-    }
-    false
-}
-
 fn extract_struct_field_names(item_struct: &ItemStruct) -> Vec<String> {
     let Fields::Named(named) = &item_struct.fields else {
         return Vec::new();
@@ -776,19 +720,6 @@ fn extract_struct_field_names(item_struct: &ItemStruct) -> Vec<String> {
         .iter()
         .filter_map(|f| f.ident.as_ref().map(ToString::to_string))
         .collect()
-}
-
-fn extract_relation_variants(items: &[Item]) -> Vec<String> {
-    for item in items {
-        if let Item::Enum(ItemEnum {
-            ident, variants, ..
-        }) = item
-            && ident == "Relation"
-        {
-            return variants.iter().map(|v| v.ident.to_string()).collect();
-        }
-    }
-    Vec::new()
 }
 
 fn extract_related_targets(items: &[Item]) -> BTreeSet<String> {
@@ -1053,22 +984,16 @@ fn insert_import_line(source: &str, import_line: &str) -> String {
     join_lines(&lines, source.ends_with('\n'))
 }
 
-fn join_lines(lines: &[String], trailing_newline: bool) -> String {
-    let mut out = lines.join("\n");
-    if trailing_newline || !out.is_empty() {
-        out.push('\n');
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use crate::console::Console;
-    use crate::makers::entity::{MakeEntityOptions, create_entity};
+    use crate::makers::entity::{MakeEntityOptions, RelationKind, generate_entity_files};
     use crate::prompt::NonInteractivePrompter;
-    use crate::scaffold_resource::{MakeResourceOptions, OperationKind, create_resource};
+    use crate::scaffold_resource::{
+        MakeResourceOptions, OperationKind, create_resource, write_generated_files,
+    };
 
     use super::*;
 
@@ -1154,7 +1079,7 @@ mod tests {
         let root = temp_dir("standalone_entity");
         let src_dir = root.join("src");
 
-        create_entity(&MakeEntityOptions {
+        let entity_opts = MakeEntityOptions {
             name: "Review".to_owned(),
             table_name: Some("reviews".to_owned()),
             dir: src_dir.clone(),
@@ -1167,12 +1092,40 @@ mod tests {
             }],
             relations: Vec::new(),
             force: false,
-        })
-        .unwrap();
+        };
+        let generated = generate_entity_files(&entity_opts).unwrap();
+        write_generated_files(&src_dir, &generated, false).unwrap();
 
-        let new_fields = FieldSpec::parse_csv("body:Option<String>,book:Iri<Book>").unwrap();
-        let plan =
-            plan_entity_update(&src_dir, "Review", &new_fields, &["Author".to_owned()]).unwrap();
+        let new_columns = vec![EntityColumn {
+            name: "body".to_owned(),
+            kind: EntityColumnKind::Text,
+            nullable: true,
+            unique: false,
+        }];
+        let new_relations = vec![
+            EntityRelationSpec {
+                property_name: "author".to_owned(),
+                target_entity: "Author".to_owned(),
+                kind: RelationKind::ManyToOne,
+                nullable: false,
+                inverse_property: None,
+            },
+            EntityRelationSpec {
+                property_name: "book".to_owned(),
+                target_entity: "Book".to_owned(),
+                kind: RelationKind::ManyToOne,
+                nullable: false,
+                inverse_property: None,
+            },
+        ];
+        let plan = plan_entity_changes(
+            &src_dir,
+            "Review",
+            DbBackendKind::Sqlite,
+            &new_columns,
+            &new_relations,
+        )
+        .unwrap();
         assert_eq!(plan.edits.len(), 1);
 
         let mut prompter = NonInteractivePrompter;
@@ -1189,8 +1142,14 @@ mod tests {
         assert!(entity_rs.contains("Book,"));
 
         // Idempotent second run.
-        let plan_again =
-            plan_entity_update(&src_dir, "Review", &new_fields, &["Author".to_owned()]).unwrap();
+        let plan_again = plan_entity_changes(
+            &src_dir,
+            "Review",
+            DbBackendKind::Sqlite,
+            &new_columns,
+            &new_relations,
+        )
+        .unwrap();
         assert!(plan_again.is_empty());
 
         let _ = fs::remove_dir_all(&root);

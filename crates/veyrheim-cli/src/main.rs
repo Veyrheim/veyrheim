@@ -92,3 +92,48 @@ fn handle_error(err: &anyhow::Error, stderr_theme: Theme) -> ExitCode {
     eprint!("{rendered}");
     ExitCode::FAILURE
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn detect_early_flags_parses_interaction_color_precedence_and_separator() {
+        assert_eq!(
+            detect_early_flags(&args(&["veyrheim"])),
+            (false, ColorMode::Auto)
+        );
+        assert_eq!(
+            detect_early_flags(&args(&["veyrheim", "-n", "--color", "always"])),
+            (true, ColorMode::Always)
+        );
+        assert_eq!(
+            detect_early_flags(&args(&["veyrheim", "--no-interaction", "--color=never"])),
+            (true, ColorMode::Never)
+        );
+        assert_eq!(
+            detect_early_flags(&args(&["veyrheim", "--color=always", "--no-color"])),
+            (false, ColorMode::Never)
+        );
+        assert_eq!(
+            detect_early_flags(&args(&["veyrheim", "--", "-n", "--color=always"])),
+            (false, ColorMode::Auto)
+        );
+    }
+
+    #[test]
+    fn handle_error_maps_prompt_cancelled_to_130_and_other_errors_to_failure() {
+        let cancelled = anyhow::Error::new(PromptCancelled);
+        assert_eq!(
+            handle_error(&cancelled, Theme::plain()),
+            ExitCode::from(130)
+        );
+
+        let other = anyhow::anyhow!("boom");
+        assert_eq!(handle_error(&other, Theme::plain()), ExitCode::FAILURE);
+    }
+}

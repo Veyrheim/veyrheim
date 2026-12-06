@@ -690,3 +690,121 @@ fn emit_jsdoc(out: &mut String, indent: &str, text: Option<&str>, deprecated: bo
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn sample_complex_spec() -> Value {
+        json!({
+            "openapi": "3.1.0",
+            "info": { "title": "Complex API", "version": "1.0.0" },
+            "components": {
+                "schemas": {
+                    "Status": { "type": "string", "enum": ["draft", "published"] },
+                    "Meta": {
+                        "type": "object",
+                        "additionalProperties": { "type": "integer" }
+                    },
+                    "Note": {
+                        "type": "object",
+                        "description": "Notes */ safe",
+                        "properties": {
+                            "label": { "type": "string", "description": "Field */ comment" },
+                            "mixed": {
+                                "type": "array",
+                                "items": { "oneOf": [{ "type": "string" }, { "type": "integer" }] }
+                            }
+                        }
+                    },
+                    "Composed": {
+                        "allOf": [
+                            { "$ref": "#/components/schemas/Meta" },
+                            {
+                                "type": "object",
+                                "required": ["status"],
+                                "properties": {
+                                    "status": { "$ref": "#/components/schemas/Status" },
+                                    "note": { "type": ["string", "null"], "description": "Notes */ safe" },
+                                    "choice": {
+                                        "oneOf": [{ "type": "string" }, { "type": "boolean" }]
+                                    },
+                                    "any": {
+                                        "anyOf": [{ "type": "number" }, { "type": "null" }]
+                                    },
+                                    "tags": { "type": "array", "items": { "type": "string" } }
+                                }
+                            }
+                        ]
+                    }
+                }
+            },
+            "paths": {
+                "/api/items/{id}": {
+                    "patch": {
+                        "operationId": "patch_item",
+                        "summary": "Update item",
+                        "deprecated": true,
+                        "parameters": [
+                            { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+                            { "name": "expand", "in": "query", "schema": { "type": "boolean" } }
+                        ],
+                        "requestBody": {
+                            "content": {
+                                "application/merge-patch+json": {
+                                    "schema": { "$ref": "#/components/schemas/Composed" }
+                                }
+                            }
+                        },
+                        "responses": { "204": { "description": "No Content" } }
+                    }
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn generates_types_for_unions_intersections_enums_maps_and_nullable_refs() {
+        let spec = sample_complex_spec();
+        let full = generate_typescript_from_openapi(
+            &spec,
+            &TsCodegenOptions {
+                client_name: "CustomClient".to_owned(),
+                types_only: false,
+            },
+        )
+        .unwrap();
+
+        assert!(full.contains("export type Status = \"draft\" | \"published\";"));
+        assert!(full.contains("Record<string, number>"));
+        assert!(full.contains("string | null"));
+        assert!(full.contains("string | boolean"));
+        assert!(full.contains("number | null"));
+        assert!(full.contains("Notes * / safe"));
+        assert!(full.contains("Field * / comment"));
+        assert!(full.contains("(string | number)[]"));
+        assert!(full.contains("@deprecated"));
+        assert!(full.contains("export class CustomClient"));
+        assert!(full.contains("expectVoid: true"));
+        assert!(full.contains("application/merge-patch+json"));
+
+        let types_only = generate_typescript_from_openapi(
+            &spec,
+            &TsCodegenOptions {
+                client_name: "CustomClient".to_owned(),
+                types_only: true,
+            },
+        )
+        .unwrap();
+        assert!(!types_only.contains("export class CustomClient"));
+    }
+
+    #[test]
+    fn rejects_non_object_openapi_document() {
+        let err = generate_typescript_from_openapi(&json!([]), &TsCodegenOptions::default())
+            .expect_err("non-object spec must error");
+        assert!(err.to_string().contains("OpenAPI"));
+    }
+}

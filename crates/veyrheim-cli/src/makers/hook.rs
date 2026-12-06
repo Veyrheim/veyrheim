@@ -4,11 +4,9 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-use crate::makers::{MakerOutput, format_maker_summary, maybe_wire};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
 use crate::prompt::{Prompter, TextPrompt};
-use crate::scaffold_resource::{GeneratedFile, write_generated_files};
-use crate::wiring::WireItem;
+use crate::scaffold_resource::GeneratedFile;
 
 /// Options for `veyrheim make:hook`.
 #[derive(Debug, Clone)]
@@ -103,40 +101,6 @@ impl LifecycleHook for {pascal} {{
         relative_path: PathBuf::from(format!("{snake}.rs")),
         contents,
     }])
-}
-
-/// Writes the generated hook file to `opts.dir` and optionally wires it into `src/lib.rs`.
-///
-/// # Errors
-///
-/// Returns an error if validation, writing, or wiring fails.
-pub fn create_hook(opts: &MakeHookOptions) -> Result<MakerOutput> {
-    let pascal = to_pascal_case(&opts.name);
-    let snake = to_snake_case(&pascal);
-    let files = generate_hook_files(opts)?;
-    let written = write_generated_files(&opts.dir, &files, opts.force)?;
-    let wire_report = maybe_wire(
-        &opts.dir,
-        WireItem::Hook {
-            mod_name: snake,
-            struct_name: pascal,
-        },
-        opts.no_wire,
-    )?;
-
-    let mut output = MakerOutput {
-        written,
-        wire_report,
-        summary: String::new(),
-    };
-    output.summary = format_maker_summary(
-        &output,
-        &[
-            "Return `Err(ApiError::...)` from `on_event` to abort a request at any stage."
-                .to_owned(),
-        ],
-    );
-    Ok(output)
 }
 
 #[cfg(test)]

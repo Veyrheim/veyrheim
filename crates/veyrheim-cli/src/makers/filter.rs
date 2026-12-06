@@ -5,10 +5,9 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 
 use crate::makers::field_wizard::FIELD_TYPE_CATALOG;
-use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
 use crate::prompt::{Prompter, TextPrompt};
-use crate::scaffold_resource::{GeneratedFile, write_generated_files};
+use crate::scaffold_resource::GeneratedFile;
 
 /// Options for `veyrheim make:filter`.
 #[derive(Debug, Clone)]
@@ -155,30 +154,6 @@ impl CustomFilter for {pascal} {{
         relative_path: PathBuf::from(format!("filters/{snake}.rs")),
         contents,
     }])
-}
-
-/// Writes the generated filter file to `opts.dir`.
-///
-/// # Errors
-///
-/// Returns an error if validation or writing fails.
-pub fn create_filter(opts: &MakeFilterOptions) -> Result<MakerOutput> {
-    let pascal = to_pascal_case(&opts.name);
-    let files = generate_filter_files(opts)?;
-    let written = write_generated_files(&opts.dir, &files, opts.force)?;
-    let mut output = MakerOutput {
-        written,
-        wire_report: None,
-        summary: String::new(),
-    };
-    output.summary = format_maker_summary(
-        &output,
-        &[format!(
-            "Attach `#[api(custom_filter(name = \"{}\", filter = {pascal}))]` on your resource.",
-            opts.param
-        )],
-    );
-    Ok(output)
 }
 
 #[cfg(test)]

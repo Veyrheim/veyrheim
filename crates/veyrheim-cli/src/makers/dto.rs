@@ -6,11 +6,10 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 
 use crate::makers::field_wizard::{FieldWizardMode, prompt_fields_wizard};
-use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, SelectItem, TextPrompt};
-use crate::scaffold_resource::{FieldSpec, GeneratedFile, write_generated_files};
+use crate::scaffold_resource::{FieldSpec, GeneratedFile};
 use crate::theme::Theme;
 
 /// Kind of DTO structs to generate.
@@ -225,26 +224,6 @@ pub fn generate_dto_files(opts: &MakeDtoOptions) -> Result<Vec<GeneratedFile>> {
     }])
 }
 
-/// Writes the generated DTO file to `opts.dir`.
-///
-/// # Errors
-///
-/// Returns an error if validation or writing fails.
-pub fn create_dto(opts: &MakeDtoOptions) -> Result<MakerOutput> {
-    let files = generate_dto_files(opts)?;
-    let written = write_generated_files(&opts.dir, &files, opts.force)?;
-    let mut output = MakerOutput {
-        written,
-        wire_report: None,
-        summary: String::new(),
-    };
-    output.summary = format_maker_summary(
-        &output,
-        &["Bind the DTO in a custom operation via `input = ...` / `output = ...`.".to_owned()],
-    );
-    Ok(output)
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -271,6 +250,68 @@ mod tests {
                 || files[0]
                     .contents
                     .contains("use serde::{Deserialize, Serialize};")
+        );
+    }
+
+    #[test]
+    fn dto_parses_kinds_generates_input_or_output_only_and_rejects_invalid_inputs() {
+        assert_eq!(DtoKind::parse("in").unwrap(), DtoKind::Input);
+        assert_eq!(DtoKind::parse("out").unwrap(), DtoKind::Output);
+        assert_eq!(DtoKind::parse("all").unwrap(), DtoKind::Both);
+        assert!(DtoKind::parse("nope").is_err());
+
+        let input_only = generate_dto_files(&MakeDtoOptions {
+            name: "Search".to_owned(),
+            resource: None,
+            kind: DtoKind::Input,
+            fields: Vec::new(),
+            dir: PathBuf::from("src"),
+            force: false,
+        })
+        .unwrap();
+        assert_eq!(input_only[0].relative_path, Path::new("dto/search.rs"));
+        assert!(input_only[0].contents.contains("pub struct SearchInput"));
+        assert!(!input_only[0].contents.contains("pub struct SearchOutput"));
+
+        let output_only = generate_dto_files(&MakeDtoOptions {
+            name: "Summary".to_owned(),
+            resource: None,
+            kind: DtoKind::Output,
+            fields: Vec::new(),
+            dir: PathBuf::from("src"),
+            force: false,
+        })
+        .unwrap();
+        assert!(output_only[0].contents.contains("pub struct SummaryOutput"));
+        assert!(!output_only[0].contents.contains("pub struct SummaryInput"));
+
+        assert!(
+            generate_dto_files(&MakeDtoOptions {
+                name: "123Invalid".to_owned(),
+                resource: None,
+                kind: DtoKind::Both,
+                fields: Vec::new(),
+                dir: PathBuf::from("src"),
+                force: false,
+            })
+            .is_err()
+        );
+
+        let mut prompter = crate::prompt::NonInteractivePrompter;
+        let index = ProjectIndex::default();
+        assert!(
+            resolve_dto_interactive(
+                &mut prompter,
+                &index,
+                Theme::plain(),
+                None,
+                None,
+                None,
+                None,
+                PathBuf::from("src"),
+                false,
+            )
+            .is_err()
         );
     }
 }

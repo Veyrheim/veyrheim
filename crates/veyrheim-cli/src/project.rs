@@ -90,6 +90,14 @@ impl ProjectContext {
     /// Returns an error if no `Cargo.toml` is found, if `Cargo.toml` cannot be parsed, or if a
     /// requested workspace `package` cannot be located.
     pub fn discover(start_dir: Option<&Path>, package: Option<&str>) -> Result<Self> {
+        Self::discover_with_env(start_dir, package, |key| std::env::var(key).ok())
+    }
+
+    fn discover_with_env(
+        start_dir: Option<&Path>,
+        package: Option<&str>,
+        process_env: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self> {
         let base = match start_dir {
             Some(dir) => dir.to_path_buf(),
             None => std::env::current_dir().context("failed to determine current directory")?,
@@ -176,7 +184,9 @@ impl ProjectContext {
             database_url: None,
             db_backend: None,
         };
-        ctx.database_url = ctx.env_var("DATABASE_URL");
+        ctx.database_url = process_env("DATABASE_URL")
+            .filter(|v| !v.is_empty())
+            .or_else(|| ctx.env_vars.get("DATABASE_URL").cloned());
         ctx.db_backend = ctx
             .database_url
             .as_deref()
@@ -210,16 +220,6 @@ impl ProjectContext {
         bail!(
             "DATABASE_URL is not set. Pass `--database-url`, export `DATABASE_URL`, or define it in `.env`."
         )
-    }
-
-    /// Applies `.env` variables to a `std::process::Command` without overriding variables already
-    /// set in the current process environment.
-    pub fn apply_env_to_command(&self, cmd: &mut Command) {
-        for (key, value) in &self.env_vars {
-            if std::env::var_os(key).is_none() {
-                cmd.env(key, value);
-            }
-        }
     }
 
     /// Applies `.env` variables to a `tokio::process::Command` without overriding variables
@@ -489,7 +489,7 @@ fn load_env_files_in_dir(
     }
 }
 
-fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -592,8 +592,14 @@ veyrheim = { version = "0.1.0", features = ["orm", "swagger-ui"] }
             "DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/pg_app\n",
         )
         .unwrap();
-        let pg_ctx = ProjectContext::discover(Some(&pg_dir), None).unwrap();
+        let pg_ctx = ProjectContext::discover_with_env(Some(&pg_dir), None, |_| None).unwrap();
         assert_eq!(pg_ctx.db_backend, Some(DbBackendKind::Postgres));
+
+        let env_override_ctx = ProjectContext::discover_with_env(Some(&pg_dir), None, |key| {
+            (key == "DATABASE_URL").then(|| "mysql://root:pw@127.0.0.1:3306/app".to_owned())
+        })
+        .unwrap();
+        assert_eq!(env_override_ctx.db_backend, Some(DbBackendKind::Mysql));
         let _ = fs::remove_dir_all(&pg_dir);
 
         let mysql_dir = temp_dir("backend_mysql_feat");
@@ -602,7 +608,8 @@ veyrheim = { version = "0.1.0", features = ["orm", "swagger-ui"] }
             "[package]\nname = \"my-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsea-orm = { version = \"1\", features = [\"sqlx-mysql\", \"runtime-tokio-rustls\"] }\n",
         )
         .unwrap();
-        let mysql_ctx = ProjectContext::discover(Some(&mysql_dir), None).unwrap();
+        let mysql_ctx =
+            ProjectContext::discover_with_env(Some(&mysql_dir), None, |_| None).unwrap();
         assert_eq!(mysql_ctx.db_backend, Some(DbBackendKind::Mysql));
         let _ = fs::remove_dir_all(&mysql_dir);
 
@@ -619,7 +626,7 @@ veyrheim = { version = "0.1.0", features = ["orm", "swagger-ui"] }
             "[package]\nname = \"api\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsea-orm = { workspace = true, features = [\"with-chrono\"] }\n",
         )
         .unwrap();
-        let ws_ctx = ProjectContext::discover(Some(&member_dir), None).unwrap();
+        let ws_ctx = ProjectContext::discover_with_env(Some(&member_dir), None, |_| None).unwrap();
         assert_eq!(ws_ctx.db_backend, Some(DbBackendKind::Postgres));
         let _ = fs::remove_dir_all(&ws_dir);
 
@@ -629,7 +636,8 @@ veyrheim = { version = "0.1.0", features = ["orm", "swagger-ui"] }
             "[package]\nname = \"ambig-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsea-orm = { version = \"1\", features = [\"sqlx-sqlite\", \"sqlx-postgres\"] }\n",
         )
         .unwrap();
-        let ambig_ctx = ProjectContext::discover(Some(&ambig_dir), None).unwrap();
+        let ambig_ctx =
+            ProjectContext::discover_with_env(Some(&ambig_dir), None, |_| None).unwrap();
         assert_eq!(ambig_ctx.db_backend, None);
         let _ = fs::remove_dir_all(&ambig_dir);
 
@@ -639,7 +647,7 @@ veyrheim = { version = "0.1.0", features = ["orm", "swagger-ui"] }
             "[package]\nname = \"all-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsea-orm = { version = \"1\", features = [\"sqlx-all\"] }\n",
         )
         .unwrap();
-        let all_ctx = ProjectContext::discover(Some(&all_dir), None).unwrap();
+        let all_ctx = ProjectContext::discover_with_env(Some(&all_dir), None, |_| None).unwrap();
         assert_eq!(all_ctx.db_backend, None);
         let _ = fs::remove_dir_all(&all_dir);
     }

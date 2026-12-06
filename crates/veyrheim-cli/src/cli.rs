@@ -1716,29 +1716,11 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 force,
             )?;
 
-            match resolution {
+            let (pascal, plan, target_dir, allow_overwrite) = match resolution {
                 ResourceResolution::Create { opts, security } => {
                     let pascal = to_pascal_case(&opts.name);
                     let plan = plan_new_resource(&opts, security.as_deref(), no_wire)?;
-                    let outcome =
-                        plan.confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?;
-                    let mut out = outcome.summary;
-                    if outcome.applied && ctx.interactive {
-                        let follow_up = run_resource_follow_up(
-                            &mut prompter,
-                            &console,
-                            &pascal,
-                            &opts.dir,
-                            project.as_ref(),
-                            ctx,
-                        )
-                        .await?;
-                        if !follow_up.is_empty() {
-                            out.push('\n');
-                            out.push_str(&follow_up);
-                        }
-                    }
-                    Ok(out)
+                    (pascal, plan, opts.dir, opts.force)
                 }
                 ResourceResolution::Update {
                     name,
@@ -1751,27 +1733,28 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                         return Ok(console
                             .render_note("No new fields to add; files are already up to date."));
                     }
-                    let outcome =
-                        plan.confirm_and_apply(&mut prompter, &console, false, ctx.yes)?;
-                    let mut out = outcome.summary;
-                    if outcome.applied && ctx.interactive {
-                        let follow_up = run_resource_follow_up(
-                            &mut prompter,
-                            &console,
-                            &pascal,
-                            &dir,
-                            project.as_ref(),
-                            ctx,
-                        )
-                        .await?;
-                        if !follow_up.is_empty() {
-                            out.push('\n');
-                            out.push_str(&follow_up);
-                        }
-                    }
-                    Ok(out)
+                    (pascal, plan, dir, false)
+                }
+            };
+            let outcome =
+                plan.confirm_and_apply(&mut prompter, &console, allow_overwrite, ctx.yes)?;
+            let mut out = outcome.summary;
+            if outcome.applied && ctx.interactive {
+                let follow_up = run_resource_follow_up(
+                    &mut prompter,
+                    &console,
+                    &pascal,
+                    &target_dir,
+                    project.as_ref(),
+                    ctx,
+                )
+                .await?;
+                if !follow_up.is_empty() {
+                    out.push('\n');
+                    out.push_str(&follow_up);
                 }
             }
+            Ok(out)
         }
         MakeCommand::MakeEntity(args) => {
             let MakeEntityArgs {
@@ -1785,11 +1768,7 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
             } = *args;
             let (project, index) = discover_index_for_dir(&dir);
             let db_backend = match db.as_deref() {
-                Some(raw) => match DbKind::parse(raw)? {
-                    DbKind::Sqlite => DbBackendKind::Sqlite,
-                    DbKind::Postgres => DbBackendKind::Postgres,
-                    DbKind::Mysql => DbBackendKind::Mysql,
-                },
+                Some(raw) => DbKind::parse(raw)?.into(),
                 None => index.db_backend.unwrap_or(DbBackendKind::Sqlite),
             };
             let resolution = resolve_entity_wizard(
@@ -1805,29 +1784,11 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 force,
             )?;
 
-            match resolution {
+            let (pascal, plan, target_dir, allow_overwrite) = match resolution {
                 EntityResolution::Create(opts) => {
                     let pascal = to_pascal_case(&opts.name);
                     let plan = plan_new_entity(&opts)?;
-                    let outcome =
-                        plan.confirm_and_apply(&mut prompter, &console, opts.force, ctx.yes)?;
-                    let mut out = outcome.summary;
-                    if outcome.applied && ctx.interactive {
-                        let follow_up = run_entity_follow_up(
-                            &mut prompter,
-                            &console,
-                            &pascal,
-                            &opts.dir,
-                            project.as_ref(),
-                            ctx,
-                        )
-                        .await?;
-                        if !follow_up.is_empty() {
-                            out.push('\n');
-                            out.push_str(&follow_up);
-                        }
-                    }
-                    Ok(out)
+                    (pascal, plan, opts.dir, opts.force)
                 }
                 EntityResolution::Update {
                     name,
@@ -1843,27 +1804,28 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                         return Ok(console
                             .render_note("No new fields to add; files are already up to date."));
                     }
-                    let outcome =
-                        plan.confirm_and_apply(&mut prompter, &console, false, ctx.yes)?;
-                    let mut out = outcome.summary;
-                    if outcome.applied && ctx.interactive {
-                        let follow_up = run_entity_follow_up(
-                            &mut prompter,
-                            &console,
-                            &pascal,
-                            &dir,
-                            project.as_ref(),
-                            ctx,
-                        )
-                        .await?;
-                        if !follow_up.is_empty() {
-                            out.push('\n');
-                            out.push_str(&follow_up);
-                        }
-                    }
-                    Ok(out)
+                    (pascal, plan, dir, false)
+                }
+            };
+            let outcome =
+                plan.confirm_and_apply(&mut prompter, &console, allow_overwrite, ctx.yes)?;
+            let mut out = outcome.summary;
+            if outcome.applied && ctx.interactive {
+                let follow_up = run_entity_follow_up(
+                    &mut prompter,
+                    &console,
+                    &pascal,
+                    &target_dir,
+                    project.as_ref(),
+                    ctx,
+                )
+                .await?;
+                if !follow_up.is_empty() {
+                    out.push('\n');
+                    out.push_str(&follow_up);
                 }
             }
+            Ok(out)
         }
         MakeCommand::MakeMapper(args) => {
             let MakeMapperArgs {

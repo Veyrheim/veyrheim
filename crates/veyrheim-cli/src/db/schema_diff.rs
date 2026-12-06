@@ -107,7 +107,7 @@ fn extract_entities_from_items(
     for item in items {
         match item {
             Item::Struct(item_struct) => {
-                if !has_derive_entity_model(&item_struct.attrs) {
+                if !crate::project_index::has_derive(&item_struct.attrs, "DeriveEntityModel") {
                     continue;
                 }
                 let Some(table_name) = extract_table_name(&item_struct.attrs) else {
@@ -163,31 +163,6 @@ fn extract_entities_from_items(
             _ => {}
         }
     }
-}
-
-fn has_derive_entity_model(attrs: &[Attribute]) -> bool {
-    for attr in attrs {
-        if !attr.path().is_ident("derive") {
-            continue;
-        }
-        let mut found = false;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("DeriveEntityModel")
-                || meta
-                    .path
-                    .segments
-                    .last()
-                    .is_some_and(|seg| seg.ident == "DeriveEntityModel")
-            {
-                found = true;
-            }
-            Ok(())
-        });
-        if found {
-            return true;
-        }
-    }
-    false
 }
 
 fn extract_table_name(attrs: &[Attribute]) -> Option<String> {
@@ -798,21 +773,6 @@ fn render_column_def(col: &EntityColumnSpec, backend: DbBackendKind, inline_pk: 
     parts.join(" ")
 }
 
-/// Scans `SeaORM` entities in `project`, diffs them against `database_url`, and either writes a
-/// timestamped migration file or prints the generated SQL when `dry_run` is `true`.
-///
-/// # Errors
-///
-/// Returns an error if entity scanning, database introspection, or writing the migration fails.
-pub async fn generate_diff_migration(
-    project: &ProjectContext,
-    database_url: &str,
-    name: Option<&str>,
-    dry_run: bool,
-) -> Result<String> {
-    generate_diff_migration_styled(project, database_url, name, dry_run, Theme::plain()).await
-}
-
 /// Scans `SeaORM` entities in `project`, diffs them against `database_url`, and renders the result
 /// styled with `theme` (including SQL syntax highlighting in `--dry-run` mode).
 ///
@@ -862,21 +822,6 @@ pub async fn generate_diff_migration_styled(
     } else {
         Ok(format!("Generated diff migration at `{}`.", path.display()))
     }
-}
-
-/// Compares `SeaORM` entities in `project` against the live database at `database_url`.
-///
-/// Returns `(rendered_output, is_valid)` where `is_valid` is `true` iff [`SchemaDiff::is_empty`].
-///
-/// # Errors
-///
-/// Returns an error if entity scanning, database introspection, or JSON serialization fails.
-pub async fn validate_schema(
-    project: &ProjectContext,
-    database_url: &str,
-    format: OutputFormat,
-) -> Result<(String, bool)> {
-    validate_schema_styled(project, database_url, format, Theme::plain()).await
 }
 
 /// Compares `SeaORM` entities in `project` against the live database at `database_url` and renders
@@ -1030,9 +975,10 @@ mod tests {
         let url = format!("sqlite://{}?mode=rwc", db_path.display());
         create_database(&url, false).await.unwrap();
 
-        let (report_before, valid_before) = validate_schema(&project, &url, OutputFormat::Table)
-            .await
-            .unwrap();
+        let (report_before, valid_before) =
+            validate_schema_styled(&project, &url, OutputFormat::Table, Theme::plain())
+                .await
+                .unwrap();
         assert!(!valid_before);
         assert!(report_before.contains("missing_table"));
         assert!(report_before.contains("books"));
@@ -1058,9 +1004,15 @@ mod tests {
         assert!(dry_run_styled.contains('\x1b'));
         assert!(dry_run_styled.contains("CREATE"));
 
-        let gen_msg = generate_diff_migration(&project, &url, Some("init_bookstore"), false)
-            .await
-            .unwrap();
+        let gen_msg = generate_diff_migration_styled(
+            &project,
+            &url,
+            Some("init_bookstore"),
+            false,
+            Theme::plain(),
+        )
+        .await
+        .unwrap();
         assert!(gen_msg.contains("Generated diff migration"));
 
         let run = migrations::migrate_up(&url, &mig_dir, None, false)
@@ -1068,9 +1020,10 @@ mod tests {
             .unwrap();
         assert_eq!(run.executed.len(), 1);
 
-        let (report_after, valid_after) = validate_schema(&project, &url, OutputFormat::Table)
-            .await
-            .unwrap();
+        let (report_after, valid_after) =
+            validate_schema_styled(&project, &url, OutputFormat::Table, Theme::plain())
+                .await
+                .unwrap();
         assert!(valid_after, "expected valid schema, got:\n{report_after}");
         assert!(report_after.contains("Schema is valid"));
 
@@ -1082,7 +1035,7 @@ mod tests {
         assert!(styled_after.contains('\x1b'));
         assert!(styled_after.contains("Schema is valid"));
 
-        let sync_msg = generate_diff_migration(&project, &url, None, false)
+        let sync_msg = generate_diff_migration_styled(&project, &url, None, false, Theme::plain())
             .await
             .unwrap();
         assert!(sync_msg.contains("already in sync"));
@@ -1272,5 +1225,42 @@ mod tests {
             assert!(up.contains(expected_col_type), "{backend:?}: {up}");
             assert!(up.contains(expected_pk), "{backend:?}: {up}");
         }
+    }
+
+    #[tokio::test]
+    async fn group_info_schema_rows_groups_tables_nullability_and_primary_keys() {
+        let temp_root = std::env::temp_dir().join(format!(
+            "veyrheim_cli_info_schema_{}_{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        fs::create_dir_all(&temp_root).unwrap();
+        let db_path = temp_root.join("info.db");
+        let url = format!("sqlite://{}?mode=rwc", db_path.display());
+        create_database(&url, false).await.unwrap();
+
+        let db = sea_orm::Database::connect(&url).await.unwrap();
+        let rows = db
+            .query_all_raw(Statement::from_string(
+                sea_orm::DatabaseBackend::Sqlite,
+                "SELECT 'books' AS table_name, 'id' AS column_name, 'uuid' AS data_type, 'NO' AS is_nullable, 'PRI' AS column_key \
+                 UNION ALL \
+                 SELECT 'books', 'subtitle', 'text', 'YES', '' \
+                 UNION ALL \
+                 SELECT '', 'ignored', 'text', 'YES', ''",
+            ))
+            .await
+            .unwrap();
+        let grouped = group_info_schema_rows(&rows).unwrap();
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].name, "books");
+        assert_eq!(grouped[0].columns.len(), 2);
+        assert!(grouped[0].columns[0].primary_key);
+        assert!(!grouped[0].columns[0].nullable);
+        assert!(!grouped[0].columns[1].primary_key);
+        assert!(grouped[0].columns[1].nullable);
+
+        let _ = db.close().await;
+        let _ = fs::remove_dir_all(&temp_root);
     }
 }

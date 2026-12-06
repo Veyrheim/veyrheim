@@ -471,18 +471,6 @@ fn build_status_report(
     }
 }
 
-/// Renders a [`MigrationStatusReport`] as an aligned table or pretty-printed JSON.
-///
-/// # Errors
-///
-/// Returns an error if JSON serialization fails.
-pub fn render_migration_status(
-    report: &MigrationStatusReport,
-    format: OutputFormat,
-) -> Result<String> {
-    render_migration_status_styled(report, format, Theme::plain())
-}
-
 /// Renders a [`MigrationStatusReport`] styled with `theme` (JSON output is never styled).
 ///
 /// # Errors
@@ -980,7 +968,8 @@ mod tests {
             pending_count: 1,
         };
 
-        let plain = render_migration_status(&report, OutputFormat::Table).unwrap();
+        let plain =
+            render_migration_status_styled(&report, OutputFormat::Table, Theme::plain()).unwrap();
         assert!(!plain.contains('\x1b'));
         assert!(plain.contains("applied"));
         assert!(plain.contains("pending"));
@@ -996,5 +985,73 @@ mod tests {
             render_migration_status_styled(&report, OutputFormat::Json, Theme::colored()).unwrap();
         assert!(!json_out.contains('\x1b'));
         assert!(serde_json::from_str::<serde_json::Value>(&json_out).is_ok());
+    }
+
+    #[tokio::test]
+    async fn migrations_detect_checksum_mismatch_missing_file_target_version_and_dry_run() {
+        let work_dir = std::env::temp_dir().join(format!(
+            "veyrheim_cli_mig_edges_{}_{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        let mig_dir = work_dir.join("migrations");
+        fs::create_dir_all(&mig_dir).unwrap();
+        let db_path = work_dir.join("mig_edges.sqlite");
+        let url = format!("sqlite://{}?mode=rwc", db_path.display());
+
+        let m1 = mig_dir.join("20260101000001_first.sql");
+        let m2 = mig_dir.join("20260101000002_second.sql");
+        fs::write(
+            &m1,
+            "-- migrate:up\nCREATE TABLE t1 (id INTEGER PRIMARY KEY);\n-- migrate:down\nDROP TABLE t1;\n",
+        )
+        .unwrap();
+        fs::write(
+            &m2,
+            "-- migrate:up\nCREATE TABLE t2 (id INTEGER PRIMARY KEY);\n-- migrate:down\nDROP TABLE t2;\n",
+        )
+        .unwrap();
+
+        let down_empty = migrate_down(&url, &mig_dir, 1, false).await.unwrap();
+        assert_eq!(down_empty.executed, Vec::<String>::new());
+
+        let dry_up = migrate_up(&url, &mig_dir, Some(1), true).await.unwrap();
+        assert!(dry_up.dry_run);
+        assert_eq!(dry_up.executed.len(), 1);
+        let status_after_dry = migration_status(&url, &mig_dir).await.unwrap();
+        assert_eq!(status_after_dry.applied_count, 0);
+
+        let up_to = migrate_up(&url, &mig_dir, Some(1), false).await.unwrap();
+        assert_eq!(up_to.executed.len(), 1);
+        let status_partial = migration_status(&url, &mig_dir).await.unwrap();
+        assert_eq!(status_partial.applied_count, 1);
+        assert_eq!(status_partial.pending_count, 1);
+
+        let dry_down = migrate_down(&url, &mig_dir, 1, true).await.unwrap();
+        assert!(dry_down.dry_run);
+        assert_eq!(dry_down.executed.len(), 1);
+        assert_eq!(dry_down.preview_sql.len(), 1);
+
+        fs::write(
+            &m1,
+            "-- migrate:up\nCREATE TABLE t1 (id INTEGER PRIMARY KEY, extra TEXT);\n-- migrate:down\nDROP TABLE t1;\n",
+        )
+        .unwrap();
+        let status_mismatch = migration_status(&url, &mig_dir).await.unwrap();
+        assert!(matches!(
+            status_mismatch.entries[0].state,
+            MigrationState::ChecksumMismatch { .. }
+        ));
+
+        fs::remove_file(&m1).unwrap();
+        let status_missing = migration_status(&url, &mig_dir).await.unwrap();
+        assert!(matches!(
+            status_missing.entries[0].state,
+            MigrationState::MissingFile
+        ));
+
+        assert!(migrate_fresh(&url, &mig_dir, false, None).await.is_err());
+
+        let _ = fs::remove_dir_all(&work_dir);
     }
 }

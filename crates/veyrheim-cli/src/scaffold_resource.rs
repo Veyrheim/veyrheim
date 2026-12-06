@@ -268,105 +268,6 @@ impl Default for ResourcePromptDefaults {
     }
 }
 
-/// Resolves [`MakeResourceOptions`] and an optional resource-level `security` expression,
-/// prompting interactively via `prompter` when `prompter.is_interactive()` is `true` and CLI
-/// arguments are omitted.
-///
-/// # Errors
-///
-/// Returns an error if required values are missing in non-interactive mode or any value fails
-/// validation.
-#[allow(clippy::too_many_arguments)]
-pub fn resolve_resource_options_interactive(
-    prompter: &mut dyn Prompter,
-    name: Option<String>,
-    path: Option<String>,
-    dir: PathBuf,
-    operations: Option<String>,
-    fields: Option<String>,
-    security: Option<String>,
-    force: bool,
-) -> Result<(MakeResourceOptions, Option<String>)> {
-    let resolved_name = match name {
-        Some(n) => n,
-        None => prompter.text("Resource name (PascalCase, e.g. Article)", None)?,
-    };
-
-    let resolved_ops = match operations {
-        Some(csv) => OperationKind::parse_csv(&csv)?,
-        None if prompter.is_interactive() => {
-            let choices = ["get", "get_collection", "post", "put", "patch", "delete"];
-            let selected = prompter.multi_select("Operations", &choices, &[0, 1, 2, 3, 4, 5])?;
-            let ops: Vec<OperationKind> = selected
-                .into_iter()
-                .filter_map(|i| OperationKind::ALL.get(i).copied())
-                .collect();
-            if ops.is_empty() {
-                bail!("at least one operation must be selected");
-            }
-            ops
-        }
-        None => OperationKind::ALL.to_vec(),
-    };
-
-    let resolved_fields = match fields {
-        Some(csv) => FieldSpec::parse_csv(&csv)?,
-        None if prompter.is_interactive() => {
-            let mut collected = Vec::new();
-            loop {
-                let entry = prompter.text(
-                    "Add field (`name:Type`, or leave empty to finish)",
-                    Some(""),
-                )?;
-                let trimmed = entry.trim();
-                if trimmed.is_empty() {
-                    break;
-                }
-                let mut parsed = FieldSpec::parse_csv(trimmed)?;
-                collected.append(&mut parsed);
-            }
-            collected
-        }
-        None => Vec::new(),
-    };
-
-    let resolved_security = match security {
-        Some(rule) => {
-            let trimmed = rule.trim().to_owned();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        }
-        None if prompter.is_interactive() => {
-            let rule = prompter.text(
-                "Optional security rule (e.g. `is_granted('ROLE_USER')`, blank for none)",
-                Some(""),
-            )?;
-            let trimmed = rule.trim().to_owned();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        }
-        None => None,
-    };
-
-    Ok((
-        MakeResourceOptions {
-            name: resolved_name,
-            path,
-            dir,
-            operations: resolved_ops,
-            fields: resolved_fields,
-            force,
-        },
-        resolved_security,
-    ))
-}
-
 /// Outcome of [`resolve_resource_wizard`]: either scaffold a brand-new resource or add fields
 /// to an existing resource slice.
 #[derive(Debug, Clone)]
@@ -1167,44 +1068,13 @@ mod tests {
     }
 
     #[test]
-    fn interactive_prompter_resolves_resource_options() {
-        let input = Cursor::new(
-            "Article\nget,post\ntitle:String\nprice:Decimal\n\nis_granted('ROLE_EDITOR')\n",
-        );
-        let mut output = Vec::new();
-        let mut prompter = IoPrompter::new(input, &mut output, true);
-
-        let (opts, security) = resolve_resource_options_interactive(
-            &mut prompter,
-            None,
-            None,
-            PathBuf::from("src"),
-            None,
-            None,
-            None,
-            false,
-        )
-        .unwrap();
-
-        let rendered_prompts = String::from_utf8(output).unwrap();
-        assert!(!rendered_prompts.contains("Primary identifier type"));
-        assert!(!rendered_prompts.contains("Generate SeaORM"));
-        assert_eq!(opts.name, "Article");
-        assert_eq!(
-            opts.operations,
-            vec![OperationKind::Get, OperationKind::Post]
-        );
-        assert_eq!(opts.fields.len(), 2);
-        assert_eq!(opts.fields[0].name, "title");
-        assert_eq!(opts.fields[1].rust_type, "Decimal");
-        assert_eq!(security.as_deref(), Some("is_granted('ROLE_EDITOR')"));
-    }
-
-    #[test]
     fn non_interactive_uses_defaults_and_flags() {
         let mut prompter = NonInteractivePrompter;
-        let (opts, security) = resolve_resource_options_interactive(
+        let index = ProjectIndex::default();
+        let res = resolve_resource_wizard(
             &mut prompter,
+            &index,
+            Theme::plain(),
             Some("Note".to_owned()),
             None,
             PathBuf::from("src"),
@@ -1214,6 +1084,9 @@ mod tests {
             false,
         )
         .unwrap();
+        let ResourceResolution::Create { opts, security } = res else {
+            panic!("expected Create resolution");
+        };
         assert_eq!(opts.name, "Note");
         assert_eq!(opts.operations, OperationKind::ALL.to_vec());
         assert!(security.is_none());

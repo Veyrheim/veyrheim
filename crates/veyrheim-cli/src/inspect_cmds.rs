@@ -32,12 +32,6 @@ pub fn render_command_categories_styled(theme: Theme) -> String {
     render_command_groups_styled(&group_slices, theme)
 }
 
-/// Renders a grouped listing of all `veyrheim` CLI commands (plain text).
-#[must_use]
-pub fn run_list() -> String {
-    run_list_styled(Theme::plain())
-}
-
 /// Renders a grouped listing of all `veyrheim` CLI commands styled with `theme`.
 #[must_use]
 pub fn run_list_styled(theme: Theme) -> String {
@@ -54,29 +48,6 @@ pub fn run_list_styled(theme: Theme) -> String {
         ));
     }
     out
-}
-
-/// Renders a Symfony `about`-style overview of the CLI, project, application manifest, and
-/// toolchain.
-///
-/// # Errors
-///
-/// Returns an error if JSON serialization fails.
-pub fn render_about(
-    project: Option<&ProjectContext>,
-    manifest: Option<&AppManifest>,
-    warnings: &[String],
-    database_url_redacted: Option<&str>,
-    format: OutputFormat,
-) -> Result<String> {
-    render_about_styled(
-        project,
-        manifest,
-        warnings,
-        database_url_redacted,
-        format,
-        Theme::plain(),
-    )
 }
 
 /// Renders a Symfony `about`-style overview styled with `theme` (JSON output is never styled).
@@ -279,19 +250,6 @@ impl Default for RouteListFilter {
             include_framework: true,
         }
     }
-}
-
-/// Renders the filtered route table for `veyrheim route:list`.
-///
-/// # Errors
-///
-/// Returns an error if JSON serialization fails.
-pub fn render_route_list(
-    manifest: &AppManifest,
-    filter: &RouteListFilter,
-    format: OutputFormat,
-) -> Result<String> {
-    render_route_list_styled(manifest, filter, format, Theme::plain())
 }
 
 /// Renders the filtered route table for `veyrheim route:list` styled with `theme` (JSON output is
@@ -501,15 +459,6 @@ fn match_template(template: &str, actual: &[&str]) -> Option<(usize, Vec<(String
     Some((static_score, params))
 }
 
-/// Renders a [`RouteMatchResult`] as a human-readable panel or JSON.
-///
-/// # Errors
-///
-/// Returns an error if JSON serialization fails.
-pub fn render_route_match(result: &RouteMatchResult, format: OutputFormat) -> Result<String> {
-    render_route_match_styled(result, format, Theme::plain())
-}
-
 /// Renders a [`RouteMatchResult`] styled with `theme` (JSON output is never styled).
 ///
 /// # Errors
@@ -576,20 +525,6 @@ pub fn render_route_match_styled(
         );
     }
     Ok(out)
-}
-
-/// Renders either a summary table of all resources (`name == None`) or a detailed inspection
-/// of a single resource (`name == Some(query)`).
-///
-/// # Errors
-///
-/// Returns an error if a named resource is not found or if JSON serialization fails.
-pub fn render_debug_resource(
-    manifest: &AppManifest,
-    name: Option<&str>,
-    format: OutputFormat,
-) -> Result<String> {
-    render_debug_resource_styled(manifest, name, format, Theme::plain())
 }
 
 /// Renders either a summary table of all resources (`name == None`) or a detailed inspection
@@ -843,15 +778,6 @@ fn format_cache_summary(cache: &CacheManifest) -> String {
     }
 }
 
-/// Renders the security configuration and all resource/operation/property security rules.
-///
-/// # Errors
-///
-/// Returns an error if JSON serialization fails.
-pub fn render_debug_security(manifest: &AppManifest, format: OutputFormat) -> Result<String> {
-    render_debug_security_styled(manifest, format, Theme::plain())
-}
-
 /// Renders the security configuration and all resource/operation/property security rules styled
 /// with `theme` (JSON output is never styled).
 ///
@@ -937,15 +863,6 @@ pub fn render_debug_security_styled(
         out.push_str(&tbl.render_styled(theme));
     }
     Ok(out)
-}
-
-/// Renders container state registrations, hooks, cache purger, and operation handler bindings.
-///
-/// # Errors
-///
-/// Returns an error if JSON serialization fails.
-pub fn render_debug_state(manifest: &AppManifest, format: OutputFormat) -> Result<String> {
-    render_debug_state_styled(manifest, format, Theme::plain())
 }
 
 /// Renders container state registrations, hooks, cache purger, and operation handler bindings
@@ -1243,19 +1160,6 @@ pub struct DoctorCheck {
     pub status: CheckStatus,
     /// Diagnostic detail message.
     pub detail: String,
-}
-
-/// Renders a `veyrheim doctor` report and returns `(output, all_ok)` where `all_ok` is `true`
-/// when no check has [`CheckStatus::Fail`].
-///
-/// # Errors
-///
-/// Returns an error if JSON serialization fails.
-pub fn render_doctor_report(
-    checks: &[DoctorCheck],
-    format: OutputFormat,
-) -> Result<(String, bool)> {
-    render_doctor_report_styled(checks, format, Theme::plain())
 }
 
 /// Renders a `veyrheim doctor` report styled with `theme` (JSON output is never styled) and
@@ -1715,7 +1619,7 @@ mod tests {
 
     #[test]
     fn lists_all_command_groups() {
-        let out = run_list();
+        let out = run_list_styled(Theme::plain());
         assert!(out.contains("Veyrheim CLI"));
         assert!(out.contains("Lifecycle"));
         assert!(out.contains("Inspection & Debug"));
@@ -1727,19 +1631,28 @@ mod tests {
     #[test]
     fn renders_about_in_table_and_json() {
         let manifest = sample_manifest();
-        let table = render_about(
+        let table = render_about_styled(
             None,
             Some(&manifest),
             &["static fallback".to_owned()],
             Some("postgres://***@localhost/app"),
             OutputFormat::Table,
+            Theme::plain(),
         )
         .unwrap();
         assert!(table.contains("Bookstore API"));
         assert!(table.contains("JwtAuthenticator"));
         assert!(table.contains("static fallback"));
 
-        let json_out = render_about(None, Some(&manifest), &[], None, OutputFormat::Json).unwrap();
+        let json_out = render_about_styled(
+            None,
+            Some(&manifest),
+            &[],
+            None,
+            OutputFormat::Json,
+            Theme::plain(),
+        )
+        .unwrap();
         let parsed: Value = serde_json::from_str(&json_out).unwrap();
         assert_eq!(parsed["api"]["title"], "Bookstore API");
     }
@@ -1747,12 +1660,17 @@ mod tests {
     #[test]
     fn filters_route_list_and_marks_deprecated() {
         let manifest = sample_manifest();
-        let all =
-            render_route_list(&manifest, &RouteListFilter::default(), OutputFormat::Table).unwrap();
+        let all = render_route_list_styled(
+            &manifest,
+            &RouteListFilter::default(),
+            OutputFormat::Table,
+            Theme::plain(),
+        )
+        .unwrap();
         assert!(all.contains("/docs.json"));
         assert!(all.contains("book_get [deprecated]"));
 
-        let api_only = render_route_list(
+        let api_only = render_route_list_styled(
             &manifest,
             &RouteListFilter {
                 include_framework: false,
@@ -1760,6 +1678,7 @@ mod tests {
                 ..RouteListFilter::default()
             },
             OutputFormat::Table,
+            Theme::plain(),
         )
         .unwrap();
         assert!(!api_only.contains("/docs.json"));
@@ -1783,47 +1702,64 @@ mod tests {
             param_hit.path_params,
             vec![("id".to_owned(), "42".to_owned())]
         );
-        let rendered_hit = render_route_match(&param_hit, OutputFormat::Table).unwrap();
+        let rendered_hit =
+            render_route_match_styled(&param_hit, OutputFormat::Table, Theme::plain()).unwrap();
         assert!(rendered_hit.contains("Matched Route"));
         assert!(rendered_hit.contains("42"));
 
         let wrong_method = match_route(&manifest, "DELETE", "/api/books");
         assert!(!wrong_method.matched);
         assert_eq!(wrong_method.allowed_methods, vec!["GET", "POST"]);
-        let rendered_miss = render_route_match(&wrong_method, OutputFormat::Table).unwrap();
+        let rendered_miss =
+            render_route_match_styled(&wrong_method, OutputFormat::Table, Theme::plain()).unwrap();
         assert!(rendered_miss.contains("405 Method Not Allowed — allowed: GET, POST"));
     }
 
     #[test]
     fn renders_debug_resource_list_and_detail() {
         let manifest = sample_manifest();
-        let list = render_debug_resource(&manifest, None, OutputFormat::Table).unwrap();
+        let list =
+            render_debug_resource_styled(&manifest, None, OutputFormat::Table, Theme::plain())
+                .unwrap();
         assert!(list.contains("Book"));
         assert!(list.contains("/api/books"));
         assert!(list.contains("max-age=60"));
 
-        let detail = render_debug_resource(&manifest, Some("book"), OutputFormat::Table).unwrap();
+        let detail = render_debug_resource_styled(
+            &manifest,
+            Some("book"),
+            OutputFormat::Table,
+            Theme::plain(),
+        )
+        .unwrap();
         assert!(detail.contains("Resource: Book"));
         assert!(detail.contains("secret_notes"));
         assert!(detail.contains("CreateBookProcessor"));
         assert!(detail.contains("title"));
 
-        let err = render_debug_resource(&manifest, Some("Unknown"), OutputFormat::Table)
-            .unwrap_err()
-            .to_string();
+        let err = render_debug_resource_styled(
+            &manifest,
+            Some("Unknown"),
+            OutputFormat::Table,
+            Theme::plain(),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("available: Book"));
     }
 
     #[test]
     fn renders_debug_security_and_state() {
         let manifest = sample_manifest();
-        let sec = render_debug_security(&manifest, OutputFormat::Table).unwrap();
+        let sec =
+            render_debug_security_styled(&manifest, OutputFormat::Table, Theme::plain()).unwrap();
         assert!(sec.contains("JwtAuthenticator"));
         assert!(sec.contains("BookOwnerVoter"));
         assert!(sec.contains("Book.secret_notes"));
         assert!(sec.contains("ROLE_ADMIN"));
 
-        let state = render_debug_state(&manifest, OutputFormat::Table).unwrap();
+        let state =
+            render_debug_state_styled(&manifest, OutputFormat::Table, Theme::plain()).unwrap();
         assert!(state.contains("DatabaseConnection"));
         assert!(state.contains("AuditLogHook"));
         assert!(state.contains("VarnishPurger"));
@@ -1854,7 +1790,8 @@ mod tests {
                 detail: "no .env".to_owned(),
             },
         ];
-        let (out, ok) = render_doctor_report(&passing, OutputFormat::Table).unwrap();
+        let (out, ok) =
+            render_doctor_report_styled(&passing, OutputFormat::Table, Theme::plain()).unwrap();
         assert!(ok);
         assert!(out.contains("1 passed, 1 warning(s), 0 failed"));
 
@@ -1863,7 +1800,8 @@ mod tests {
             status: CheckStatus::Fail,
             detail: "connection refused".to_owned(),
         }];
-        let (_, ok_fail) = render_doctor_report(&failing, OutputFormat::Json).unwrap();
+        let (_, ok_fail) =
+            render_doctor_report_styled(&failing, OutputFormat::Json, Theme::plain()).unwrap();
         assert!(!ok_fail);
     }
 
@@ -1983,5 +1921,81 @@ mod tests {
         let (doc_json, _) =
             render_doctor_report_styled(&checks, OutputFormat::Json, colored).unwrap();
         assert!(!doc_json.contains('\x1b'));
+    }
+
+    #[tokio::test]
+    async fn run_cache_purge_sends_escaped_ban_and_handles_errors() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let empty_err = run_cache_purge(None, &CachePurgeOptions::default())
+            .await
+            .expect_err("empty iris must error");
+        assert!(empty_err.to_string().contains("at least one IRI"));
+
+        let missing_project_err = run_cache_purge(
+            None,
+            &CachePurgeOptions {
+                iris: vec!["/api/books/1".to_owned()],
+                ..CachePurgeOptions::default()
+            },
+        )
+        .await
+        .expect_err("missing project and url must error");
+        assert!(missing_project_err.to_string().contains("requires"));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for status in ["200 OK", "502 Bad Gateway"] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 2048];
+                let n = stream.read(&mut buf).await.unwrap();
+                captured.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let resp = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+                stream.write_all(resp.as_bytes()).await.unwrap();
+            }
+            captured
+        });
+
+        let ok_msg = run_cache_purge(
+            None,
+            &CachePurgeOptions {
+                iris: vec![
+                    "/api/books?page=1".to_owned(),
+                    "/api/books/1.json".to_owned(),
+                ],
+                url: Some(format!("http://{addr}")),
+                ban_header: "X-Custom-Ban".to_owned(),
+                ..CachePurgeOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(ok_msg.contains("Purged 2 IRI(s)"));
+        assert!(ok_msg.contains("X-Custom-Ban"));
+
+        let err_502 = run_cache_purge(
+            None,
+            &CachePurgeOptions {
+                iris: vec!["/api/books".to_owned()],
+                url: Some(format!("http://{addr}")),
+                ..CachePurgeOptions::default()
+            },
+        )
+        .await
+        .expect_err("502 must fail");
+        assert!(err_502.to_string().contains("502"));
+
+        let requests = server.await.unwrap();
+        assert!(requests[0].starts_with("BAN / HTTP/1.1"));
+        assert!(
+            requests[0]
+                .to_ascii_lowercase()
+                .contains("x-custom-ban: /api/books\\?page=1|/api/books/1\\.json"),
+            "unexpected BAN request:\n{}",
+            requests[0]
+        );
     }
 }

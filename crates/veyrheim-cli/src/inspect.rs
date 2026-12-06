@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use syn::{Attribute, Expr, Fields, Item, ItemStruct, Lit, Meta, Type};
+use syn::{Fields, Item, ItemStruct, Type};
 use veyrheim_core::{
     AppManifest, ContainerManifest, EndpointsManifest, FilterManifest, MANIFEST_ARG,
     MANIFEST_ENV_VAR, MANIFEST_FRAMED_ENV_VAR, MANIFEST_SCHEMA_VERSION, ManifestSource,
@@ -16,6 +16,9 @@ use veyrheim_core::{
 };
 
 use crate::project::ProjectContext;
+use crate::project_index::{
+    consume_unknown_meta, has_derive, parse_lit_str, type_to_compact_string,
+};
 
 /// Options controlling how [`inspect_project`] obtains an [`AppManifest`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -514,7 +517,7 @@ pub fn inspect_static(project: &ProjectContext) -> Result<AppManifest> {
 
         for item in file.items {
             if let Item::Struct(item_struct) = item
-                && has_api_resource_derive(&item_struct.attrs)
+                && has_derive(&item_struct.attrs, "ApiResource")
             {
                 let (res, res_routes) = parse_resource_struct(&item_struct);
                 resources.push(res);
@@ -566,30 +569,6 @@ pub fn inspect_static(project: &ProjectContext) -> Result<AppManifest> {
         hydra_docs: None,
         openapi: None,
     })
-}
-
-fn has_api_resource_derive(attrs: &[Attribute]) -> bool {
-    for attr in attrs {
-        if !attr.path().is_ident("derive") {
-            continue;
-        }
-        let mut found = false;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta
-                .path
-                .segments
-                .last()
-                .is_some_and(|s| s.ident == "ApiResource")
-            {
-                found = true;
-            }
-            Ok(())
-        });
-        if found {
-            return true;
-        }
-    }
-    false
 }
 
 #[allow(clippy::too_many_lines)]
@@ -868,60 +847,6 @@ fn parse_operation_meta(
     })
 }
 
-fn parse_lit_str(meta: &syn::meta::ParseNestedMeta<'_>) -> Option<String> {
-    let val = meta.value().ok()?;
-    let lit = val.parse::<syn::LitStr>().ok()?;
-    Some(lit.value())
-}
-
-fn consume_unknown_meta(meta: &syn::meta::ParseNestedMeta<'_>) {
-    if meta.input.peek(syn::Token![=]) {
-        if let Ok(val) = meta.value() {
-            let _ = val.parse::<Expr>();
-        }
-    } else if meta.input.peek(syn::token::Paren) {
-        let _ = meta.parse_nested_meta(|nested| {
-            consume_unknown_meta(&nested);
-            Ok(())
-        });
-    } else if let Ok(Meta::NameValue(nv)) = meta.input.parse::<Meta>()
-        && let Expr::Lit(lit) = nv.value
-        && let Lit::Str(_) = lit.lit
-    {
-    }
-}
-
-fn type_to_compact_string(ty: &Type) -> String {
-    match ty {
-        Type::Path(tp) => tp
-            .path
-            .segments
-            .iter()
-            .map(|seg| {
-                let mut s = seg.ident.to_string();
-                if let syn::PathArguments::AngleBracketed(args) = &seg.arguments {
-                    let inner: Vec<String> = args
-                        .args
-                        .iter()
-                        .filter_map(|arg| match arg {
-                            syn::GenericArgument::Type(t) => Some(type_to_compact_string(t)),
-                            _ => None,
-                        })
-                        .collect();
-                    if !inner.is_empty() {
-                        s.push('<');
-                        s.push_str(&inner.join(", "));
-                        s.push('>');
-                    }
-                }
-                s
-            })
-            .collect::<Vec<_>>()
-            .join("::"),
-        _ => "unknown".to_owned(),
-    }
-}
-
 fn infer_property_type(rust_type: &str) -> &'static str {
     let inner = rust_type
         .strip_prefix("Option<")
@@ -1096,5 +1021,149 @@ pub struct Widget {
         let extracted = AppManifest::extract_from_output(&noisy).unwrap();
         assert_eq!(extracted.source, ManifestSource::AppHook);
         assert_eq!(extracted.title, "Hooked");
+    }
+
+    #[tokio::test]
+    async fn inspect_project_fetches_live_openapi_and_hydra_over_http() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let openapi_body = json!({
+            "openapi": "3.1.0",
+            "info": { "title": "Live Mock API", "version": "2.0.0" },
+            "paths": {
+                "/api/items": {
+                    "get": {
+                        "operationId": "item_get_collection",
+                        "tags": ["Item"],
+                        "responses": { "200": { "description": "OK" } }
+                    }
+                }
+            },
+            "components": {
+                "schemas": {
+                    "Item": {
+                        "type": "object",
+                        "properties": { "id": { "type": "string" } }
+                    }
+                }
+            }
+        })
+        .to_string();
+        let hydra_body = json!({
+            "@context": "https://www.w3.org/ns/hydra/core",
+            "@type": "ApiDocumentation",
+            "title": "Live Mock API"
+        })
+        .to_string();
+
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let (status, content_type, body) = if req.starts_with("GET /docs.json ") {
+                    ("200 OK", "application/json", openapi_body.as_str())
+                } else if req.starts_with("GET /docs.jsonld ") {
+                    ("200 OK", "application/ld+json", hydra_body.as_str())
+                } else {
+                    ("404 Not Found", "text/plain", "not found")
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "veyrheim_cli_inspect_live_{}_{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"live_mock\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        let project = ProjectContext::discover(Some(&dir), None).unwrap();
+
+        let result = inspect_project(
+            &project,
+            &InspectOptions {
+                url: Some(format!("http://{addr}")),
+                ..InspectOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(result.manifest.source, ManifestSource::LiveOpenApi);
+        assert_eq!(result.manifest.title, "Live Mock API");
+        assert!(result.manifest.openapi.is_some());
+        assert!(result.manifest.hydra_docs.is_some());
+        assert_eq!(result.manifest.routes.len(), 1);
+
+        assert!(manifest_from_openapi(&json!("not-an-object"), None).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inspect_static_handles_security_custom_ops_and_unparseable_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "veyrheim_cli_inspect_edge_{}_{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"edge_synth\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        fs::write(dir.join("src/broken.rs"), "pub struct {{{ not valid rust").unwrap();
+        fs::write(
+            dir.join("src/article.rs"),
+            r#"
+#[derive(ApiResource)]
+#[api(
+    short_name = "Article",
+    path = "/api/articles",
+    security = "is_authenticated()",
+    operations(
+        get_collection(provider = ArticleCollectionProvider),
+        get(provider = ArticleItemProvider),
+        put(processor = UpdateArticleProcessor, security = "is_granted('ROLE_EDITOR')"),
+        patch(processor = PatchArticleProcessor),
+        delete(processor = DeleteArticleProcessor, deprecated = true),
+    ),
+)]
+pub struct Article {
+    #[api(read, identifier)]
+    pub id: Uuid,
+    #[api(read, write)]
+    pub title: String,
+}
+"#,
+        )
+        .unwrap();
+
+        let project = ProjectContext::discover(Some(&dir), None).unwrap();
+        let manifest = inspect_static(&project).unwrap();
+        assert_eq!(manifest.resources.len(), 1);
+        let article = &manifest.resources[0];
+        assert_eq!(article.operations.len(), 5);
+        assert!(article.operations.iter().any(|op| op.deprecated));
+        assert!(article.security.is_some());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

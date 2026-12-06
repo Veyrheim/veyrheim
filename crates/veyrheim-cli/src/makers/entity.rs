@@ -11,12 +11,11 @@ use crate::db::DbBackendKind;
 use crate::makers::field_wizard::{infer_default_field_type, infer_relation_match};
 use crate::makers::plan::FileEditPlan;
 use crate::makers::updater::{add_entity_changes_to_source, parse_existing_struct_fields};
-use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, pluralize, to_pascal_case, to_snake_case};
 use crate::output::Table;
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, SelectItem, TextPrompt};
-use crate::scaffold_resource::{FieldSpec, GeneratedFile, write_generated_files};
+use crate::scaffold_resource::{FieldSpec, GeneratedFile};
 use crate::theme::Theme;
 use crate::wiring::{WireItem, apply_wiring_to_source};
 
@@ -1105,32 +1104,31 @@ fn prompt_column_options(
 ) -> Result<EntityColumn> {
     let kind = match alias {
         "string" => {
-            let length = match db_backend {
+            let max_len = match db_backend {
                 DbBackendKind::Sqlite => None,
-                DbBackendKind::Postgres | DbBackendKind::Mysql => {
-                    let max_len: u32 = match db_backend {
-                        DbBackendKind::Mysql => 65_535,
-                        DbBackendKind::Postgres => 10_485_760,
-                        DbBackendKind::Sqlite => unreachable!(),
-                    };
-                    let validator = move |raw: &str| {
-                        let parsed = raw
-                            .trim()
-                            .parse::<u32>()
-                            .map_err(|_| "enter a positive integer".to_owned())?;
-                        if parsed < 1 || parsed > max_len {
-                            return Err(format!("length must be between 1 and {max_len}"));
-                        }
-                        Ok(())
-                    };
-                    let raw = prompter.text_with_options(
-                        TextPrompt::new("Field length")
-                            .default("255")
-                            .validator(&validator),
-                    )?;
-                    let parsed = raw.trim().parse::<u32>().unwrap_or(255);
-                    Some(parsed)
-                }
+                DbBackendKind::Mysql => Some(65_535u32),
+                DbBackendKind::Postgres => Some(10_485_760u32),
+            };
+            let length = if let Some(max_len) = max_len {
+                let validator = move |raw: &str| {
+                    let parsed = raw
+                        .trim()
+                        .parse::<u32>()
+                        .map_err(|_| "enter a positive integer".to_owned())?;
+                    if parsed < 1 || parsed > max_len {
+                        return Err(format!("length must be between 1 and {max_len}"));
+                    }
+                    Ok(())
+                };
+                let raw = prompter.text_with_options(
+                    TextPrompt::new("Field length")
+                        .default("255")
+                        .validator(&validator),
+                )?;
+                let parsed = raw.trim().parse::<u32>().unwrap_or(255);
+                Some(parsed)
+            } else {
+                None
             };
             EntityColumnKind::String { length }
         }
@@ -2013,29 +2011,6 @@ fn render_entity_file(
     })
 }
 
-/// Writes the generated entity file to `opts.dir`.
-///
-/// # Errors
-///
-/// Returns an error if validation or writing fails.
-pub fn create_entity(opts: &MakeEntityOptions) -> Result<MakerOutput> {
-    let files = generate_entity_files(opts)?;
-    let written = write_generated_files(&opts.dir, &files, opts.force)?;
-    let snake = to_snake_case(&to_pascal_case(&opts.name));
-    let mut output = MakerOutput {
-        written,
-        wire_report: None,
-        summary: String::new(),
-    };
-    output.summary = format_maker_summary(
-        &output,
-        &[format!(
-            "Declare `pub mod entity;` inside `src/{snake}/mod.rs`."
-        )],
-    );
-    Ok(output)
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -2044,8 +2019,14 @@ mod tests {
     use crate::makers::updater::plan_entity_changes;
     use crate::project_index::IndexedEntity;
     use crate::prompt::{IoPrompter, NonInteractivePrompter};
+    use crate::scaffold_resource::write_generated_files;
 
     use super::*;
+
+    fn write_test_entity(opts: &MakeEntityOptions) {
+        let files = generate_entity_files(opts).unwrap();
+        write_generated_files(&opts.dir, &files, opts.force).unwrap();
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -2381,7 +2362,7 @@ mod tests {
         fs::write(dir.join("lib.rs"), "pub mod author;\npub mod tag;\n").unwrap();
 
         for name in ["Author", "Profile", "Tag"] {
-            create_entity(&MakeEntityOptions {
+            write_test_entity(&MakeEntityOptions {
                 name: name.to_owned(),
                 table_name: None,
                 dir: dir.clone(),
@@ -2394,8 +2375,7 @@ mod tests {
                 }],
                 relations: Vec::new(),
                 force: false,
-            })
-            .unwrap();
+            });
         }
 
         let book_opts = MakeEntityOptions {
@@ -2586,7 +2566,7 @@ mod tests {
     #[test]
     fn consolidates_multiple_inverse_relations_and_handles_self_many_to_many() {
         let dir = temp_dir("consolidate_and_self_m2m");
-        create_entity(&MakeEntityOptions {
+        write_test_entity(&MakeEntityOptions {
             name: "User".to_owned(),
             table_name: None,
             dir: dir.clone(),
@@ -2599,8 +2579,7 @@ mod tests {
             }],
             relations: Vec::new(),
             force: false,
-        })
-        .unwrap();
+        });
 
         let article_opts = MakeEntityOptions {
             name: "Article".to_owned(),

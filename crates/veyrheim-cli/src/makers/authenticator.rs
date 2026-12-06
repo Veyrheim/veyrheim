@@ -4,11 +4,9 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-use crate::makers::{MakerOutput, format_maker_summary, maybe_wire};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
 use crate::prompt::{Prompter, SelectItem, TextPrompt};
-use crate::scaffold_resource::{GeneratedFile, write_generated_files};
-use crate::wiring::WireItem;
+use crate::scaffold_resource::GeneratedFile;
 
 /// Authentication scheme template for `make:authenticator`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -55,45 +53,6 @@ pub struct MakeAuthenticatorOptions {
     pub no_wire: bool,
     /// Overwrite existing files if present.
     pub force: bool,
-}
-
-/// Resolves [`MakeAuthenticatorOptions`] interactively when flags are omitted.
-///
-/// # Errors
-///
-/// Returns an error if required values are missing or invalid.
-pub fn resolve_authenticator_interactive(
-    prompter: &mut dyn Prompter,
-    name: Option<String>,
-    kind: Option<String>,
-    dir: PathBuf,
-    no_wire: bool,
-    force: bool,
-) -> Result<MakeAuthenticatorOptions> {
-    let resolved_name = match name {
-        Some(n) => n,
-        None => prompter.text("Authenticator name (PascalCase)", Some("AppAuthenticator"))?,
-    };
-    let resolved_kind = match kind {
-        Some(raw) => AuthenticatorKind::parse(&raw)?,
-        None if prompter.is_interactive() => {
-            let idx = prompter.select("Authentication scheme", &["jwt", "api-key", "bearer"], 0)?;
-            match idx {
-                1 => AuthenticatorKind::ApiKey,
-                2 => AuthenticatorKind::Bearer,
-                _ => AuthenticatorKind::Jwt,
-            }
-        }
-        None => AuthenticatorKind::Jwt,
-    };
-
-    Ok(MakeAuthenticatorOptions {
-        name: resolved_name,
-        kind: resolved_kind,
-        dir,
-        no_wire,
-        force,
-    })
 }
 
 /// Rich interactive wizard for `veyrheim make:authenticator` using descriptive [`SelectItem`]
@@ -267,37 +226,6 @@ impl Authenticator for {pascal} {{
         relative_path: PathBuf::from(format!("{snake}.rs")),
         contents,
     }])
-}
-
-/// Writes the generated authenticator file to `opts.dir` and optionally wires it into `src/lib.rs`.
-///
-/// # Errors
-///
-/// Returns an error if validation, writing, or wiring fails.
-pub fn create_authenticator(opts: &MakeAuthenticatorOptions) -> Result<MakerOutput> {
-    let pascal = to_pascal_case(&opts.name);
-    let snake = to_snake_case(&pascal);
-    let files = generate_authenticator_files(opts)?;
-    let written = write_generated_files(&opts.dir, &files, opts.force)?;
-    let wire_report = maybe_wire(
-        &opts.dir,
-        WireItem::Authenticator {
-            mod_name: snake,
-            struct_name: pascal,
-        },
-        opts.no_wire,
-    )?;
-
-    let mut output = MakerOutput {
-        written,
-        wire_report,
-        summary: String::new(),
-    };
-    output.summary = format_maker_summary(
-        &output,
-        &["Replace the placeholder token validation with your production verifier.".to_owned()],
-    );
-    Ok(output)
 }
 
 #[cfg(test)]

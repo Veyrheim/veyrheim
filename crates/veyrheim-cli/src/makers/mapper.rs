@@ -6,11 +6,10 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 
 use crate::makers::field_wizard::{FieldWizardMode, prompt_fields_wizard};
-use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, TextPrompt};
-use crate::scaffold_resource::{FieldSpec, GeneratedFile, write_generated_files};
+use crate::scaffold_resource::{FieldSpec, GeneratedFile};
 use crate::theme::Theme;
 
 /// Options for `veyrheim make:mapper`.
@@ -206,29 +205,6 @@ pub const fn {snake}_column(prop: {pascal}Filterable) -> entity::Column {{
     }])
 }
 
-/// Writes the generated mapper file to `opts.dir`.
-///
-/// # Errors
-///
-/// Returns an error if validation or writing fails.
-pub fn create_mapper(opts: &MakeMapperOptions) -> Result<MakerOutput> {
-    let files = generate_mapper_files(opts)?;
-    let written = write_generated_files(&opts.dir, &files, opts.force)?;
-    let snake = to_snake_case(&to_pascal_case(&opts.name));
-    let mut output = MakerOutput {
-        written,
-        wire_report: None,
-        summary: String::new(),
-    };
-    output.summary = format_maker_summary(
-        &output,
-        &[format!(
-            "Declare `pub mod mapper;` inside `src/{snake}/mod.rs`."
-        )],
-    );
-    Ok(output)
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -259,6 +235,44 @@ mod tests {
             files[0]
                 .contents
                 .contains("BookFilterable::Author => entity::Column::AuthorId,")
+        );
+    }
+
+    #[test]
+    fn mapper_handles_default_field_invalid_name_and_non_interactive_missing_name() {
+        let files = generate_mapper_files(&MakeMapperOptions {
+            name: "Author".to_owned(),
+            dir: PathBuf::from("src"),
+            fields: Vec::new(),
+            force: false,
+        })
+        .unwrap();
+        assert!(files[0].contents.contains("name: model.name,"));
+        assert!(!files[0].contents.contains("use veyrheim::Iri;"));
+
+        assert!(
+            generate_mapper_files(&MakeMapperOptions {
+                name: "123Invalid".to_owned(),
+                dir: PathBuf::from("src"),
+                fields: Vec::new(),
+                force: false,
+            })
+            .is_err()
+        );
+
+        let mut prompter = crate::prompt::NonInteractivePrompter;
+        let index = ProjectIndex::default();
+        assert!(
+            resolve_mapper_interactive(
+                &mut prompter,
+                &index,
+                Theme::plain(),
+                None,
+                PathBuf::from("src"),
+                None,
+                false,
+            )
+            .is_err()
         );
     }
 }

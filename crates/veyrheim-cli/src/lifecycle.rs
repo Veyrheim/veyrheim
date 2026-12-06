@@ -196,17 +196,6 @@ pub fn resolve_binary_path(
     Ok(path.join(profile).join(exe_name))
 }
 
-/// Formats the developer startup banner displayed by `veyrheim serve` (plain text).
-#[must_use]
-pub fn format_serve_banner(
-    project: &ProjectContext,
-    addr: &str,
-    watch: bool,
-    release: bool,
-) -> String {
-    format_serve_banner_styled(project, addr, watch, release, Theme::plain())
-}
-
 /// Formats the developer startup banner displayed by `veyrheim serve`, styled with `theme`.
 #[must_use]
 pub fn format_serve_banner_styled(
@@ -278,16 +267,6 @@ pub fn format_serve_banner_styled(
         }
     }
     out
-}
-
-/// Builds and runs the Veyrheim application in development mode, optionally watching for file
-/// changes and hot-reloading the binary on every successful rebuild.
-///
-/// # Errors
-///
-/// Returns an error if the initial build fails, the binary cannot be spawned, or watching fails.
-pub async fn run_serve(project: &ProjectContext, opts: &ServeOptions) -> Result<String> {
-    run_serve_styled(project, opts, Theme::detect_stderr(ColorMode::Auto)).await
 }
 
 /// Builds and runs the Veyrheim application in development mode with styled console output.
@@ -858,7 +837,8 @@ mod tests {
     #[test]
     fn formats_serve_banner_with_url_env_and_watch_mode() {
         let project = sample_project(None);
-        let banner = format_serve_banner(&project, "127.0.0.1:3000", true, false);
+        let banner =
+            format_serve_banner_styled(&project, "127.0.0.1:3000", true, false, Theme::plain());
         assert!(banner.contains("bookstore"));
         assert!(banner.contains("http://127.0.0.1:3000"));
         assert!(banner.contains("enabled (hot reload)"));
@@ -871,5 +851,72 @@ mod tests {
         assert!(styled.contains("http://127.0.0.1:3000"));
         assert!(styled.contains("enabled (hot reload)"));
         assert!(styled.contains(".env, .env.local"));
+    }
+
+    #[test]
+    fn resolve_binary_path_errors_without_name_and_uses_project_root_fallback() {
+        let mut project = sample_project(None);
+        let exe = if cfg!(windows) {
+            "bookstore.exe"
+        } else {
+            "bookstore"
+        };
+        assert_eq!(
+            resolve_binary_path(&project, None, Some("   "), false).unwrap(),
+            PathBuf::from("/workspace/app/target/debug").join(exe)
+        );
+
+        project.bin_name = None;
+        project.package_name = None;
+        let err = resolve_binary_path(&project, None, None, false).unwrap_err();
+        assert!(err.to_string().contains("unable to determine binary name"));
+    }
+
+    #[test]
+    fn reload_filter_handles_empty_nested_and_case_insensitive_paths() {
+        assert!(!should_trigger_reload(Path::new("")));
+        assert!(!should_trigger_reload(Path::new("nested/target/foo.rs")));
+        assert!(!should_trigger_reload(Path::new("nested/.git/HEAD")));
+        assert!(!should_trigger_reload(Path::new("src/main.rs.SWP")));
+        assert!(!should_trigger_reload(Path::new("data/test.sqlite3")));
+        assert!(!should_trigger_reload(Path::new("data/test.db-shm")));
+        assert!(should_trigger_reload(Path::new("crates/api/src/lib.rs")));
+    }
+
+    #[test]
+    fn formats_serve_banner_for_release_no_watch_and_no_env_files() {
+        let mut project = sample_project(None);
+        project.package_name = None;
+        project.bin_name = None;
+        project.env_files_loaded.clear();
+
+        let plain =
+            format_serve_banner_styled(&project, "0.0.0.0:8080", false, true, Theme::plain());
+        assert!(plain.contains("veyrheim-app (release)"));
+        assert!(plain.contains("http://0.0.0.0:8080"));
+        assert!(plain.contains("disabled"));
+        assert!(!plain.contains("Env:"));
+        assert!(!plain.contains('\x1b'));
+
+        let colored =
+            format_serve_banner_styled(&project, "0.0.0.0:8080", false, true, Theme::colored());
+        assert!(colored.contains('\x1b'));
+        assert!(colored.contains("veyrheim-app (release)"));
+        assert!(colored.contains("disabled"));
+        assert!(!colored.contains("Env:"));
+
+        let serve_defaults = ServeOptions::default();
+        assert_eq!(serve_defaults.host, "127.0.0.1");
+        assert_eq!(serve_defaults.port, 3000);
+        assert!(serve_defaults.watch);
+        assert!(!serve_defaults.release);
+
+        let build_defaults = BuildOptions::default();
+        assert!(build_defaults.release);
+        assert!(!build_defaults.all_features);
+
+        let start_defaults = StartOptions::default();
+        assert!(!start_defaults.debug);
+        assert!(!start_defaults.build_if_missing);
     }
 }

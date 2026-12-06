@@ -24,6 +24,16 @@ pub enum DbKind {
     Mysql,
 }
 
+impl From<DbKind> for crate::db::DbBackendKind {
+    fn from(kind: DbKind) -> Self {
+        match kind {
+            DbKind::Sqlite => Self::Sqlite,
+            DbKind::Postgres => Self::Postgres,
+            DbKind::Mysql => Self::Mysql,
+        }
+    }
+}
+
 impl DbKind {
     /// Parses a CLI database backend flag (`sqlite`, `postgres`, or `mysql`).
     ///
@@ -316,9 +326,9 @@ fn render_cargo_toml(
         )
     } else {
         (
-            "veyrheim = { version = \"0.4\", features = [\"openapi\", \"swagger-ui\", \"redoc\", \"scalar\", \"orm\", \"cache\"] }"
+            "veyrheim = { version = \"0.5\", features = [\"openapi\", \"swagger-ui\", \"redoc\", \"scalar\", \"orm\", \"cache\"] }"
                 .to_owned(),
-            "veyrheim-test = \"0.4\"".to_owned(),
+            "veyrheim-test = \"0.5\"".to_owned(),
         )
     };
     format!(

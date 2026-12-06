@@ -509,22 +509,12 @@ pub struct QueryOutput {
     pub json_rows: Vec<serde_json::Value>,
 }
 
-/// Executes an arbitrary SQL query against `database_url` and renders the result in `format`.
+/// Executes an arbitrary SQL query against `database_url` and renders the result styled with
+/// `theme` (JSON output is never styled).
 ///
 /// Result-returning statements (`SELECT`, `PRAGMA`, `SHOW`, `EXPLAIN`, `WITH`, or statements
 /// containing `RETURNING`) are rendered as an aligned [`Table`] or pretty-printed JSON array.
 /// Other statements (DDL/DML) report the number of affected rows.
-///
-/// # Errors
-///
-/// Returns an error if connecting to the database, executing the SQL, or serializing the output
-/// fails.
-pub async fn run_query(database_url: &str, sql: &str, format: OutputFormat) -> Result<String> {
-    run_query_styled(database_url, sql, format, Theme::plain()).await
-}
-
-/// Executes an arbitrary SQL query against `database_url` and renders the result styled with
-/// `theme` (JSON output is never styled).
 ///
 /// # Errors
 ///
@@ -1045,31 +1035,47 @@ $$ LANGUAGE plpgsql;
         assert_eq!(status_after.pending_count, 0);
         assert_eq!(status_after.applied_count, 1);
 
-        let insert_out = run_query(
+        let insert_out = run_query_styled(
             &url,
             "INSERT INTO items (id, name) VALUES (1, 'alpha')",
             OutputFormat::Table,
+            Theme::plain(),
         )
         .await
         .unwrap();
         assert!(insert_out.contains("1 row(s) affected"));
 
-        let select_table = run_query(&url, "SELECT id, name FROM items", OutputFormat::Table)
-            .await
-            .unwrap();
+        let select_table = run_query_styled(
+            &url,
+            "SELECT id, name FROM items",
+            OutputFormat::Table,
+            Theme::plain(),
+        )
+        .await
+        .unwrap();
         assert!(select_table.contains("alpha"));
 
-        let count_table = run_query(&url, "SELECT COUNT(*) AS n FROM items", OutputFormat::Table)
-            .await
-            .unwrap();
+        let count_table = run_query_styled(
+            &url,
+            "SELECT COUNT(*) AS n FROM items",
+            OutputFormat::Table,
+            Theme::plain(),
+        )
+        .await
+        .unwrap();
         assert!(
             count_table.contains('1') && !count_table.contains("NULL"),
             "COUNT(*) on SQLite must decode integer instead of NULL, got:\n{count_table}"
         );
 
-        let select_json = run_query(&url, "SELECT id, name FROM items", OutputFormat::Json)
-            .await
-            .unwrap();
+        let select_json = run_query_styled(
+            &url,
+            "SELECT id, name FROM items",
+            OutputFormat::Json,
+            Theme::plain(),
+        )
+        .await
+        .unwrap();
         assert!(select_json.contains("\"name\": \"alpha\""));
 
         let select_styled = run_query_styled(
@@ -1118,6 +1124,114 @@ $$ LANGUAGE plpgsql;
         assert!(dropped.contains("Dropped SQLite database"));
         assert!(!db_path.exists());
 
+        let _ = fs::remove_dir_all(&work_dir);
+    }
+
+    #[tokio::test]
+    async fn db_edge_cases_queries_seeds_and_error_paths() {
+        let db_path = temp_sqlite_path("edge_cases");
+        let work_dir = std::env::temp_dir().join(format!(
+            "veyrheim_cli_db_edges_{}_{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        let empty_seeds = work_dir.join("empty_seeds");
+        let missing_seeds = work_dir.join("missing_seeds");
+        let specific_seed = work_dir.join("one_seed.sql");
+        fs::create_dir_all(&empty_seeds).unwrap();
+
+        let url = format!("sqlite://{}?mode=rwc", db_path.display());
+
+        assert!(drop_database(&url, true, false).await.is_err());
+        let dropped_missing = drop_database(&url, true, true).await.unwrap();
+        assert!(dropped_missing.contains("does not exist") || dropped_missing.contains("nothing"));
+
+        assert!(test_connection("not-a-valid-url").await.is_err());
+
+        create_database(&url, true).await.unwrap();
+        let second_create = create_database(&url, true).await.unwrap();
+        assert!(second_create.contains("already exists"));
+
+        assert!(
+            run_query_styled(&url, "   ", OutputFormat::Table, Theme::plain())
+                .await
+                .is_err()
+        );
+        assert!(
+            run_query_styled(
+                &url,
+                "SELECT * FROM nonexistent_table",
+                OutputFormat::Table,
+                Theme::plain()
+            )
+            .await
+            .is_err()
+        );
+
+        run_query_styled(
+            &url,
+            "CREATE TABLE types_test (i INTEGER, f REAL, s TEXT, b BOOLEAN, n TEXT)",
+            OutputFormat::Json,
+            Theme::plain(),
+        )
+        .await
+        .unwrap();
+        let insert_json = run_query_styled(
+            &url,
+            "INSERT INTO types_test (i, f, s, b, n) VALUES (42, 3.25, 'hello', 1, NULL)",
+            OutputFormat::Json,
+            Theme::plain(),
+        )
+        .await
+        .unwrap();
+        assert!(insert_json.contains("\"rows_affected\": 1"));
+
+        let typed_table = run_query_styled(
+            &url,
+            "SELECT i, f, s, b, n FROM types_test",
+            OutputFormat::Table,
+            Theme::plain(),
+        )
+        .await
+        .unwrap();
+        assert!(typed_table.contains("42"));
+        assert!(typed_table.contains("3.25"));
+        assert!(typed_table.contains("hello"));
+        assert!(typed_table.contains("NULL"));
+
+        let empty_select = run_query_styled(
+            &url,
+            "SELECT i FROM types_test WHERE i = 999",
+            OutputFormat::Table,
+            Theme::plain(),
+        )
+        .await
+        .unwrap();
+        assert!(empty_select.contains("(0 rows)"));
+
+        let missing_msg = run_seeds(&url, &missing_seeds, None).await.unwrap();
+        assert!(missing_msg.contains("No seed files found"));
+
+        let empty_msg = run_seeds(&url, &empty_seeds, None).await.unwrap();
+        assert!(empty_msg.contains("No `.sql` seed files found"));
+
+        assert!(
+            run_seeds(&url, &empty_seeds, Some(&work_dir.join("nope.sql")))
+                .await
+                .is_err()
+        );
+
+        fs::write(
+            &specific_seed,
+            "INSERT INTO types_test (i, f, s, b, n) VALUES (7, 1.5, 'seeded', 0, NULL);\n",
+        )
+        .unwrap();
+        let seeded_msg = run_seeds(&url, &empty_seeds, Some(&specific_seed))
+            .await
+            .unwrap();
+        assert!(seeded_msg.contains("one_seed.sql"));
+
+        let _ = drop_database(&url, true, true).await;
         let _ = fs::remove_dir_all(&work_dir);
     }
 }

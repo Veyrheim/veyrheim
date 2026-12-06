@@ -1,5 +1,5 @@
-//! Symfony Console-style rendering primitives: banners, callouts, error chains, unified diffs,
-//! file previews, and stderr spinners.
+//! Symfony Console-style rendering primitives: callouts, error chains, unified diffs, and
+//! stderr spinners.
 
 use std::fmt::Write as _;
 use std::io::IsTerminal;
@@ -39,32 +39,6 @@ impl Console {
     /// Returns `true` when this console is attached to an interactive session.
     pub const fn is_interactive(&self) -> bool {
         self.interactive
-    }
-
-    /// Renders the Veyrheim CLI banner with an optional subtitle and horizontal rule.
-    pub fn render_banner(&self, subtitle: Option<&str>) -> String {
-        let header_plain = format!("◆ Veyrheim CLI v{}", crate::VERSION);
-        let rule_len = header_plain
-            .chars()
-            .count()
-            .max(subtitle.map_or(0, |s| s.chars().count()))
-            .max(40);
-
-        let mut out = String::new();
-        let _ = writeln!(
-            out,
-            "{} {} {}",
-            self.theme.accent("◆"),
-            self.theme.heading("Veyrheim CLI"),
-            self.theme.muted(&format!("v{}", crate::VERSION))
-        );
-        if let Some(sub) = subtitle
-            && !sub.is_empty()
-        {
-            let _ = writeln!(out, "  {}", self.theme.muted(sub));
-        }
-        let _ = writeln!(out, "{}", self.theme.muted(&"─".repeat(rule_len)));
-        out
     }
 
     /// Renders a section heading with a subtle underline.
@@ -170,47 +144,6 @@ impl Console {
 
         out
     }
-
-    /// Renders a bounded preview of a newly generated file with line numbers.
-    pub fn render_new_file_preview(&self, path: &str, contents: &str, max_lines: usize) -> String {
-        let mut out = String::new();
-        let _ = writeln!(
-            out,
-            "{} {}",
-            self.theme.status_badge("CREATE"),
-            self.theme.path(path)
-        );
-
-        let all_lines: Vec<&str> = contents.lines().collect();
-        let limit = if max_lines == 0 {
-            all_lines.len()
-        } else {
-            max_lines.min(all_lines.len())
-        };
-        let gutter_width = limit.max(1).to_string().len();
-
-        for (idx, line) in all_lines.iter().take(limit).enumerate() {
-            let num = format!("{:>gutter_width$}", idx + 1);
-            let _ = writeln!(
-                out,
-                "  {} {} {}",
-                self.theme.muted(&num),
-                self.theme.muted("│"),
-                self.theme.success(line)
-            );
-        }
-
-        if all_lines.len() > limit {
-            let remaining = all_lines.len() - limit;
-            let _ = writeln!(
-                out,
-                "  {}",
-                self.theme
-                    .muted(&format!("… ({remaining} more line(s) omitted)"))
-            );
-        }
-        out
-    }
 }
 
 /// Non-intrusive stderr progress spinner that activates only on interactive TTYs.
@@ -269,16 +202,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_banner_and_callouts_plain_and_colored() {
+    fn renders_callouts_plain_and_colored() {
         let plain = Console::plain();
         assert!(!plain.is_interactive());
         assert!(!plain.theme().is_enabled());
-
-        let banner = plain.render_banner(Some("Compile-time JSON-LD & Hydra APIs"));
-        assert!(banner.contains("Veyrheim CLI"));
-        assert!(banner.contains(crate::VERSION));
-        assert!(banner.contains("Compile-time JSON-LD & Hydra APIs"));
-        assert!(!banner.contains('\x1b'));
 
         assert_eq!(plain.render_success("Done"), "✓ Done\n");
         assert_eq!(plain.render_warning("Careful"), "! Careful\n");
@@ -292,7 +219,6 @@ mod tests {
 
         let colored = Console::new(Theme::colored(), true);
         assert!(colored.is_interactive());
-        assert!(colored.render_banner(None).contains('\x1b'));
         assert!(colored.render_success("Done").contains('\x1b'));
         assert!(colored.render_warning("Careful").contains('\x1b'));
         assert!(colored.render_error("Boom").contains('\x1b'));
@@ -330,18 +256,6 @@ mod tests {
         assert!(colored.contains('\x1b'));
         assert!(colored.contains("-old line"));
         assert!(colored.contains("+new line"));
-    }
-
-    #[test]
-    fn renders_new_file_preview_with_truncation() {
-        let content = "line1\nline2\nline3\nline4\n";
-        let preview = Console::plain().render_new_file_preview("src/book/mod.rs", content, 2);
-        assert!(preview.contains("CREATE src/book/mod.rs"));
-        assert!(preview.contains("line1"));
-        assert!(preview.contains("line2"));
-        assert!(!preview.contains("line3"));
-        assert!(preview.contains("2 more line(s) omitted"));
-        assert!(!preview.contains('\x1b'));
     }
 
     #[test]

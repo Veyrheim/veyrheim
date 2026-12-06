@@ -1135,5 +1135,139 @@ mod tests {
             completer.get_completion("au", None).unwrap(),
             Some("Author".to_owned())
         );
+
+        assert_eq!(completer.rank("   ").len(), 4);
+
+        assert_eq!(completer.get_completion("zzz", None).unwrap(), None);
+
+        let sub = completer.rank("ook");
+        assert_eq!(sub, vec!["Book", "BookStatus"]);
+        assert_eq!(
+            completer.get_completion("ook", None).unwrap(),
+            Some("Book".to_owned())
+        );
+        assert_eq!(longest_common_prefix(&[]), "");
+    }
+
+    #[test]
+    fn io_prompter_handles_confirm_select_multi_select_and_errors() {
+        let input = Cursor::new("\nno\nmaybe\n");
+        let mut output = Vec::new();
+        let mut prompter = IoPrompter::new(input, &mut output, true);
+        assert!(prompter.confirm("Proceed?", true).unwrap());
+        assert!(!prompter.confirm("Proceed?", true).unwrap());
+        let err = prompter.confirm("Proceed?", false).unwrap_err();
+        assert!(err.to_string().contains("invalid confirmation"));
+
+        let input = Cursor::new("\nbeta\n9\nghost\n");
+        let mut output = Vec::new();
+        let mut prompter = IoPrompter::new(input, &mut output, true);
+        assert!(prompter.select("Empty", &[], 0).is_err());
+        assert!(prompter.select("OOB", &["alpha"], 2).is_err());
+        assert_eq!(prompter.select("Pick", &["alpha", "beta"], 0).unwrap(), 0);
+        assert_eq!(prompter.select("Pick", &["alpha", "beta"], 0).unwrap(), 1);
+        assert!(prompter.select("Pick", &["alpha", "beta"], 0).is_err());
+        assert!(prompter.select("Pick", &["alpha", "beta"], 0).is_err());
+
+        let input = Cursor::new("\nnone\n1,1,beta\n99\n");
+        let mut output = Vec::new();
+        let mut prompter = IoPrompter::new(input, &mut output, true);
+        assert_eq!(
+            prompter
+                .multi_select("Ops", &["alpha", "beta"], &[1])
+                .unwrap(),
+            vec![1]
+        );
+        assert_eq!(
+            prompter
+                .multi_select("Ops", &["alpha", "beta"], &[0, 1])
+                .unwrap(),
+            Vec::<usize>::new()
+        );
+        assert_eq!(
+            prompter
+                .multi_select("Ops", &["alpha", "beta"], &[])
+                .unwrap(),
+            vec![0, 1]
+        );
+        assert!(
+            prompter
+                .multi_select("Ops", &["alpha", "beta"], &[])
+                .is_err()
+        );
+
+        let input = Cursor::new("\n");
+        let mut output = Vec::new();
+        let mut prompter = IoPrompter::new(input, &mut output, true);
+        assert!(prompter.text("Required", None).is_err());
+        prompter.print_note("note-line");
+        prompter.print_section("sec-title");
+        prompter.print_block("block-body");
+        let rendered = String::from_utf8(output).unwrap();
+        assert!(rendered.contains("note-line"));
+        assert!(rendered.contains("sec-title"));
+        assert!(rendered.contains("block-body"));
+    }
+
+    #[test]
+    fn non_interactive_and_terminal_prompter_defaults_and_errors() {
+        let mut non_int = NonInteractivePrompter;
+        assert!(!non_int.confirm("Continue?", false).unwrap());
+        assert!(non_int.select("Empty", &[], 0).is_err());
+        assert!(non_int.select("OOB", &["a"], 1).is_err());
+        assert_eq!(
+            non_int.multi_select("Multi", &["a", "b"], &[0, 5]).unwrap(),
+            vec![0]
+        );
+
+        let validator = |v: &str| {
+            if v == "ok" {
+                Ok(())
+            } else {
+                Err("must be ok".to_owned())
+            }
+        };
+        assert_eq!(
+            non_int
+                .text_with_options(TextPrompt::new("Field").default("ok").validator(&validator))
+                .unwrap(),
+            "ok"
+        );
+        assert!(
+            non_int
+                .text_with_options(
+                    TextPrompt::new("Field")
+                        .default("bad")
+                        .validator(&validator)
+                )
+                .is_err()
+        );
+
+        let mut term = TerminalPrompter::detect_with_theme(true, Theme::plain());
+        assert!(!term.is_interactive());
+        assert_eq!(term.text("Name", Some("Book")).unwrap(), "Book");
+        assert_eq!(
+            term.text_with_options(TextPrompt::new("Name").default("Book"))
+                .unwrap(),
+            "Book"
+        );
+        assert!(term.confirm("Ok?", true).unwrap());
+        assert_eq!(term.select("Pick", &["a", "b"], 1).unwrap(), 1);
+        let items = [SelectItem::new("a", ""), SelectItem::new("b", "desc")];
+        assert_eq!(items[0].to_string(), "a");
+        assert_eq!(term.select_items("Pick", &items, 0).unwrap(), 0);
+        assert_eq!(
+            term.multi_select("Multi", &["a", "b"], &[1]).unwrap(),
+            vec![1]
+        );
+        term.print_note("ignored");
+        term.print_section("ignored");
+        term.print_block("ignored");
+
+        assert_eq!(PromptCancelled.to_string(), "prompt cancelled by user");
+        let canceled: Result<()> = map_inquire_error(Err(InquireError::OperationCanceled));
+        assert!(canceled.unwrap_err().is::<PromptCancelled>());
+        let interrupted: Result<()> = map_inquire_error(Err(InquireError::OperationInterrupted));
+        assert!(interrupted.unwrap_err().is::<PromptCancelled>());
     }
 }

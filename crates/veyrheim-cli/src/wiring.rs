@@ -1,11 +1,6 @@
 //! Pure, idempotent `src/lib.rs` auto-wiring engine for generated modules, resources, voters,
 //! lifecycle hooks, and authenticators.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
-use anyhow::{Context, Result};
-
 /// Item to wire into a Veyrheim project's `src/lib.rs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireItem {
@@ -43,19 +38,6 @@ pub enum WireItem {
         /// Authenticator struct name.
         struct_name: String,
     },
-}
-
-/// Summary of changes applied (or manual hints required) when wiring into `src/lib.rs`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WireReport {
-    /// Path to the target file.
-    pub file: PathBuf,
-    /// `true` if the file contents were modified.
-    pub modified: bool,
-    /// Human-readable list of applied edits.
-    pub changes: Vec<String>,
-    /// Manual follow-up instructions when automatic builder wiring could not be located.
-    pub manual_hints: Vec<String>,
 }
 
 /// Applies wiring for `item` to `source`, returning `(updated_source, changes, manual_hints)`.
@@ -123,28 +105,6 @@ pub fn apply_wiring_to_source(source: &str, item: &WireItem) -> (String, Vec<Str
     }
 
     (updated, changes, manual_hints)
-}
-
-/// Reads `lib_rs`, applies wiring for `item`, and writes the updated file if modified.
-///
-/// # Errors
-///
-/// Returns an error if `lib_rs` cannot be read or written.
-pub fn wire_into_lib_rs(lib_rs: &Path, item: &WireItem) -> Result<WireReport> {
-    let original = fs::read_to_string(lib_rs)
-        .with_context(|| format!("failed to read `{}`", lib_rs.display()))?;
-    let (updated, changes, manual_hints) = apply_wiring_to_source(&original, item);
-    let modified = updated != original;
-    if modified {
-        fs::write(lib_rs, updated)
-            .with_context(|| format!("failed to write `{}`", lib_rs.display()))?;
-    }
-    Ok(WireReport {
-        file: lib_rs.to_path_buf(),
-        modified,
-        changes,
-        manual_hints,
-    })
 }
 
 fn contains_line(source: &str, target: &str) -> bool {
@@ -242,7 +202,7 @@ fn insert_builder_calls(
     *source = join_lines(&lines, source.ends_with('\n'));
 }
 
-fn join_lines(lines: &[String], trailing_newline: bool) -> String {
+pub(crate) fn join_lines(lines: &[String], trailing_newline: bool) -> String {
     let mut out = lines.join("\n");
     if trailing_newline || !out.is_empty() {
         out.push('\n');

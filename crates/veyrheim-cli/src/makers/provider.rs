@@ -4,11 +4,10 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, SelectItem, TextPrompt};
-use crate::scaffold_resource::{GeneratedFile, write_generated_files};
+use crate::scaffold_resource::GeneratedFile;
 
 /// Kind of state provider to generate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -59,52 +58,6 @@ pub struct MakeProviderOptions {
     pub state_type: String,
     /// Overwrite existing files if present.
     pub force: bool,
-}
-
-/// Resolves [`MakeProviderOptions`] interactively when flags are omitted.
-///
-/// # Errors
-///
-/// Returns an error if required values are missing or invalid.
-#[allow(clippy::too_many_arguments)]
-pub fn resolve_provider_interactive(
-    prompter: &mut dyn Prompter,
-    resource: Option<String>,
-    kind: Option<String>,
-    name: Option<String>,
-    uri_var: Option<String>,
-    dir: PathBuf,
-    state_field: Option<String>,
-    state_type: Option<String>,
-    force: bool,
-) -> Result<MakeProviderOptions> {
-    let resolved_resource = match resource {
-        Some(r) => r,
-        None => prompter.text("Target resource name (PascalCase, e.g. Book)", None)?,
-    };
-    let resolved_kind = match kind {
-        Some(raw) => ProviderKind::parse(&raw)?,
-        None if prompter.is_interactive() => {
-            let idx =
-                prompter.select("Provider kind", &["item", "collection", "subresource"], 0)?;
-            match idx {
-                1 => ProviderKind::Collection,
-                2 => ProviderKind::Subresource,
-                _ => ProviderKind::Item,
-            }
-        }
-        None => ProviderKind::Item,
-    };
-    Ok(MakeProviderOptions {
-        resource: resolved_resource,
-        kind: resolved_kind,
-        name,
-        uri_var,
-        dir,
-        state_field: state_field.unwrap_or_else(|| "db".to_owned()),
-        state_type: state_type.unwrap_or_else(|| "DatabaseConnection".to_owned()),
-        force,
-    })
 }
 
 /// Project-aware interactive wizard for `veyrheim make:provider`.
@@ -370,29 +323,6 @@ impl CollectionProvider<{res_pascal}, {provider_name}UriVars> for {provider_name
     ))
 }
 
-/// Writes the generated provider file to `opts.dir`.
-///
-/// # Errors
-///
-/// Returns an error if validation or writing fails.
-pub fn create_provider(opts: &MakeProviderOptions) -> Result<MakerOutput> {
-    let files = generate_provider_files(opts)?;
-    let written = write_generated_files(&opts.dir, &files, opts.force)?;
-    let res_snake = to_snake_case(&to_pascal_case(&opts.resource));
-    let mut output = MakerOutput {
-        written,
-        wire_report: None,
-        summary: String::new(),
-    };
-    output.summary = format_maker_summary(
-        &output,
-        &[format!(
-            "Export the provider in `src/{res_snake}/provider/mod.rs` and bind it in `#[api(operations(...))]`."
-        )],
-    );
-    Ok(output)
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -439,5 +369,86 @@ mod tests {
                 .contains("impl UriVariables for AuthorBooksProviderUriVars")
         );
         assert!(sub[0].contents.contains("pub author_id: String"));
+    }
+
+    #[test]
+    fn provider_parses_kinds_generates_collection_and_rejects_invalid_inputs() {
+        assert_eq!(ProviderKind::parse("item").unwrap(), ProviderKind::Item);
+        assert_eq!(
+            ProviderKind::parse("list").unwrap(),
+            ProviderKind::Collection
+        );
+        assert_eq!(
+            ProviderKind::parse("sub").unwrap(),
+            ProviderKind::Subresource
+        );
+        assert!(ProviderKind::parse("invalid").is_err());
+
+        let coll = generate_provider_files(&MakeProviderOptions {
+            resource: "Book".to_owned(),
+            kind: ProviderKind::Collection,
+            name: None,
+            uri_var: None,
+            dir: PathBuf::from("src"),
+            state_field: "store".to_owned(),
+            state_type: "BookStore".to_owned(),
+            force: false,
+        })
+        .unwrap();
+        assert_eq!(
+            coll[0].relative_path,
+            Path::new("book/provider/collection.rs")
+        );
+        assert!(coll[0].contents.contains("impl CollectionProvider<Book>"));
+        assert!(
+            !coll[0]
+                .contents
+                .contains("use sea_orm::DatabaseConnection;")
+        );
+
+        assert!(
+            generate_provider_files(&MakeProviderOptions {
+                resource: "123Bad".to_owned(),
+                kind: ProviderKind::Item,
+                name: None,
+                uri_var: None,
+                dir: PathBuf::from("src"),
+                state_field: "db".to_owned(),
+                state_type: "DatabaseConnection".to_owned(),
+                force: false,
+            })
+            .is_err()
+        );
+        assert!(
+            generate_provider_files(&MakeProviderOptions {
+                resource: "Book".to_owned(),
+                kind: ProviderKind::Item,
+                name: Some("99Bad".to_owned()),
+                uri_var: None,
+                dir: PathBuf::from("src"),
+                state_field: "db".to_owned(),
+                state_type: "DatabaseConnection".to_owned(),
+                force: false,
+            })
+            .is_err()
+        );
+
+        let mut prompter = crate::prompt::NonInteractivePrompter;
+        let index = ProjectIndex::default();
+        assert!(
+            resolve_provider_wizard(
+                &mut prompter,
+                &index,
+                None,
+                None,
+                None,
+                None,
+                PathBuf::from("src"),
+                None,
+                None,
+                false,
+            )
+            .is_err()
+        );
     }
 }

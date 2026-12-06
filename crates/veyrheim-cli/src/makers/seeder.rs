@@ -5,11 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
 
-use crate::makers::{MakerOutput, format_maker_summary};
 use crate::naming::{is_valid_rust_ident, pluralize, to_pascal_case, to_snake_case};
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, SelectItem, TextPrompt};
-use crate::scaffold_resource::{GeneratedFile, write_generated_files};
+use crate::scaffold_resource::GeneratedFile;
 
 /// Format of seeder to generate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -202,26 +201,6 @@ pub async fn seed_{snake}(db: &DatabaseConnection) -> Result<(), DbErr> {{
     Ok(files)
 }
 
-/// Writes the generated seeder file(s) to `opts.project_dir`.
-///
-/// # Errors
-///
-/// Returns an error if validation or writing fails.
-pub fn create_seeder(opts: &MakeSeederOptions) -> Result<MakerOutput> {
-    let files = generate_seeder_files(opts)?;
-    let written = write_generated_files(&opts.project_dir, &files, opts.force)?;
-    let mut output = MakerOutput {
-        written,
-        wire_report: None,
-        summary: String::new(),
-    };
-    output.summary = format_maker_summary(
-        &output,
-        &["Run `veyrheim db:seed` to execute SQL seed scripts.".to_owned()],
-    );
-    Ok(output)
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -245,5 +224,68 @@ mod tests {
         assert_eq!(files[1].relative_path, Path::new("src/seeders/book.rs"));
         assert!(files[1].contents.contains("pub async fn seed_book"));
         assert!(files[1].contents.contains("db.execute_raw(stmt).await?"));
+    }
+
+    #[test]
+    fn seeder_parses_formats_generates_single_formats_and_rejects_invalid_inputs() {
+        assert_eq!(SeederFormat::parse("sql").unwrap(), SeederFormat::Sql);
+        assert_eq!(SeederFormat::parse("rs").unwrap(), SeederFormat::Rust);
+        assert_eq!(SeederFormat::parse("all").unwrap(), SeederFormat::Both);
+        assert!(SeederFormat::parse("yaml").is_err());
+
+        let sql_only = generate_seeder_files(&MakeSeederOptions {
+            name: "Author".to_owned(),
+            table: Some("writers".to_owned()),
+            format: SeederFormat::Sql,
+            project_dir: PathBuf::from("."),
+            timestamp: Some("20260102".to_owned()),
+            force: false,
+        })
+        .unwrap();
+        assert_eq!(sql_only.len(), 1);
+        assert!(sql_only[0].contents.contains("INSERT INTO writers"));
+
+        let rust_only = generate_seeder_files(&MakeSeederOptions {
+            name: "Author".to_owned(),
+            table: None,
+            format: SeederFormat::Rust,
+            project_dir: PathBuf::from("."),
+            timestamp: None,
+            force: false,
+        })
+        .unwrap();
+        assert_eq!(rust_only.len(), 1);
+        assert_eq!(
+            rust_only[0].relative_path,
+            Path::new("src/seeders/author.rs")
+        );
+
+        assert!(
+            generate_seeder_files(&MakeSeederOptions {
+                name: "123Invalid".to_owned(),
+                table: None,
+                format: SeederFormat::Sql,
+                project_dir: PathBuf::from("."),
+                timestamp: None,
+                force: false,
+            })
+            .is_err()
+        );
+
+        let mut prompter = crate::prompt::NonInteractivePrompter;
+        let index = ProjectIndex::default();
+        assert!(
+            resolve_seeder_interactive(
+                &mut prompter,
+                &index,
+                None,
+                false,
+                false,
+                None,
+                PathBuf::from("."),
+                false,
+            )
+            .is_err()
+        );
     }
 }
