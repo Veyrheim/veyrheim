@@ -8,6 +8,11 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### CLI
+- Fixed `Table::render_styled` collapsing columns to single characters when a PTY reports zero width (`0x0`) by enabling `ContentArrangement::Dynamic` only when terminal width is positive.
+- Fixed CLI integration and project-discovery tests failing in interactive terminals, under `CLICOLOR_FORCE=1`, or when `DATABASE_URL` is exported in the host shell.
+- Removed dead legacy `create_*` maker entrypoints, superseded `*_interactive` resolvers, duplicate plain/styled rendering wrappers, and duplicated `syn` AST helpers across `veyrheim-cli`, added crate `README.md` and `LICENSE.md`, and updated `veyrheim new` project templates to target `veyrheim 0.5` and `veyrheim-test 0.5`.
+
 ## [v0.5.0] - 2026-12-06
 
 ### Framework
