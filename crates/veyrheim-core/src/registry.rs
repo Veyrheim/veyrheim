@@ -261,15 +261,7 @@ where
                 user,
             );
             let out = self.processor.process(input, &ctx).await?;
-            match out {
-                Some(dto) => {
-                    let val = serde_json::to_value(dto).map_err(|err| {
-                        ApiError::internal(format!("Failed to serialize custom output DTO: {err}"))
-                    })?;
-                    Ok(Some(TypedResult::CustomDto(val)))
-                }
-                None => Ok(None),
-            }
+            serialize_custom_output(out)
         })
     }
 }
@@ -330,17 +322,22 @@ where
                 user,
             );
             let out = self.processor.process(resource, &ctx).await?;
-            match out {
-                Some(dto) => {
-                    let val = serde_json::to_value(dto).map_err(|err| {
-                        ApiError::internal(format!("Failed to serialize custom output DTO: {err}"))
-                    })?;
-                    Ok(Some(TypedResult::CustomDto(val)))
-                }
-                None => Ok(None),
-            }
+            serialize_custom_output(out)
         })
     }
+}
+
+fn serialize_custom_output<R, Output: Serialize>(
+    out: Option<Output>,
+) -> Result<Option<TypedResult<R>>, ApiError> {
+    out.map(|dto| {
+        serde_json::to_value(dto)
+            .map(TypedResult::CustomDto)
+            .map_err(|err| {
+                ApiError::internal(format!("Failed to serialize custom output DTO: {err}"))
+            })
+    })
+    .transpose()
 }
 
 fn deserialize_typed_input<Input: DeserializeOwned>(body: &[u8]) -> Result<Input, ApiError> {
@@ -457,6 +454,35 @@ impl StateRegistry {
             .ok_or_else(type_name::<S>)
     }
 
+    fn resolve_concrete<T: Send + Sync + 'static>(
+        &self,
+        resource_name: &'static str,
+        operation: &'static OperationMetadata,
+        role: BindingRole,
+        from_registry: impl FnOnce(&Self) -> Result<Option<T>, &'static str>,
+    ) -> Result<Arc<T>, MissingBinding> {
+        if let Some(arc) = self.get::<T>() {
+            return Ok(arc);
+        }
+        match from_registry(self) {
+            Ok(Some(instance)) => Ok(Arc::new(instance)),
+            Ok(None) => Err(MissingBinding {
+                resource_name,
+                operation,
+                role,
+                type_name: type_name::<T>(),
+                missing_state: None,
+            }),
+            Err(missing_state) => Err(MissingBinding {
+                resource_name,
+                operation,
+                role,
+                type_name: type_name::<T>(),
+                missing_state: Some(missing_state),
+            }),
+        }
+    }
+
     /// Resolves a registered concrete type `P` as an erased [`ItemProvider`], falling back to
     /// [`ItemProvider::from_registry`] when `P` was not explicitly registered.
     ///
@@ -474,30 +500,14 @@ impl StateRegistry {
         V: UriVariables,
         P: ItemProvider<R, V>,
     {
-        if let Some(arc) = self.get::<P>() {
-            let erased: Arc<dyn ErasedItemProvider<R, V>> = arc;
-            return Ok(erased);
-        }
-        match P::from_registry(self) {
-            Ok(Some(instance)) => {
-                let erased: Arc<dyn ErasedItemProvider<R, V>> = Arc::new(instance);
-                Ok(erased)
-            }
-            Ok(None) => Err(MissingBinding {
-                resource_name,
-                operation,
-                role: BindingRole::ItemProvider,
-                type_name: type_name::<P>(),
-                missing_state: None,
-            }),
-            Err(missing_state) => Err(MissingBinding {
-                resource_name,
-                operation,
-                role: BindingRole::ItemProvider,
-                type_name: type_name::<P>(),
-                missing_state: Some(missing_state),
-            }),
-        }
+        let resolved = self.resolve_concrete::<P>(
+            resource_name,
+            operation,
+            BindingRole::ItemProvider,
+            P::from_registry,
+        )?;
+        let erased: Arc<dyn ErasedItemProvider<R, V>> = resolved;
+        Ok(erased)
     }
 
     /// Resolves a registered concrete type `P` as an erased [`CollectionProvider`], falling back
@@ -517,30 +527,14 @@ impl StateRegistry {
         V: UriVariables,
         P: CollectionProvider<R, V>,
     {
-        if let Some(arc) = self.get::<P>() {
-            let erased: Arc<dyn ErasedCollectionProvider<R, V>> = arc;
-            return Ok(erased);
-        }
-        match P::from_registry(self) {
-            Ok(Some(instance)) => {
-                let erased: Arc<dyn ErasedCollectionProvider<R, V>> = Arc::new(instance);
-                Ok(erased)
-            }
-            Ok(None) => Err(MissingBinding {
-                resource_name,
-                operation,
-                role: BindingRole::CollectionProvider,
-                type_name: type_name::<P>(),
-                missing_state: None,
-            }),
-            Err(missing_state) => Err(MissingBinding {
-                resource_name,
-                operation,
-                role: BindingRole::CollectionProvider,
-                type_name: type_name::<P>(),
-                missing_state: Some(missing_state),
-            }),
-        }
+        let resolved = self.resolve_concrete::<P>(
+            resource_name,
+            operation,
+            BindingRole::CollectionProvider,
+            P::from_registry,
+        )?;
+        let erased: Arc<dyn ErasedCollectionProvider<R, V>> = resolved;
+        Ok(erased)
     }
 
     /// Resolves a registered concrete type `P` as an erased subresource [`CollectionProvider`],
@@ -561,31 +555,12 @@ impl StateRegistry {
         V: UriVariables,
         P: CollectionProvider<R, V>,
     {
-        let resolved = if let Some(arc) = self.get::<P>() {
-            arc
-        } else {
-            match P::from_registry(self) {
-                Ok(Some(instance)) => Arc::new(instance),
-                Ok(None) => {
-                    return Err(MissingBinding {
-                        resource_name,
-                        operation,
-                        role: BindingRole::CollectionProvider,
-                        type_name: type_name::<P>(),
-                        missing_state: None,
-                    });
-                }
-                Err(missing_state) => {
-                    return Err(MissingBinding {
-                        resource_name,
-                        operation,
-                        role: BindingRole::CollectionProvider,
-                        type_name: type_name::<P>(),
-                        missing_state: Some(missing_state),
-                    });
-                }
-            }
-        };
+        let resolved = self.resolve_concrete::<P>(
+            resource_name,
+            operation,
+            BindingRole::CollectionProvider,
+            P::from_registry,
+        )?;
         let erased: Arc<dyn ErasedSubresourceCollectionProvider<R>> =
             Arc::new(SubresourceCollectionAdapter::<R, V, P>::new(resolved));
         Ok(erased)
@@ -604,26 +579,12 @@ impl StateRegistry {
         V: UriVariables,
         Pr: Processor<R, Input, Output, V>,
     {
-        if let Some(arc) = self.get::<Pr>() {
-            return Ok(arc);
-        }
-        match Pr::from_registry(self) {
-            Ok(Some(instance)) => Ok(Arc::new(instance)),
-            Ok(None) => Err(MissingBinding {
-                resource_name,
-                operation,
-                role: BindingRole::Processor,
-                type_name: type_name::<Pr>(),
-                missing_state: None,
-            }),
-            Err(missing_state) => Err(MissingBinding {
-                resource_name,
-                operation,
-                role: BindingRole::Processor,
-                type_name: type_name::<Pr>(),
-                missing_state: Some(missing_state),
-            }),
-        }
+        self.resolve_concrete::<Pr>(
+            resource_name,
+            operation,
+            BindingRole::Processor,
+            Pr::from_registry,
+        )
     }
 
     /// Resolves a registered concrete type `Pr` as an erased [`Processor`], falling back to
@@ -913,4 +874,408 @@ inventory::collect!(DiscoveredResourceMeta);
 #[cfg(feature = "auto-discovery")]
 pub fn discovered_resource_metadata() -> impl Iterator<Item = &'static ResourceMetadata> {
     inventory::iter::<DiscoveredResourceMeta>().map(|entry| entry.metadata)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::{Deserialize, Serialize};
+
+    use super::*;
+    use crate::{
+        CollectionContext, ConstraintViolation, HttpMethod, ItemContext, NoFilterable, NoFilters,
+        OperationKind, Page, PaginationConfig, SingleId, StatusCode, ValidateResource, block_on,
+    };
+
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    struct Item {
+        id: i32,
+        name: String,
+    }
+
+    #[derive(Deserialize)]
+    struct ItemWrite {
+        name: String,
+    }
+
+    impl ValidateResource for Item {}
+
+    static ITEM_OP_POST: OperationMetadata = OperationMetadata {
+        name: "item_post",
+        kind: OperationKind::Post,
+        method: HttpMethod::Post,
+        uri_template: "/items",
+        status_code: StatusCode::CREATED,
+        provider_type: None,
+        processor_type: Some("ItemProc"),
+        summary: None,
+        description: None,
+        deprecated: false,
+        deprecation_reason: None,
+        sunset: None,
+        tag: None,
+        normalization_groups: &[],
+        denormalization_groups: &[],
+        uri_variables: &[],
+        is_subresource: false,
+        security: None,
+        security_post_denormalize: None,
+        security_message: None,
+        has_security_fn: false,
+        validation_groups: &[],
+        messenger: false,
+        cache_headers: None,
+    };
+
+    static ITEM_OP_PATCH: OperationMetadata = OperationMetadata {
+        name: "item_patch",
+        kind: OperationKind::Patch,
+        method: HttpMethod::Patch,
+        uri_template: "/items/{id}",
+        status_code: StatusCode::OK,
+        provider_type: None,
+        processor_type: Some("ItemProc"),
+        summary: None,
+        description: None,
+        deprecated: false,
+        deprecation_reason: None,
+        sunset: None,
+        tag: None,
+        normalization_groups: &[],
+        denormalization_groups: &[],
+        uri_variables: &[],
+        is_subresource: false,
+        security: None,
+        security_post_denormalize: None,
+        security_message: None,
+        has_security_fn: false,
+        validation_groups: &[],
+        messenger: false,
+        cache_headers: None,
+    };
+
+    impl ApiResource for Item {
+        type Id = i32;
+        type UriVariables = SingleId<i32>;
+        type Filterable = NoFilterable;
+        type Filters = NoFilters;
+        type ReadDto = Self;
+        type WriteDto = ItemWrite;
+        type PatchDto = ItemWrite;
+
+        const METADATA: &'static ResourceMetadata = &ResourceMetadata {
+            short_name: "Item",
+            rust_type_name: "Item",
+            base_path: "/items",
+            jsonld_types: &[],
+            description: None,
+            tag: None,
+            properties: &[],
+            operations: &[],
+            pagination: PaginationConfig::DEFAULT,
+            filters: &[],
+            default_order: &[],
+            property_filter_enabled: false,
+            max_depth: None,
+            security: None,
+            cache_headers: None,
+        };
+
+        fn id(&self) -> &Self::Id {
+            &self.id
+        }
+
+        fn to_read_dto(&self) -> Self::ReadDto {
+            self.clone()
+        }
+
+        fn from_write_dto(dto: Self::WriteDto) -> Result<Self, ApiError> {
+            Ok(Self {
+                id: 1,
+                name: dto.name,
+            })
+        }
+
+        fn apply_write_dto(&mut self, dto: Self::WriteDto) -> Result<(), ApiError> {
+            self.name = dto.name;
+            Ok(())
+        }
+
+        fn apply_patch_dto(&mut self, dto: Self::PatchDto) -> Result<(), ApiError> {
+            self.name = dto.name;
+            Ok(())
+        }
+    }
+
+    #[derive(Clone)]
+    struct SharedPrefix(String);
+
+    struct FactoryProvider(String);
+
+    impl ItemProvider<Item, SingleId<i32>> for FactoryProvider {
+        fn from_registry(registry: &StateRegistry) -> Result<Option<Self>, &'static str> {
+            let prefix = registry.resolve_state::<SharedPrefix>()?;
+            Ok(Some(Self(prefix.0)))
+        }
+
+        fn provide(
+            &self,
+            ctx: &ItemContext<Item, SingleId<i32>>,
+        ) -> impl std::future::Future<Output = Result<Option<Item>, ApiError>> + Send {
+            let id = *ctx.id();
+            std::future::ready(Ok(Some(Item {
+                id,
+                name: format!("{}-{id}", self.0),
+            })))
+        }
+    }
+
+    impl CollectionProvider<Item, SingleId<i32>> for FactoryProvider {
+        fn from_registry(registry: &StateRegistry) -> Result<Option<Self>, &'static str> {
+            let prefix = registry.resolve_state::<SharedPrefix>()?;
+            Ok(Some(Self(prefix.0)))
+        }
+
+        fn provide(
+            &self,
+            ctx: &CollectionContext<Item, SingleId<i32>>,
+        ) -> impl std::future::Future<Output = Result<Page<Item>, ApiError>> + Send {
+            std::future::ready(Ok(Page::numbered(
+                vec![Item {
+                    id: *ctx.uri_variables().id(),
+                    name: self.0.clone(),
+                }],
+                1,
+                30,
+                1,
+            )))
+        }
+    }
+
+    struct ManualProvider;
+    impl ItemProvider<Item, SingleId<i32>> for ManualProvider {
+        fn provide(
+            &self,
+            _ctx: &ItemContext<Item, SingleId<i32>>,
+        ) -> impl std::future::Future<Output = Result<Option<Item>, ApiError>> + Send {
+            std::future::ready(Ok(None))
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct CustomIn {
+        label: String,
+    }
+
+    #[derive(Serialize)]
+    struct CustomOut {
+        echoed: String,
+    }
+
+    struct TypedProc {
+        return_none: bool,
+    }
+
+    impl Processor<Item, CustomIn, Item, SingleId<i32>> for TypedProc {
+        fn process(
+            &self,
+            data: CustomIn,
+            _ctx: &ProcessContext<Item, SingleId<i32>>,
+        ) -> impl std::future::Future<Output = Result<Option<Item>, ApiError>> + Send {
+            if self.return_none {
+                return std::future::ready(Ok(None));
+            }
+            std::future::ready(Ok(Some(Item {
+                id: 7,
+                name: data.label,
+            })))
+        }
+    }
+
+    impl Processor<Item, CustomIn, CustomOut, SingleId<i32>> for TypedProc {
+        fn process(
+            &self,
+            data: CustomIn,
+            _ctx: &ProcessContext<Item, SingleId<i32>>,
+        ) -> impl std::future::Future<Output = Result<Option<CustomOut>, ApiError>> + Send {
+            if self.return_none {
+                return std::future::ready(Ok(None));
+            }
+            std::future::ready(Ok(Some(CustomOut { echoed: data.label })))
+        }
+    }
+
+    impl Processor<Item, Item, CustomOut, SingleId<i32>> for TypedProc {
+        fn process(
+            &self,
+            data: Item,
+            _ctx: &ProcessContext<Item, SingleId<i32>>,
+        ) -> impl std::future::Future<Output = Result<Option<CustomOut>, ApiError>> + Send {
+            std::future::ready(Ok(Some(CustomOut { echoed: data.name })))
+        }
+    }
+
+    #[test]
+    fn registry_insert_replace_and_resolve_state() {
+        let mut reg = StateRegistry::new();
+        reg.insert(1_i32);
+        reg.insert(2_i32);
+        assert_eq!(*reg.get::<i32>().unwrap(), 2);
+        assert_eq!(reg.instance_type_names().len(), 1);
+
+        reg.insert_state(SharedPrefix("v1".into()));
+        reg.insert_state(SharedPrefix("v2".into()));
+        assert_eq!(reg.resolve_state::<SharedPrefix>().unwrap().0, "v2");
+        assert_eq!(reg.state_type_names().len(), 1);
+        assert!(reg.resolve_state::<String>().is_err());
+    }
+
+    #[test]
+    fn registry_resolves_via_factory_and_formats_missing_bindings() {
+        let mut reg = StateRegistry::new();
+
+        let err_manual = reg
+            .resolve_item_provider::<Item, SingleId<i32>, ManualProvider>("Item", &ITEM_OP_POST)
+            .err()
+            .unwrap();
+        let msg_manual = err_manual.to_string();
+        assert!(msg_manual.contains("Item"));
+        assert!(msg_manual.contains(".provider(...)"));
+
+        let err_state = reg
+            .resolve_item_provider::<Item, SingleId<i32>, FactoryProvider>("Item", &ITEM_OP_POST)
+            .err()
+            .unwrap();
+        assert!(err_state.missing_state.is_some());
+        assert!(err_state.to_string().contains(".state(...)"));
+
+        reg.insert_state(SharedPrefix("ok".into()));
+        let item_p = reg
+            .resolve_item_provider::<Item, SingleId<i32>, FactoryProvider>("Item", &ITEM_OP_POST)
+            .unwrap();
+        let item_ctx =
+            ItemContext::<Item, SingleId<i32>>::new(SingleId::new(5), &ITEM_OP_POST, None);
+        let item = block_on(item_p.provide_erased(&item_ctx)).unwrap().unwrap();
+        assert_eq!(item.name, "ok-5");
+
+        let sub_p = reg
+            .resolve_subresource_collection_provider::<Item, SingleId<i32>, FactoryProvider>(
+                "Item",
+                &ITEM_OP_POST,
+            )
+            .unwrap();
+        let pagination = crate::PaginationInput::new(1, 30).unwrap();
+        let page = block_on(sub_p.provide_subresource(
+            &[("id", "9")],
+            NoFilters,
+            crate::OrderSpec::default(),
+            pagination.clone(),
+            &ITEM_OP_POST,
+            None,
+        ))
+        .unwrap();
+        assert_eq!(page.items[0].id, 9);
+
+        let bad_seg = block_on(sub_p.provide_subresource(
+            &[("id", "nope")],
+            NoFilters,
+            crate::OrderSpec::default(),
+            pagination,
+            &ITEM_OP_POST,
+            None,
+        ))
+        .unwrap_err();
+        assert_eq!(bad_seg.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn typed_adapters_handle_validation_empty_body_none_and_patch() {
+        let mut reg = StateRegistry::new();
+        reg.insert(TypedProc { return_none: false });
+
+        let fail_validator: DtoValidator<CustomIn> =
+            |_| Err(vec![ConstraintViolation::new("label", "too short")]);
+
+        let in_adapter = reg
+            .resolve_typed_input_processor_with_validator::<Item, CustomIn, TypedProc>(
+                "Item",
+                &ITEM_OP_POST,
+                Some(fail_validator),
+            )
+            .unwrap();
+        let val_err = block_on(in_adapter.execute_typed(
+            br#"{"label":"x"}"#,
+            None,
+            None,
+            &ITEM_OP_POST,
+            None,
+        ))
+        .unwrap_err();
+        assert_eq!(val_err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let bad_json = block_on(in_adapter.execute_typed(b"{bad", None, None, &ITEM_OP_POST, None))
+            .unwrap_err();
+        assert_eq!(bad_json.status(), StatusCode::BAD_REQUEST);
+
+        let empty_body =
+            block_on(in_adapter.execute_typed(b"   ", None, None, &ITEM_OP_POST, None))
+                .unwrap_err();
+        assert_eq!(empty_body.status(), StatusCode::BAD_REQUEST);
+
+        let custom_io_adapter = reg
+            .resolve_typed_io_processor::<Item, CustomIn, CustomOut, TypedProc>(
+                "Item",
+                &ITEM_OP_POST,
+            )
+            .unwrap();
+        let io_res = block_on(custom_io_adapter.execute_typed(
+            br#"{"label":"hi"}"#,
+            None,
+            None,
+            &ITEM_OP_POST,
+            None,
+        ))
+        .unwrap()
+        .unwrap();
+        match io_res {
+            TypedResult::CustomDto(v) => assert_eq!(v["echoed"], "hi"),
+            TypedResult::Resource(_) => panic!("expected json"),
+        }
+
+        let out_adapter = reg
+            .resolve_typed_output_processor::<Item, CustomOut, TypedProc>("Item", &ITEM_OP_PATCH)
+            .unwrap();
+        let prev = Item {
+            id: 3,
+            name: "old".into(),
+        };
+        let patched = block_on(out_adapter.execute_typed(
+            br#"{"name":"new"}"#,
+            Some(SingleId::new(3)),
+            Some(prev),
+            &ITEM_OP_PATCH,
+            None,
+        ))
+        .unwrap()
+        .unwrap();
+        match patched {
+            TypedResult::CustomDto(v) => assert_eq!(v["echoed"], "new"),
+            TypedResult::Resource(_) => panic!("expected json"),
+        }
+
+        reg.insert(TypedProc { return_none: true });
+        let none_adapter = reg
+            .resolve_typed_input_processor::<Item, CustomIn, TypedProc>("Item", &ITEM_OP_POST)
+            .unwrap();
+        assert!(
+            block_on(none_adapter.execute_typed(
+                br#"{"label":"hi"}"#,
+                None,
+                None,
+                &ITEM_OP_POST,
+                None,
+            ))
+            .unwrap()
+            .is_none()
+        );
+    }
 }

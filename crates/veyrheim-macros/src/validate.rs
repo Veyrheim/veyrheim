@@ -355,3 +355,162 @@ fn validate_subresource(op: &ParsedOperation, errors: &mut Vec<syn::Error>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::parse_resource;
+
+    fn parse_and_validate(src: &str) -> syn::Result<()> {
+        let input: syn::DeriveInput = syn::parse_str(src)?;
+        let parsed = parse_resource(&input)?;
+        validate_resource(&parsed).map(|_| ())
+    }
+
+    #[test]
+    fn accepts_valid_resource_with_crud_filters_and_custom_op() {
+        let src = r#"
+            #[api(
+                path = "/books",
+                pagination(items_per_page = 20, max_items_per_page = 100),
+                order(title = "asc"),
+                related_filter(path = "author.name", kind = "search", strategy = "partial"),
+                operations(
+                    get(provider = BookProvider),
+                    get_collection(provider = BookProvider),
+                    post(processor = BookProcessor),
+                    put(provider = BookProvider, processor = BookProcessor),
+                    patch(provider = BookProvider, processor = BookProcessor),
+                    delete(provider = BookProvider, processor = BookProcessor),
+                    custom(path = "/books/{id}/publish", method = "POST", processor = PublishProc, status = 202),
+                ),
+            )]
+            pub struct Book {
+                #[api(identifier)]
+                pub id: i32,
+                #[api(sortable, filter(search = "partial"))]
+                pub title: String,
+            }
+        "#;
+        parse_and_validate(src).expect("valid resource should pass validation");
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn rejects_invalid_paths_pagination_order_identifiers_and_operations() {
+        let cases: &[(&str, &str)] = &[
+            (
+                "#[api(operations(get(provider = P)))] struct A { #[api(identifier)] id: i32 }",
+                "requires `#[api(path",
+            ),
+            (
+                r#"#[api(path = "books", operations(get(provider = P)))] struct A { #[api(identifier)] id: i32 }"#,
+                "must start with `/`",
+            ),
+            (
+                r#"#[api(path = "/a", pagination(items_per_page = 0), operations(get(provider = P)))] struct A { #[api(identifier)] id: i32 }"#,
+                "must be greater than 0",
+            ),
+            (
+                r#"#[api(path = "/a", pagination(items_per_page = 50, max_items_per_page = 10), operations(get(provider = P)))] struct A { #[api(identifier)] id: i32 }"#,
+                "greater than or equal to `items_per_page`",
+            ),
+            (
+                r#"#[api(path = "/a", order(missing = "asc"), operations(get(provider = P)))] struct A { #[api(identifier)] id: i32 }"#,
+                "references unknown field `missing`",
+            ),
+            (
+                r#"#[api(path = "/a", order(title = "asc"), operations(get(provider = P)))] struct A { #[api(identifier)] id: i32, title: String }"#,
+                "requires `#[api(sortable)]`",
+            ),
+            (
+                r#"#[api(path = "/a", related_filter(path = "nodot"), operations(get(provider = P)))] struct A { #[api(identifier)] id: i32 }"#,
+                "must be a dotted property path",
+            ),
+            (
+                r#"#[api(path = "/a", operations(get(provider = P)))] struct A { id: i32 }"#,
+                "requires one field marked with `#[api(identifier)]`",
+            ),
+            (
+                r#"#[api(path = "/a", operations(get(provider = P)))] struct A { #[api(identifier)] a: i32, #[api(identifier)] b: i32 }"#,
+                "multiple `#[api(identifier)]` fields",
+            ),
+            (
+                r#"#[api(path = "/a")] struct A { #[api(identifier)] id: i32 }"#,
+                "requires at least one operation",
+            ),
+            (
+                r#"#[api(path = "/a", operations(get(provider = P), get(provider = P)))] struct A { #[api(identifier)] id: i32 }"#,
+                "duplicate `get` operation",
+            ),
+            (
+                r#"#[api(path = "/a", operations(
+                    subresource(path = "/p/{pid}/a", provider = P, uri_variables(pid: i32)),
+                    subresource(path = "/p/{pid}/a", provider = P, uri_variables(pid: i32)),
+                ))] struct A { #[api(identifier)] id: i32 }"#,
+                "duplicate subresource path",
+            ),
+            (
+                r#"#[api(path = "/a", operations(
+                    custom(path = "/a/x", method = "POST", processor = Pr),
+                    custom(path = "/a/x", method = "post", processor = Pr),
+                ))] struct A { #[api(identifier)] id: i32 }"#,
+                "duplicate custom operation",
+            ),
+            (
+                r#"#[api(path = "/a", operations(get(processor = Pr)))] struct A { #[api(identifier)] id: i32 }"#,
+                "requires a `provider = <Type>`",
+            ),
+            (
+                r#"#[api(path = "/a", operations(post(provider = P, processor = Pr)))] struct A { #[api(identifier)] id: i32 }"#,
+                "does not accept a `provider`",
+            ),
+            (
+                r#"#[api(path = "/a", operations(post()))] struct A { #[api(identifier)] id: i32 }"#,
+                "requires a `processor = <Type>`",
+            ),
+            (
+                r#"#[api(path = "/a", operations(put()))] struct A { #[api(identifier)] id: i32 }"#,
+                "to load the current resource",
+            ),
+            (
+                r#"#[api(path = "/a", operations(get(provider = ())))] struct A { #[api(identifier)] id: i32 }"#,
+                "`provider` must be a concrete struct type",
+            ),
+            (
+                r#"#[api(path = "/a", operations(post(processor = ())))] struct A { #[api(identifier)] id: i32 }"#,
+                "`processor` must be a concrete struct type",
+            ),
+            (
+                r#"#[api(path = "/a", operations(custom(method = "BREW", status = 999)))] struct A { #[api(identifier)] id: i32 }"#,
+                "requires `path = \"/...\"`",
+            ),
+            (
+                r#"#[api(path = "/a", operations(custom(path = "no-slash", method = "BREW", status = 999)))] struct A { #[api(identifier)] id: i32 }"#,
+                "must start with `/`",
+            ),
+            (
+                r#"#[api(path = "/a", operations(subresource(provider = P)))] struct A { #[api(identifier)] id: i32 }"#,
+                "`subresource(...)` requires `path",
+            ),
+            (
+                r#"#[api(path = "/a", operations(subresource(path = "no-slash", provider = P)))] struct A { #[api(identifier)] id: i32 }"#,
+                "`subresource(path = \"...\")` must start with `/`",
+            ),
+            (
+                r#"#[api(path = "/a", operations(subresource(path = "/p/{pid}/a", provider = P, uri_variables(other_id: i32))))] struct A { #[api(identifier)] id: i32 }"#,
+                "URI variable `other_id` is not present",
+            ),
+        ];
+
+        for (idx, (src, expected_msg)) in cases.iter().enumerate() {
+            let err = parse_and_validate(src)
+                .expect_err(&format!("case {idx} should have failed validation"));
+            let msg = err.to_string();
+            assert!(
+                msg.contains(expected_msg),
+                "case {idx}: expected `{expected_msg}` in `{msg}`"
+            );
+        }
+    }
+}

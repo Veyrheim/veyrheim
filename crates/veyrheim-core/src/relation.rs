@@ -395,4 +395,53 @@ mod tests {
             serde_json::to_value(Embedded::<DummyAuthor>::from_id(id)).expect("serialize ref");
         assert_eq!(reference, Value::String(format!("/authors/{id}")));
     }
+
+    #[test]
+    fn iri_and_embedded_helpers_and_error_branches() {
+        use std::collections::HashSet;
+
+        let id = Uuid::now_v7();
+        let iri = Iri::<DummyAuthor>::from_id(id);
+        assert_eq!(iri.to_string(), format!("/authors/{id}"));
+        assert!(format!("{iri:?}").contains("/authors/"));
+        assert_eq!(iri.into_id(), id);
+        assert_eq!(Iri::<DummyAuthor>::default().id(), &Uuid::nil());
+
+        let mut set = HashSet::new();
+        set.insert(iri);
+        assert!(set.contains(&Iri::<DummyAuthor>::from_id(id)));
+
+        assert_eq!(
+            Iri::<DummyAuthor>::parse("/authors/").unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            Iri::<DummyAuthor>::parse(&format!("/authors/{id}/extra"))
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let loaded = Embedded::loaded(DummyAuthor {
+            id,
+            name: "Ursula".to_owned(),
+        });
+        assert_eq!(loaded.as_loaded().unwrap().name, "Ursula");
+        assert_eq!(loaded.id(), &id);
+        assert_eq!(loaded.iri(), iri);
+
+        let ref_emb = Embedded::<DummyAuthor>::reference(iri);
+        assert!(ref_emb.as_loaded().is_none());
+        assert_eq!(ref_emb.id(), &id);
+        assert_eq!(ref_emb.iri(), iri);
+        assert_ne!(loaded, ref_emb);
+        assert_eq!(
+            Embedded::<DummyAuthor>::default(),
+            Embedded::from_id(Uuid::nil())
+        );
+
+        let de: Embedded<DummyAuthor> =
+            serde_json::from_str(&format!("\"/authors/{id}\"")).expect("deserialize embedded ref");
+        assert_eq!(de, ref_emb);
+    }
 }

@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
@@ -265,7 +265,6 @@ fn build_struct_and_ctor(
 }
 
 fn build_from_registry_method(core_crate: &Path, fields: &[FieldSpec]) -> ImplItem {
-    let _span = Span::call_site();
     if fields.is_empty() {
         parse_quote! {
             fn from_registry(
@@ -288,5 +287,75 @@ fn build_from_registry_method(core_crate: &Path, fields: &[FieldSpec]) -> ImplIt
                 }))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_provider_and_processor_handlers_with_and_without_fields() {
+        let out_empty = expand_handler(
+            HandlerKind::Provider,
+            quote!(),
+            quote! {
+                impl ItemProvider<Book> for BookProvider {
+                    async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
+                        Ok(None)
+                    }
+                }
+            },
+        )
+        .expect("empty provider should expand");
+        let parsed: syn::File = syn::parse2(out_empty.clone()).expect("valid rust");
+        assert!(out_empty.to_string().contains("struct BookProvider"));
+        assert!(out_empty.to_string().contains("fn from_registry"));
+        assert!(parsed.items.len() >= 3);
+
+        let out_fields = expand_handler(
+            HandlerKind::Processor,
+            quote!(pub(crate), crate = ::veyrheim_core, db: DbPool),
+            quote! {
+                impl Processor<Book> for BookProc {
+                    async fn process(&self, data: Book, ctx: &ProcessContext<Book>) -> Result<Option<Book>, ApiError> {
+                        Ok(Some(data))
+                    }
+                }
+            },
+        )
+        .expect("processor with field should expand");
+        let _parsed: syn::File = syn::parse2(out_fields.clone()).expect("valid rust");
+        assert!(out_fields.to_string().contains("resolve_state"));
+    }
+
+    #[test]
+    fn rejects_invalid_handler_args_and_mismatched_traits() {
+        assert!(
+            expand_handler(
+                HandlerKind::Provider,
+                quote!(db: Pool, db: Pool),
+                quote!(impl ItemProvider<Book> for P {})
+            )
+            .is_err()
+        );
+        assert!(
+            expand_handler(
+                HandlerKind::Provider,
+                quote!(),
+                quote!(impl Processor<Book> for P {})
+            )
+            .is_err()
+        );
+        assert!(
+            expand_handler(
+                HandlerKind::Processor,
+                quote!(),
+                quote!(
+                    struct NotAnImpl;
+                )
+            )
+            .is_err()
+        );
     }
 }

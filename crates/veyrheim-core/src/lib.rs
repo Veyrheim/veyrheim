@@ -173,6 +173,19 @@ pub mod __private {
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]
+pub(crate) fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+    let waker = std::task::Waker::noop();
+    let mut cx = std::task::Context::from_waker(waker);
+    let mut pinned = std::pin::pin!(fut);
+    loop {
+        match pinned.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(out) => return out,
+            std::task::Poll::Pending => std::thread::yield_now(),
+        }
+    }
+}
+
+#[cfg(test)]
 mod dto_probe_tests {
     use crate::__private::{
         DtoProbe, FallbackApiDtoSchema as _, FallbackApiDtoValidator as _, HasApiDtoSchema as _,

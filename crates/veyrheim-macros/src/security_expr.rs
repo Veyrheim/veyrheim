@@ -309,3 +309,84 @@ impl Parser<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_literals_predicates_and_boolean_precedence() {
+        let span = Span::call_site();
+        assert_eq!(
+            parse_security_expr("true", span).unwrap(),
+            ParsedSecurityExpr::AllowAll
+        );
+        assert_eq!(
+            parse_security_expr("false", span).unwrap(),
+            ParsedSecurityExpr::DenyAll
+        );
+        assert_eq!(
+            parse_security_expr("is_authenticated()", span).unwrap(),
+            ParsedSecurityExpr::IsAuthenticated
+        );
+        assert_eq!(
+            parse_security_expr("is_granted('ROLE_ADMIN')", span).unwrap(),
+            ParsedSecurityExpr::IsGranted("ROLE_ADMIN".into())
+        );
+        assert_eq!(
+            parse_security_expr("is_granted('BOOK_EDIT', object)", span).unwrap(),
+            ParsedSecurityExpr::IsGranted("BOOK_EDIT".into())
+        );
+        assert_eq!(
+            parse_security_expr("is_granted(\"BOOK_EDIT\", previous_object)", span).unwrap(),
+            ParsedSecurityExpr::IsGranted("BOOK_EDIT".into())
+        );
+
+        let expr = parse_security_expr(
+            "is_granted('ROLE_ADMIN') or not is_granted('ROLE_BANNED') and is_authenticated()",
+            span,
+        )
+        .unwrap();
+        assert_eq!(
+            expr,
+            ParsedSecurityExpr::Or(
+                Box::new(ParsedSecurityExpr::IsGranted("ROLE_ADMIN".into())),
+                Box::new(ParsedSecurityExpr::And(
+                    Box::new(ParsedSecurityExpr::Not(Box::new(
+                        ParsedSecurityExpr::IsGranted("ROLE_BANNED".into())
+                    ))),
+                    Box::new(ParsedSecurityExpr::IsAuthenticated),
+                )),
+            )
+        );
+
+        let sym = parse_security_expr("(true || false) && !false", span).unwrap();
+        let core: Path = syn::parse_quote!(::veyrheim_core);
+        let tokens = sym.to_tokens(&core).to_string();
+        assert!(tokens.contains("SecurityExpr :: And"));
+        assert!(tokens.contains("SecurityExpr :: Or"));
+        assert!(tokens.contains("SecurityExpr :: Not"));
+    }
+
+    #[test]
+    fn rejects_invalid_security_expressions() {
+        let span = Span::call_site();
+        for bad in [
+            "",
+            "   ",
+            "is_granted('unterminated",
+            "is_granted('')",
+            "is_granted('ROLE_USER', unknown_arg)",
+            "unknown_fn()",
+            "true false",
+            "(true",
+            "true &&",
+            "@",
+        ] {
+            assert!(
+                parse_security_expr(bad, span).is_err(),
+                "expected `{bad}` to fail"
+            );
+        }
+    }
+}

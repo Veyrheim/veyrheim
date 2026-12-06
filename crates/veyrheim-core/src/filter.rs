@@ -938,4 +938,358 @@ mod tests {
             StatusCode::BAD_REQUEST
         );
     }
+
+    #[test]
+    fn query_params_handles_none_percent_decoding_and_duplicate_get_one() {
+        assert_eq!(QueryParams::parse(None).raw_pairs(), []);
+
+        let q = QueryParams::parse(Some(
+            "a=hello+world&&flag&bad=%ZZ&tag=one&tag=two&empty[]=&price[gte]=5",
+        ));
+        assert_eq!(q.get_one("a").unwrap(), Some("hello world"));
+        assert_eq!(q.get_one("flag").unwrap(), Some(""));
+        assert_eq!(q.get_one("bad").unwrap(), Some("%ZZ"));
+        assert_eq!(q.get_one("missing").unwrap(), None);
+        assert_eq!(
+            q.get_one("tag").unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(q.get_bracketed("empty"), Vec::<(&str, &str)>::new());
+        assert_eq!(q.get_bracketed("price"), vec![("gte", "5")]);
+    }
+
+    #[test]
+    fn filter_value_types_parse_and_convert_to_scalars() {
+        assert_eq!(
+            i32::parse_filter_value("42", "n")
+                .unwrap()
+                .to_filter_scalar(),
+            FilterScalar::Int(42)
+        );
+        assert_eq!(
+            i32::parse_filter_value("nope", "n").unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        assert_eq!(
+            u64::parse_filter_value("7", "n")
+                .unwrap()
+                .to_filter_scalar(),
+            FilterScalar::Int(7)
+        );
+        let huge = u64::MAX.to_string();
+        assert_eq!(
+            u64::parse_filter_value(&huge, "n")
+                .unwrap()
+                .to_filter_scalar(),
+            FilterScalar::String(huge)
+        );
+        assert_eq!(
+            u64::parse_filter_value("-1", "n").unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        assert_eq!(
+            f32::parse_filter_value("1.5", "f")
+                .unwrap()
+                .to_filter_scalar(),
+            FilterScalar::Float(1.5)
+        );
+        assert_eq!(
+            f32::parse_filter_value("NaN", "f").unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            f32::parse_filter_value("inf", "f").unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            f32::parse_filter_value("abc", "f").unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        assert_eq!(
+            f64::parse_filter_value("2.5", "f")
+                .unwrap()
+                .to_filter_scalar(),
+            FilterScalar::Float(2.5)
+        );
+        assert_eq!(
+            f64::parse_filter_value("NaN", "f").unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            f64::parse_filter_value("abc", "f").unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        assert_eq!(
+            Decimal::parse_filter_value("not-dec", "d")
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let id = Uuid::now_v7();
+        assert_eq!(
+            Uuid::parse_filter_value(&id.to_string(), "id")
+                .unwrap()
+                .to_filter_scalar(),
+            FilterScalar::Uuid(id)
+        );
+        assert_eq!(
+            Uuid::parse_filter_value("bad-uuid", "id")
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        assert_eq!(
+            String::parse_filter_value("dune", "s")
+                .unwrap()
+                .to_filter_scalar(),
+            FilterScalar::String("dune".into())
+        );
+    }
+
+    #[test]
+    fn range_date_numeric_exact_boolean_and_exists_cover_all_bounds_and_errors() {
+        let empty = QueryParams::parse(None);
+        assert!(SearchFilter::parse(&empty, "q", SearchStrategy::Exact, false).is_none());
+        assert!(
+            RangeFilter::<i32>::parse(&empty, "price")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            DateFilter::parse(&empty, "created", DateNullManagement::IncludeNullBefore)
+                .unwrap()
+                .is_none()
+        );
+        assert!(BooleanFilter::parse(&empty, "active").unwrap().is_none());
+        assert!(NumericFilter::<i32>::parse(&empty, "n").unwrap().is_none());
+        assert!(
+            ExactFilter::<String>::parse(&empty, "code")
+                .unwrap()
+                .is_none()
+        );
+        assert!(ExistsFilter::parse(&empty, "summary").unwrap().is_none());
+
+        let q = QueryParams::parse(Some(
+            "price[gt]=1&price[gte]=2&price[lt]=9&price[lte]=8&price[between]=3..7&\
+             at[before]=2026-01-02T03:04:05Z&at[strictly_before]=2026-01-03&\
+             at[after]=2026-01-01&at[strictly_after]=2026-01-01T00:00:01Z&\
+             flag=1&off=0&code[]=A&code[]=B&num=10",
+        ));
+        let range = RangeFilter::<i32>::parse(&q, "price").unwrap().unwrap();
+        let scalars = range.to_scalars();
+        assert_eq!(scalars.gt, Some(FilterScalar::Int(1)));
+        assert_eq!(scalars.gte, Some(FilterScalar::Int(2)));
+        assert_eq!(scalars.lt, Some(FilterScalar::Int(9)));
+        assert_eq!(scalars.lte, Some(FilterScalar::Int(8)));
+        assert_eq!(
+            scalars.between,
+            Some((FilterScalar::Int(3), FilterScalar::Int(7)))
+        );
+
+        let date = DateFilter::parse(&q, "at", DateNullManagement::IncludeNullAfter)
+            .unwrap()
+            .unwrap();
+        assert!(date.before.is_some());
+        assert!(date.strictly_before.is_some());
+        assert!(date.after.is_some());
+        assert!(date.strictly_after.is_some());
+        assert_eq!(date.null_management, DateNullManagement::IncludeNullAfter);
+
+        assert_eq!(
+            BooleanFilter::parse(&q, "flag").unwrap(),
+            Some(BooleanFilter(true))
+        );
+        assert_eq!(
+            BooleanFilter::parse(&q, "off").unwrap(),
+            Some(BooleanFilter(false))
+        );
+
+        let exact = ExactFilter::<String>::parse(&q, "code").unwrap().unwrap();
+        assert_eq!(
+            exact.to_scalars(),
+            vec![
+                FilterScalar::String("A".into()),
+                FilterScalar::String("B".into()),
+            ]
+        );
+        let num = NumericFilter::<i32>::parse(&q, "num").unwrap().unwrap();
+        assert_eq!(num.to_scalars(), vec![FilterScalar::Int(10)]);
+
+        let bad_range_op = QueryParams::parse(Some("price[approx]=5"));
+        assert_eq!(
+            RangeFilter::<i32>::parse(&bad_range_op, "price")
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let bad_date_op = QueryParams::parse(Some("at[during]=2026-01-01"));
+        assert_eq!(
+            DateFilter::parse(&bad_date_op, "at", DateNullManagement::ExcludeNull)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let bad_num = QueryParams::parse(Some("num=abc"));
+        assert_eq!(
+            NumericFilter::<i32>::parse(&bad_num, "num")
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let bad_exact = QueryParams::parse(Some("id=not-a-uuid"));
+        assert_eq!(
+            ExactFilter::<Uuid>::parse(&bad_exact, "id")
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
+    fn parse_order_query_and_no_filters_behave_as_expected() {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum Field {
+            Title,
+            Price,
+        }
+
+        let lookup = |name: &str| match name {
+            "title" => Some(Field::Title),
+            "price" => Some(Field::Price),
+            _ => None,
+        };
+
+        let empty = QueryParams::parse(None);
+        let default_order =
+            parse_order_query(&empty, &[(Field::Title, SortDirection::Asc)], lookup).unwrap();
+        assert!(!default_order.is_empty());
+        assert_eq!(
+            default_order.entries(),
+            &[(Field::Title, SortDirection::Asc)]
+        );
+
+        let q = QueryParams::parse(Some("order[price]=DESC&order[title]=asc"));
+        let parsed = parse_order_query(&q, &[], lookup).unwrap();
+        assert_eq!(
+            parsed.entries(),
+            &[
+                (Field::Price, SortDirection::Desc),
+                (Field::Title, SortDirection::Asc)
+            ]
+        );
+
+        let unknown = QueryParams::parse(Some("order[secret]=asc"));
+        assert_eq!(
+            parse_order_query(&unknown, &[], lookup)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let bad_dir = QueryParams::parse(Some("order[title]=sideways"));
+        assert_eq!(
+            parse_order_query(&bad_dir, &[], lookup)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let nf = NoFilters::parse_query(&empty).unwrap();
+        assert_eq!(nf.entries(), Vec::new());
+        assert!(NoFilters::parse_order(&empty).unwrap().is_empty());
+        assert_eq!(
+            NoFilters::parse_order(&unknown).unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
+    fn parse_sparse_fields_validates_and_deduplicates_readable_properties() {
+        use crate::{PaginationConfig, PropertyMetadata, PropertyType, RelationKind};
+
+        static PROPS: &[PropertyMetadata] = &[
+            PropertyMetadata {
+                name: "title",
+                serialized_name: "title",
+                rust_type: "String",
+                property_type: PropertyType::String,
+                iri: None,
+                description: None,
+                example: None,
+                readable: true,
+                writable: true,
+                identifier: false,
+                required: true,
+                nullable: false,
+                sortable: true,
+                relation: RelationKind::None,
+                read_groups: &[],
+                write_groups: &[],
+                security: None,
+            },
+            PropertyMetadata {
+                name: "secret",
+                serialized_name: "secret",
+                rust_type: "String",
+                property_type: PropertyType::String,
+                iri: None,
+                description: None,
+                example: None,
+                readable: false,
+                writable: true,
+                identifier: false,
+                required: false,
+                nullable: false,
+                sortable: false,
+                relation: RelationKind::None,
+                read_groups: &[],
+                write_groups: &[],
+                security: None,
+            },
+        ];
+
+        let mut meta = ResourceMetadata {
+            short_name: "Book",
+            rust_type_name: "Book",
+            base_path: "/books",
+            jsonld_types: &[],
+            description: None,
+            tag: None,
+            properties: PROPS,
+            operations: &[],
+            pagination: PaginationConfig::DEFAULT,
+            filters: &[],
+            default_order: &[],
+            property_filter_enabled: false,
+            max_depth: None,
+            security: None,
+            cache_headers: None,
+        };
+
+        let q = QueryParams::parse(Some("properties=title,title&properties[]=title"));
+        assert_eq!(parse_sparse_fields(&q, &meta).unwrap(), None);
+
+        meta.property_filter_enabled = true;
+        assert_eq!(
+            parse_sparse_fields(&q, &meta).unwrap(),
+            Some(vec!["title".to_owned()])
+        );
+
+        let only_commas = QueryParams::parse(Some("properties= , "));
+        assert_eq!(parse_sparse_fields(&only_commas, &meta).unwrap(), None);
+
+        let non_readable = QueryParams::parse(Some("properties=secret"));
+        assert_eq!(
+            parse_sparse_fields(&non_readable, &meta)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
 }

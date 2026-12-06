@@ -192,3 +192,111 @@ where
         Ok(None)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::{HttpMethod, OperationKind, PaginationConfig, StatusCode, block_on};
+
+    struct RecordHook {
+        label: &'static str,
+        log: Arc<Mutex<Vec<&'static str>>>,
+        fail: bool,
+    }
+
+    impl LifecycleHook for RecordHook {
+        fn on_event(
+            &self,
+            _event: &HookEvent<'_>,
+        ) -> impl Future<Output = Result<(), ApiError>> + Send {
+            self.log.lock().unwrap().push(self.label);
+            if self.fail {
+                return std::future::ready(Err(ApiError::forbidden("blocked by hook")));
+            }
+            std::future::ready(Ok(()))
+        }
+    }
+
+    #[test]
+    fn hook_registry_runs_in_order_and_short_circuits_on_error() {
+        static META: ResourceMetadata = ResourceMetadata {
+            short_name: "Book",
+            rust_type_name: "Book",
+            base_path: "/books",
+            jsonld_types: &[],
+            description: None,
+            tag: None,
+            properties: &[],
+            operations: &[],
+            pagination: PaginationConfig::DEFAULT,
+            filters: &[],
+            default_order: &[],
+            property_filter_enabled: false,
+            max_depth: None,
+            security: None,
+            cache_headers: None,
+        };
+        static OP: OperationMetadata = OperationMetadata {
+            name: "book_get",
+            kind: OperationKind::Get,
+            method: HttpMethod::Get,
+            uri_template: "/books/{id}",
+            status_code: StatusCode::OK,
+            provider_type: None,
+            processor_type: None,
+            summary: None,
+            description: None,
+            deprecated: false,
+            deprecation_reason: None,
+            sunset: None,
+            tag: None,
+            normalization_groups: &[],
+            denormalization_groups: &[],
+            uri_variables: &[],
+            is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            has_security_fn: false,
+            validation_groups: &[],
+            messenger: false,
+            cache_headers: None,
+        };
+
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = HookRegistry::new();
+        assert!(registry.is_empty());
+
+        registry.push(RecordHook {
+            label: "first",
+            log: Arc::clone(&log),
+            fail: false,
+        });
+        registry.push(RecordHook {
+            label: "second",
+            log: Arc::clone(&log),
+            fail: true,
+        });
+        registry.push(RecordHook {
+            label: "third",
+            log: Arc::clone(&log),
+            fail: false,
+        });
+
+        assert!(!registry.is_empty());
+        assert_eq!(registry.hook_type_names().len(), 3);
+
+        let event = HookEvent {
+            stage: HookStage::PreRead,
+            resource: &META,
+            operation: &OP,
+            user: None,
+            payload: None,
+        };
+        let err = block_on(registry.run(&event)).unwrap_err();
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+        assert_eq!(*log.lock().unwrap(), vec!["first", "second"]);
+    }
+}

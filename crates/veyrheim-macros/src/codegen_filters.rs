@@ -7,8 +7,8 @@ use quote::{format_ident, quote};
 use syn::{Path, Type};
 
 use crate::parse::{
-    ParsedDateNulls, ParsedField, ParsedFilterKind, ParsedResource, ParsedSearchStrategy,
-    ParsedSortDir, to_pascal_case,
+    ParsedDateNulls, ParsedFilterKind, ParsedResource, ParsedSearchStrategy, ParsedSortDir,
+    to_pascal_case,
 };
 
 pub struct GeneratedFilters {
@@ -530,6 +530,3 @@ const fn filter_suffix(kind: ParsedFilterKind) -> &'static str {
         ParsedFilterKind::Exists => "exists",
     }
 }
-
-#[allow(dead_code)]
-fn _field_unused_guard(_: &ParsedField) {}

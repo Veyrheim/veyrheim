@@ -269,4 +269,25 @@ mod tests {
             .expect_err("malformed uuid must return 400");
         assert_eq!(err.status(), StatusCode::BAD_REQUEST);
     }
+
+    #[test]
+    fn uri_variables_parse_segments_for_unit_and_single_id() {
+        assert_eq!(
+            <() as UriVariables>::parse_single_segment("ignored").unwrap(),
+            ()
+        );
+        assert_eq!(
+            <() as UriVariables>::parse_segments(&[("a", "1"), ("b", "2")]).unwrap(),
+            ()
+        );
+
+        let parsed = SingleId::<i32>::parse_segments(&[("id", "42")]).unwrap();
+        assert_eq!(*parsed.id(), 42);
+
+        let empty_err = SingleId::<i32>::parse_segments(&[]).unwrap_err();
+        assert_eq!(empty_err.status(), StatusCode::BAD_REQUEST);
+
+        let too_many_err = SingleId::<i32>::parse_segments(&[("a", "1"), ("b", "2")]).unwrap_err();
+        assert_eq!(too_many_err.status(), StatusCode::BAD_REQUEST);
+    }
 }

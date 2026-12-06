@@ -612,4 +612,183 @@ mod tests {
             AppManifest::extract_from_output(&noisy_output).expect("parse framed JSON");
         assert_eq!(parsed_framed, manifest);
     }
+
+    #[test]
+    fn manifest_display_and_extraction_edge_cases() {
+        assert_eq!(ManifestSource::AppHook.to_string(), "app_hook");
+        assert_eq!(ManifestSource::LiveOpenApi.to_string(), "live_open_api");
+        assert_eq!(ManifestSource::StaticSource.to_string(), "static_source");
+
+        for (kind, expected) in [
+            (RouteKind::ResourceOperation, "resource_operation"),
+            (RouteKind::Subresource, "subresource"),
+            (RouteKind::CustomOperation, "custom_operation"),
+            (RouteKind::HydraEntrypoint, "hydra_entrypoint"),
+            (RouteKind::HydraContext, "hydra_context"),
+            (RouteKind::HydraDocs, "hydra_docs"),
+            (RouteKind::JsonSchema, "json_schema"),
+            (RouteKind::OpenApiSpec, "open_api_spec"),
+            (RouteKind::DocsUi, "docs_ui"),
+        ] {
+            assert_eq!(kind.to_string(), expected);
+        }
+
+        let manifest = sample_manifest();
+        let json = serde_json::to_string(&manifest).unwrap();
+        let begin_only = format!("prefix\n{MANIFEST_BEGIN_MARKER}\n{json}\n");
+        assert_eq!(
+            AppManifest::extract_from_output(&begin_only).unwrap(),
+            manifest
+        );
+
+        assert!(AppManifest::extract_from_output("").is_err());
+        assert!(AppManifest::extract_from_output("not json").is_err());
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn resource_manifest_converts_all_property_filter_and_operation_variants() {
+        use crate::{DateNullManagement, HttpMethod, SearchStrategy, StatusCode};
+
+        static PROPS: &[PropertyMetadata] = &[
+            PropertyMetadata {
+                name: "author",
+                serialized_name: "author",
+                rust_type: "Iri<Author>",
+                property_type: PropertyType::Iri,
+                iri: Some("https://schema.org/author"),
+                readable: true,
+                writable: true,
+                identifier: false,
+                required: true,
+                nullable: false,
+                sortable: false,
+                relation: RelationKind::Iri { target: "Author" },
+                read_groups: &["book:read"],
+                write_groups: &["book:write"],
+                security: None,
+                description: None,
+                example: None,
+            },
+            PropertyMetadata {
+                name: "publisher",
+                serialized_name: "publisher",
+                rust_type: "Embedded<Publisher>",
+                property_type: PropertyType::Object,
+                iri: None,
+                readable: true,
+                writable: false,
+                identifier: false,
+                required: false,
+                nullable: true,
+                sortable: false,
+                relation: RelationKind::Embedded {
+                    target: "Publisher",
+                    max_depth: Some(2),
+                },
+                read_groups: &[],
+                write_groups: &[],
+                security: None,
+                description: None,
+                example: None,
+            },
+        ];
+        static FILTERS: &[FilterMetadata] = &[
+            FilterMetadata {
+                variable: "title",
+                property: "title",
+                kind: FilterKind::Search {
+                    strategy: SearchStrategy::Partial,
+                    case_insensitive: true,
+                },
+                required: false,
+            },
+            FilterMetadata {
+                variable: "price",
+                property: "price",
+                kind: FilterKind::Range,
+                required: false,
+            },
+            FilterMetadata {
+                variable: "published_at",
+                property: "published_at",
+                kind: FilterKind::Date {
+                    null_management: DateNullManagement::ExcludeNull,
+                },
+                required: false,
+            },
+            FilterMetadata {
+                variable: "active",
+                property: "active",
+                kind: FilterKind::Boolean,
+                required: false,
+            },
+        ];
+        static OPS: &[OperationMetadata] = &[OperationMetadata {
+            name: "book_get",
+            kind: OperationKind::Get,
+            method: HttpMethod::Get,
+            uri_template: "/books/{id}",
+            status_code: StatusCode::OK,
+            provider_type: Some("BookProvider"),
+            processor_type: None,
+            summary: Some("Get a book"),
+            description: None,
+            deprecated: false,
+            deprecation_reason: None,
+            sunset: None,
+            tag: None,
+            normalization_groups: &[],
+            denormalization_groups: &[],
+            uri_variables: &[],
+            is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            has_security_fn: false,
+            validation_groups: &[],
+            messenger: false,
+            cache_headers: Some(CacheHeadersConfig::DEFAULT),
+        }];
+
+        let meta = ResourceMetadata {
+            short_name: "Book",
+            rust_type_name: "Book",
+            base_path: "/books",
+            jsonld_types: &["https://schema.org/Book"],
+            description: Some("Books"),
+            tag: None,
+            properties: PROPS,
+            operations: OPS,
+            pagination: crate::PaginationConfig::DEFAULT,
+            filters: FILTERS,
+            default_order: &[
+                ("title", SortDirection::Asc),
+                ("price", SortDirection::Desc),
+            ],
+            property_filter_enabled: true,
+            max_depth: Some(3),
+            security: None,
+            cache_headers: Some(CacheHeadersConfig::DEFAULT),
+        };
+
+        let rm = ResourceManifest::from(&meta);
+        assert_eq!(rm.properties[0].relation.as_deref(), Some("iri:Author"));
+        assert_eq!(
+            rm.properties[1].relation.as_deref(),
+            Some("embedded:Publisher(max_depth=2)")
+        );
+        assert_eq!(rm.filters[0].kind, "search(partial, case_insensitive)");
+        assert_eq!(rm.filters[1].kind, "range");
+        assert_eq!(rm.filters[2].kind, "date");
+        assert_eq!(rm.filters[3].kind, "boolean");
+        assert_eq!(rm.operations[0].kind, "get");
+        assert_eq!(
+            rm.default_order,
+            vec![
+                ("title".to_owned(), "asc".to_owned()),
+                ("price".to_owned(), "desc".to_owned()),
+            ]
+        );
+    }
 }

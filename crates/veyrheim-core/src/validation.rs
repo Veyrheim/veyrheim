@@ -69,35 +69,40 @@ pub trait ValidateResource {
     }
 }
 
+fn remap_path_with<'a>(raw_path: &'a str, lookup: impl FnOnce(&'a str) -> &'a str) -> String {
+    if raw_path.is_empty() {
+        return String::new();
+    }
+    if let Some((head, rest)) = raw_path.split_once('.') {
+        format!("{}.{rest}", lookup(head))
+    } else if let Some((head, rest)) = raw_path.split_once('[') {
+        format!("{}[{rest}", lookup(head))
+    } else {
+        lookup(raw_path).to_owned()
+    }
+}
+
+fn report_to_violations_with(
+    report: &garde::Report,
+    lookup: impl Fn(&str) -> &str,
+) -> Vec<ConstraintViolation> {
+    report
+        .iter()
+        .map(|(path, error)| {
+            let raw_path = path.to_string();
+            let mapped_path = remap_path_with(&raw_path, |head| lookup(head));
+            ConstraintViolation::new(mapped_path, error.message().to_owned())
+        })
+        .collect()
+}
+
 /// Converts a [`garde::Report`] into Hydra [`ConstraintViolation`] entries, remapping top-level
 /// Rust field names to their serialized API property names (e.g. `camelCase`).
 pub fn report_to_violations(
     report: &garde::Report,
     metadata: &ResourceMetadata,
 ) -> Vec<ConstraintViolation> {
-    report
-        .iter()
-        .map(|(path, error)| {
-            let raw_path = path.to_string();
-            let mapped_path = remap_property_path(&raw_path, metadata);
-            ConstraintViolation::new(mapped_path, error.message().to_owned())
-        })
-        .collect()
-}
-
-fn remap_property_path(raw_path: &str, metadata: &ResourceMetadata) -> String {
-    if raw_path.is_empty() {
-        return String::new();
-    }
-    if let Some((head, rest)) = raw_path.split_once('.') {
-        let mapped_head = metadata.serialized_name_for(head);
-        format!("{mapped_head}.{rest}")
-    } else if let Some((head, rest)) = raw_path.split_once('[') {
-        let mapped_head = metadata.serialized_name_for(head);
-        format!("{mapped_head}[{rest}")
-    } else {
-        metadata.serialized_name_for(raw_path).to_owned()
-    }
+    report_to_violations_with(report, |head| metadata.serialized_name_for(head))
 }
 
 /// Helper invoked by `#[derive(ApiResource)]` for resources deriving `garde::Validate` with
@@ -151,22 +156,7 @@ where
     T: garde::Validate<Context = ()>,
 {
     dto.validate().map_err(|report| {
-        report
-            .iter()
-            .map(|(path, error)| {
-                let raw_path = path.to_string();
-                let mapped_path = if let Some((head, rest)) = raw_path.split_once('.') {
-                    format!("{}.{rest}", schema.serialized_name_for(head))
-                } else if let Some((head, rest)) = raw_path.split_once('[') {
-                    format!("{}[{rest}", schema.serialized_name_for(head))
-                } else if raw_path.is_empty() {
-                    String::new()
-                } else {
-                    schema.serialized_name_for(&raw_path).to_owned()
-                };
-                ConstraintViolation::new(mapped_path, error.message().to_owned())
-            })
-            .collect()
+        report_to_violations_with(&report, |head| schema.serialized_name_for(head))
     })
 }
 
@@ -211,5 +201,139 @@ where
         } else {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        PaginationConfig, PropertyMetadata, PropertyType, RelationKind, SchemaFieldMetadata,
+    };
+
+    #[test]
+    fn validation_context_and_default_validate_resource() {
+        struct Plain;
+        impl ValidateResource for Plain {}
+
+        let def = ValidationContext::default();
+        assert_eq!(def.groups(), &["Default"]);
+        assert!(def.has_group("Default"));
+        assert!(!def.has_group("create"));
+        assert!(Plain.validate_resource(&def).is_ok());
+    }
+
+    #[test]
+    fn remap_path_handles_plain_nested_indexed_and_empty_paths() {
+        fn lookup(head: &str) -> &str {
+            match head {
+                "first_name" => "firstName",
+                "line_items" => "lineItems",
+                other => other,
+            }
+        }
+        assert_eq!(remap_path_with("", lookup), "");
+        assert_eq!(remap_path_with("first_name", lookup), "firstName");
+        assert_eq!(remap_path_with("first_name.sub", lookup), "firstName.sub");
+        assert_eq!(remap_path_with("line_items[0]", lookup), "lineItems[0]");
+        assert_eq!(remap_path_with("other", lookup), "other");
+    }
+
+    #[test]
+    fn garde_unit_context_and_dto_helpers_remap_field_names() {
+        #[derive(garde::Validate)]
+        struct UnitRes {
+            #[garde(length(min = 3))]
+            first_name: String,
+        }
+
+        #[derive(garde::Validate)]
+        #[garde(context(ValidationContext))]
+        struct CtxRes {
+            #[garde(custom(when_group("publish", |s: &str| {
+                if s.is_empty() {
+                    Err(garde::Error::new("required on publish"))
+                } else {
+                    Ok(())
+                }
+            })))]
+            first_name: String,
+        }
+
+        static DTO_FIELDS: &[SchemaFieldMetadata] = &[SchemaFieldMetadata {
+            name: "first_name",
+            serialized_name: "firstName",
+            property_type: PropertyType::String,
+            required: true,
+            nullable: false,
+            description: None,
+            example: None,
+            target_schema: None,
+        }];
+        static PROPS: &[PropertyMetadata] = &[PropertyMetadata {
+            name: "first_name",
+            serialized_name: "firstName",
+            rust_type: "String",
+            property_type: PropertyType::String,
+            iri: None,
+            readable: true,
+            writable: true,
+            identifier: false,
+            required: true,
+            nullable: false,
+            sortable: false,
+            relation: RelationKind::None,
+            read_groups: &[],
+            write_groups: &[],
+            security: None,
+            description: None,
+            example: None,
+        }];
+
+        let meta = ResourceMetadata {
+            short_name: "User",
+            rust_type_name: "User",
+            base_path: "/users",
+            jsonld_types: &[],
+            description: None,
+            tag: None,
+            properties: PROPS,
+            operations: &[],
+            pagination: PaginationConfig::DEFAULT,
+            filters: &[],
+            default_order: &[],
+            property_filter_enabled: false,
+            max_depth: None,
+            security: None,
+            cache_headers: None,
+        };
+
+        let bad_unit = UnitRes {
+            first_name: "a".into(),
+        };
+        let violations = validate_with_garde_unit(&bad_unit, &meta).unwrap_err();
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].property_path, "firstName");
+
+        let bad_ctx = CtxRes {
+            first_name: String::new(),
+        };
+        assert!(
+            validate_with_garde_context(&bad_ctx, &ValidationContext::new(&["draft"]), &meta)
+                .is_ok()
+        );
+        let ctx_violations =
+            validate_with_garde_context(&bad_ctx, &ValidationContext::new(&["publish"]), &meta)
+                .unwrap_err();
+        assert_eq!(ctx_violations[0].property_path, "firstName");
+        assert_eq!(ctx_violations[0].message, "required on publish");
+
+        let dto_schema = DtoSchemaMetadata {
+            name: "UnitRes",
+            description: None,
+            fields: DTO_FIELDS,
+        };
+        let dto_violations = validate_dto_with_garde_unit(&bad_unit, &dto_schema).unwrap_err();
+        assert_eq!(dto_violations[0].property_path, "firstName");
     }
 }

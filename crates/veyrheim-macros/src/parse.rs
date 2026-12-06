@@ -1435,3 +1435,55 @@ pub fn to_pascal_case(input: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_src(src: &str) -> syn::Result<ParsedResource> {
+        let input: DeriveInput = syn::parse_str(src)?;
+        parse_resource(&input)
+    }
+
+    #[test]
+    fn rejects_invalid_struct_shapes_and_unknown_attributes() {
+        let cases = [
+            "#[api(path = \"/a\")] pub struct Generic<T> { pub id: T }",
+            "#[api(path = \"/a\")] pub struct Tuple(pub i32);",
+            "#[api(path = \"/a\")] pub union NotStruct { pub a: i32 }",
+            r#"#[api(path = "/a", unknown = "x")] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", a::b = "x")] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", name_converter = "kebab")] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", cache(unknown = 1))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", cache(a::b = 1))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", pagination(unknown = 1))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", pagination(a::b = 1))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", order(title = "sideways"))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", order(a::b = "asc"))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", related_filter(unknown = "x"))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", related_filter(a::b = "x"))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", related_filter(path = "a.b", kind = "bogus"))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", related_filter(path = "a.b", strategy = "bogus"))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", related_filter(path = "a.b", kind = "date", nulls = "bogus"))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", custom_filter(unknown = "x"))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", custom_filter(a::b = "x"))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", operations(unknown(provider = P)))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", operations(a::b(provider = P)))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", operations(get(unknown = "x")))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a", operations(get(a::b = "x")))] pub struct A { pub id: i32 }"#,
+            r#"#[api(path = "/a")] pub struct A { #[api(unknown = "x")] pub id: i32 }"#,
+            r#"#[api(path = "/a")] pub struct A { #[api(a::b = "x")] pub id: i32 }"#,
+            r#"#[api(path = "/a")] pub struct A { #[api(filter())] pub id: i32 }"#,
+            r#"#[api(path = "/a")] pub struct A { #[api(filter(unknown))] pub id: i32 }"#,
+            r#"#[api(path = "/a")] pub struct A { #[api(filter(search = "bogus"))] pub id: i32 }"#,
+            r#"#[api(path = "/a")] pub struct A { #[api(filter(date = "bogus"))] pub id: i32 }"#,
+        ];
+
+        for (idx, src) in cases.iter().enumerate() {
+            assert!(
+                parse_src(src).is_err(),
+                "case {idx} should fail parsing: {src}"
+            );
+        }
+    }
+}

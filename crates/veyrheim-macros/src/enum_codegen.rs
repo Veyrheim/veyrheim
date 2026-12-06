@@ -521,3 +521,84 @@ fn camel_to_snake(input: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expand(src: &str) -> syn::Result<TokenStream> {
+        let input: DeriveInput = syn::parse_str(src)?;
+        let syn::Data::Enum(e) = &input.data else {
+            panic!("expected enum");
+        };
+        expand_enum_resource(&input, e)
+    }
+
+    #[test]
+    fn expands_enum_with_all_attributes_and_default_facade() {
+        let full = expand(
+            r#"
+            #[api(
+                crate = "::veyrheim_core",
+                short_name = "WorkflowState",
+                path = "/workflow-states",
+                description = "Allowed workflow states",
+                tag = "Workflow",
+                types = ["https://schema.org/Enumeration"],
+                security = "is_authenticated()",
+                security_message = "Login required",
+                cache(max_age = 30, public = true)
+            )]
+            pub enum State {
+                InProgress,
+                Done,
+            }
+            "#,
+        )
+        .expect("full enum should expand");
+        let _file: syn::File = syn::parse2(full.clone()).expect("valid rust");
+        let s = full.to_string();
+        assert!(s.contains("WorkflowState"));
+        assert!(s.contains("in_progress"));
+        assert!(s.contains("Login required"));
+        assert!(s.contains("Workflow"));
+
+        let default_facade = expand(
+            r#"
+            /// Doc description.
+            #[api(path = "/priorities")]
+            pub enum Priority {
+                Low,
+                High,
+            }
+            "#,
+        )
+        .expect("default facade enum should expand");
+        let _file: syn::File = syn::parse2(default_facade.clone()).expect("valid rust");
+        assert!(
+            default_facade
+                .to_string()
+                .contains("__register_discovered_resource")
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_enum_resources() {
+        let cases = [
+            r#"#[api(path = "/a")] pub enum Generic<T> { A }"#,
+            r#"#[api(path = "/a")] pub enum Empty {}"#,
+            r#"#[api(path = "/a")] pub enum WithData { A(i32) }"#,
+            "pub enum MissingPath { A }",
+            r#"#[api(path = "no-slash")] pub enum BadPath { A }"#,
+            r#"#[api(path = "/a", unknown = "x")] pub enum BadAttr { A }"#,
+            r#"#[api(path = "/a", a::b = "x")] pub enum BadPathAttr { A }"#,
+        ];
+
+        for (idx, src) in cases.iter().enumerate() {
+            assert!(
+                expand(src).is_err(),
+                "case {idx} should fail enum expansion"
+            );
+        }
+    }
+}

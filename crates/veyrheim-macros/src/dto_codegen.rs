@@ -1,7 +1,7 @@
 //! Code generator for `#[derive(ApiDto)]` custom operation input/output DTOs.
 
 use proc_macro2::TokenStream;
-use quote::{ToTokens, quote};
+use quote::quote;
 use syn::{Attribute, Data, DeriveInput, Fields, LitStr, Path};
 
 use crate::codegen::{infer_property_type, option_str_tokens};
@@ -255,6 +255,19 @@ fn parse_dto_field_attr(attr: &Attribute, state: &mut DtoFieldState) -> syn::Res
     })
 }
 
+fn skip_nested_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
+    if meta.input.peek(syn::Token![=]) {
+        let _ = meta
+            .value()
+            .and_then(syn::parse::ParseBuffer::parse::<proc_macro2::TokenStream>);
+    } else if meta.input.peek(syn::token::Paren) {
+        let content;
+        let _ = syn::parenthesized!(content in meta.input);
+        let _ = content.parse::<proc_macro2::TokenStream>();
+    }
+    Ok(())
+}
+
 fn parse_serde_rename_all(attr: &Attribute, converter: &mut NameConverter) {
     let _ = attr.parse_nested_meta(|meta| {
         if meta.path.is_ident("rename_all")
@@ -266,16 +279,9 @@ fn parse_serde_rename_all(attr: &Attribute, converter: &mut NameConverter) {
                 "snake_case" => *converter = NameConverter::SnakeCase,
                 _ => {}
             }
-        } else if meta.input.peek(syn::Token![=]) {
-            let _ = meta
-                .value()
-                .and_then(syn::parse::ParseBuffer::parse::<proc_macro2::TokenStream>);
-        } else if meta.input.peek(syn::token::Paren) {
-            let content;
-            let _ = syn::parenthesized!(content in meta.input);
-            let _ = content.parse::<proc_macro2::TokenStream>();
+        } else {
+            let _ = skip_nested_meta_value(&meta);
         }
-        let _ = meta.path.to_token_stream();
         Ok(())
     });
 }
@@ -287,15 +293,93 @@ fn parse_serde_field_rename(attr: &Attribute, rename: &mut Option<String>) {
             && let Ok(lit) = val.parse::<LitStr>()
         {
             *rename = Some(lit.value());
-        } else if meta.input.peek(syn::Token![=]) {
-            let _ = meta
-                .value()
-                .and_then(syn::parse::ParseBuffer::parse::<proc_macro2::TokenStream>);
-        } else if meta.input.peek(syn::token::Paren) {
-            let content;
-            let _ = syn::parenthesized!(content in meta.input);
-            let _ = content.parse::<proc_macro2::TokenStream>();
+        } else {
+            let _ = skip_nested_meta_value(&meta);
         }
         Ok(())
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_dto_with_all_struct_and_field_options_and_garde() {
+        let input: DeriveInput = syn::parse_str(
+            r#"
+            /// Doc comment fallback.
+            #[serde(rename_all = "snake_case", default)]
+            #[api(
+                name = "PublishPayload",
+                name_converter = "camelCase",
+                validate,
+                crate = "::veyrheim_core"
+            )]
+            pub struct PublishInput {
+                #[serde(rename = "bookTitle", default, skip_serializing_if(is_empty))]
+                #[garde(length(min = 1))]
+                #[api(description = "Title", example = "Dune", required = false, nullable = true)]
+                pub title: String,
+                #[api(rename = "authorIri")]
+                pub author: Iri<Author>,
+                pub publisher: Option<Embedded<Publisher>>,
+                pub tags: Vec<String>,
+            }
+            "#,
+        )
+        .unwrap();
+
+        let tokens = expand_api_dto(&input).expect("dto should expand");
+        let _file: syn::File = syn::parse2(tokens.clone()).expect("valid rust");
+        let s = tokens.to_string();
+        assert!(s.contains("PublishPayload"));
+        assert!(s.contains("Doc comment fallback."));
+        assert!(s.contains("validate_dto_with_garde_unit"));
+        assert!(s.contains("authorIri"));
+        assert!(s.contains("Author"));
+        assert!(s.contains("Publisher"));
+    }
+
+    #[test]
+    fn expands_dto_with_default_facade_and_struct_garde_attr() {
+        let input: DeriveInput = syn::parse_str(
+            r#"
+            #[garde(allow_unvalidated)]
+            #[api(name_converter = "snake_case")]
+            pub struct SimpleDto {
+                pub item_count: i32,
+            }
+            "#,
+        )
+        .unwrap();
+
+        let tokens = expand_api_dto(&input).expect("dto should expand");
+        let _file: syn::File = syn::parse2(tokens.clone()).expect("valid rust");
+        let s = tokens.to_string();
+        assert!(s.contains(":: veyrheim :: core :: ApiDto"));
+        assert!(s.contains("validate_dto_with_garde_unit"));
+    }
+
+    #[test]
+    fn rejects_invalid_dto_inputs_and_attributes() {
+        let cases = [
+            "pub struct Generic<T> { pub x: T }",
+            "pub struct Tuple(pub i32);",
+            "pub enum NotAStruct { A }",
+            r#"#[api(unknown = "x")] pub struct Bad { pub x: i32 }"#,
+            r#"#[api(a::b = "x")] pub struct Bad { pub x: i32 }"#,
+            r#"#[api(name_converter = "kebab-case")] pub struct Bad { pub x: i32 }"#,
+            r#"pub struct Bad { #[api(unknown = "x")] pub x: i32 }"#,
+            r#"pub struct Bad { #[api(a::b = "x")] pub x: i32 }"#,
+        ];
+
+        for (idx, src) in cases.iter().enumerate() {
+            let input: DeriveInput = syn::parse_str(src).unwrap();
+            assert!(
+                expand_api_dto(&input).is_err(),
+                "case {idx} should fail ApiDto expansion"
+            );
+        }
+    }
 }

@@ -507,4 +507,125 @@ mod tests {
             "(is_authenticated() && (is_granted('ROLE_ADMIN') || !is_granted('ROLE_BANNED')))"
         );
     }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn auth_request_bearer_token_enforce_guard_and_hidden_properties() {
+        use crate::{
+            PaginationConfig, PropertyMetadata, PropertyType, RelationKind, StatusCode, block_on,
+        };
+
+        static OP: OperationMetadata = OperationMetadata {
+            name: "book_get",
+            kind: crate::OperationKind::Get,
+            method: crate::HttpMethod::Get,
+            uri_template: "/books/{id}",
+            status_code: StatusCode::OK,
+            provider_type: None,
+            processor_type: None,
+            summary: None,
+            description: None,
+            deprecated: false,
+            deprecation_reason: None,
+            sunset: None,
+            tag: None,
+            normalization_groups: &[],
+            denormalization_groups: &[],
+            uri_variables: &[],
+            is_subresource: false,
+            security: None,
+            security_post_denormalize: None,
+            security_message: None,
+            has_security_fn: false,
+            validation_groups: &[],
+            messenger: false,
+            cache_headers: None,
+        };
+        static ADMIN_EXPR: SecurityExpr = SecurityExpr::IsGranted("ROLE_ADMIN");
+        static PROPS: &[PropertyMetadata] = &[PropertyMetadata {
+            name: "internal_notes",
+            serialized_name: "internalNotes",
+            rust_type: "String",
+            property_type: PropertyType::String,
+            iri: None,
+            readable: true,
+            writable: true,
+            identifier: false,
+            required: false,
+            nullable: false,
+            sortable: false,
+            relation: RelationKind::None,
+            read_groups: &[],
+            write_groups: &[],
+            security: Some(&ADMIN_EXPR),
+            description: None,
+            example: None,
+        }];
+
+        let req_ok = AuthRequest::new(vec![("Authorization".into(), "Bearer tok_123".into())]);
+        assert_eq!(req_ok.bearer_token(), Some("tok_123"));
+
+        let req_bad_scheme = AuthRequest::new(vec![("authorization".into(), "Basic abc".into())]);
+        assert_eq!(req_bad_scheme.bearer_token(), None);
+
+        let req_empty = AuthRequest::new(vec![]);
+        assert_eq!(req_empty.bearer_token(), None);
+
+        let user = Principal::new("u1", vec!["ROLE_USER".into()]);
+        let ctx_anon = SecurityCheckContext::<String> {
+            user: None,
+            object: None,
+            previous_data: None,
+            operation: &OP,
+        };
+        let ctx_user = SecurityCheckContext::<String> {
+            user: Some(&user),
+            object: None,
+            previous_data: None,
+            operation: &OP,
+        };
+        assert!(SecurityEvaluator::enforce_guard(None, &ctx_anon, None).is_ok());
+        assert_eq!(
+            SecurityEvaluator::enforce_guard(Some(|_| false), &ctx_anon, None)
+                .unwrap_err()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            SecurityEvaluator::enforce_guard(Some(|_| false), &ctx_user, Some("nope"))
+                .unwrap_err()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert!(SecurityEvaluator::enforce_guard(Some(|_| true), &ctx_user, None).is_ok());
+
+        let meta = ResourceMetadata {
+            short_name: "Book",
+            rust_type_name: "Book",
+            base_path: "/books",
+            jsonld_types: &[],
+            description: None,
+            tag: None,
+            properties: PROPS,
+            operations: &[],
+            pagination: PaginationConfig::DEFAULT,
+            filters: &[],
+            default_order: &[],
+            property_filter_enabled: false,
+            max_depth: None,
+            security: None,
+            cache_headers: None,
+        };
+
+        let eval = SecurityEvaluator::new();
+        assert_eq!(
+            block_on(eval.hidden_properties(&meta, None, Some(&user))),
+            vec!["internalNotes"]
+        );
+        let admin = Principal::new("a1", vec!["ROLE_ADMIN".into()]);
+        assert_eq!(
+            block_on(eval.hidden_properties(&meta, None, Some(&admin))),
+            Vec::<&str>::new()
+        );
+    }
 }
