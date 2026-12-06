@@ -8,7 +8,7 @@ TEST_POSTGRES_URL ?= postgres://veyrheim:veyrheim@127.0.0.1:54329/veyrheim
 TEST_MYSQL_URL ?= mysql://root:veyrheim@127.0.0.1:33069/veyrheim
 
 .PHONY: help \
-        dev cli install-cli db-up db-down \
+        dev cli install-cli \
         fmt lint test test-db bench ci \
         release-check release clean
 
@@ -28,12 +28,6 @@ cli: ## Run the workspace veyrheim CLI (pass arguments via ARGS="...")
 
 install-cli: ## Install the local veyrheim binary into Cargo's bin directory
 	$(CARGO) install --path crates/veyrheim-cli --locked
-
-db-up: ## Start local PostgreSQL 17 and MySQL 8.4 test containers
-	docker compose up -d --wait
-
-db-down: ## Stop and remove local test database containers
-	docker compose down -v
 
 ##@ Quality & Testing
 

@@ -174,14 +174,20 @@ Requires Rust 1.94+. Run `make help` to list all targets, including `fmt`, `inst
 ```bash
 make dev                  # Run the seeded bookstore dev server with hot reload
 make cli ARGS="list"      # Run the workspace veyrheim CLI
-make db-up                # Start local PostgreSQL 17 and MySQL 8.4 test containers
-make test-db              # Run workspace tests including PostgreSQL and MySQL suites
-make db-down              # Stop and remove local test database containers
 make lint                 # Check rustfmt, Clippy (-D warnings), and strict rustdoc
 make test                 # Run workspace tests with --all-features and --no-default-features
+make test-db              # Run workspace tests including PostgreSQL and MySQL suites
 make bench                # Run Criterion HTTP overhead benchmarks
 make ci                   # Run lint and test
 make release-check        # Verify crate metadata, publish order, packaging, and workflows
+```
+
+To run the PostgreSQL 17 and MySQL 8.4 integration suites locally against `compose.yaml`:
+
+```bash
+docker compose up -d --wait
+make test-db
+docker compose down -v
 ```
 
 ## Releases
