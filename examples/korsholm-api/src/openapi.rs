@@ -97,6 +97,7 @@ pub fn build_openapi_info() -> OpenApiInfo {
             "Discovery",
             Some("Hydra API Entrypoint linking all top-level collections."),
         )
+        .with_entrypoint()
         .with_entrypoint_tag("Discovery")
         .with_bearer_jwt_auth("bearerAuth")
 }

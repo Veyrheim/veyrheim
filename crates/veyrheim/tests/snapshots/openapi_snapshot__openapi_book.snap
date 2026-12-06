@@ -10,45 +10,6 @@ expression: json
     "version": "1.0.0"
   },
   "paths": {
-    "/": {
-      "get": {
-        "tags": [
-          "Entrypoint"
-        ],
-        "summary": "Retrieve the Hydra API Entrypoint",
-        "operationId": "get_entrypoint",
-        "responses": {
-          "200": {
-            "description": "Hydra API Entrypoint",
-            "headers": {
-              "Link": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "RFC 8288 Hydra ApiDocumentation link (rel=\"http://www.w3.org/ns/hydra/core#apiDocumentation\")"
-              }
-            },
-            "content": {
-              "application/ld+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HydraEntrypoint"
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "Not acceptable",
-            "content": {
-              "application/ld+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HydraError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/authors/{author_id}/books": {
       "get": {
         "tags": [
@@ -893,42 +854,6 @@ expression: json
                 }
               }
             }
-          }
-        }
-      },
-      "HydraEntrypoint": {
-        "type": "object",
-        "description": "Hydra API Entrypoint linking to top-level resource collections.",
-        "required": [
-          "@context",
-          "@id",
-          "@type"
-        ],
-        "properties": {
-          "@context": {
-            "type": "string",
-            "examples": [
-              "/contexts/Entrypoint"
-            ]
-          },
-          "@id": {
-            "type": "string",
-            "examples": [
-              "/"
-            ]
-          },
-          "@type": {
-            "type": "string",
-            "examples": [
-              "Entrypoint"
-            ]
-          },
-          "book": {
-            "type": "string",
-            "format": "iri-reference",
-            "examples": [
-              "/books"
-            ]
           }
         }
       },

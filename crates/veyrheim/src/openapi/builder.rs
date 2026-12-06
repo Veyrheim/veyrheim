@@ -78,7 +78,7 @@ pub struct OpenApiInfo {
     pub entrypoint_path: String,
     /// Tag name assigned to the Hydra Entrypoint operation (defaults to `"Entrypoint"`).
     pub entrypoint_tag: String,
-    /// Whether to document the Hydra Entrypoint operation in OpenAPI (defaults to `true`).
+    /// Whether to document the Hydra Entrypoint operation in OpenAPI (defaults to `false`).
     pub include_entrypoint: bool,
 }
 
@@ -125,7 +125,7 @@ impl OpenApiInfo {
             api_prefix: String::new(),
             entrypoint_path: "/".to_owned(),
             entrypoint_tag: "Entrypoint".to_owned(),
-            include_entrypoint: true,
+            include_entrypoint: false,
         }
     }
 
@@ -153,6 +153,14 @@ impl OpenApiInfo {
     #[must_use]
     pub fn with_entrypoint_tag(mut self, tag: impl Into<String>) -> Self {
         self.entrypoint_tag = tag.into();
+        self
+    }
+
+    /// Includes the Hydra Entrypoint operation and `HydraEntrypoint` schema in the generated
+    /// OpenAPI specification.
+    #[must_use]
+    pub const fn with_entrypoint(mut self) -> Self {
+        self.include_entrypoint = true;
         self
     }
 
@@ -297,9 +305,12 @@ impl Default for OpenApiInfo {
 ///
 /// Generates JSON-LD schemas (`{ShortName}.jsonld`, `{ShortName}Write`, `{ShortName}Patch`,
 /// `HydraCollection.{ShortName}`, `HydraPartialCollectionView`, `HydraIriTemplate`,
-/// `HydraIriTemplateMapping`, `HydraEntrypoint`, `HydraError`, and `HydraConstraintViolation`),
-/// Hydra Entrypoint (`GET /`), and path items with deprecation/sunset metadata, filter/pagination
-/// query parameters, security requirements, and response headers.
+/// `HydraIriTemplateMapping`, `HydraError`, and `HydraConstraintViolation`), and path items with
+/// deprecation/sunset metadata, filter/pagination query parameters, security requirements, and
+/// response headers.
+///
+/// The Hydra Entrypoint (`GET /` and `HydraEntrypoint`) is omitted by default unless enabled via
+/// [`OpenApiInfo::with_entrypoint`].
 pub fn build_openapi(info: &OpenApiInfo, resources: &[&'static ResourceMetadata]) -> OpenApi {
     build_openapi_with_schemas(info, resources, &[])
 }
@@ -396,10 +407,6 @@ fn build_base_components(
 ) -> ComponentsBuilder {
     let api_prefix = &info.api_prefix;
     let mut components = ComponentsBuilder::new()
-        .schema(
-            "HydraEntrypoint",
-            build_entrypoint_schema(resources, api_prefix, &info.entrypoint_path),
-        )
         .schema("HydraError", build_hydra_error_schema(api_prefix))
         .schema(
             "HydraConstraintViolation",
@@ -408,6 +415,13 @@ fn build_base_components(
         .schema("HydraPartialCollectionView", build_hydra_view_schema())
         .schema("HydraIriTemplateMapping", build_hydra_mapping_schema())
         .schema("HydraIriTemplate", build_hydra_search_schema());
+
+    if info.include_entrypoint {
+        components = components.schema(
+            "HydraEntrypoint",
+            build_entrypoint_schema(resources, api_prefix, &info.entrypoint_path),
+        );
+    }
 
     let mut registered_dtos: HashSet<&str> = HashSet::new();
     for entry in dto_schemas {

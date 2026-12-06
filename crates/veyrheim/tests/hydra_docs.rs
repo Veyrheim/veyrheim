@@ -522,7 +522,12 @@ async fn prefixed_api_mounts_entrypoint_contexts_docs_and_schemas_under_prefix()
         let openapi = get_path(&router, "/api/docs.json", None).await;
         assert_eq!(openapi.status(), StatusCode::OK);
         let spec = read_json(openapi).await;
-        assert!(spec["paths"]["/api"]["get"].is_object());
+        assert!(spec["paths"].get("/api").is_none());
+        assert!(
+            spec["components"]["schemas"]
+                .get("HydraEntrypoint")
+                .is_none()
+        );
         assert!(spec["paths"]["/api/items"]["get"].is_object());
 
         let schema = get_path(&router, "/api/schemas/PrefixedItem.json", None).await;
@@ -650,6 +655,7 @@ mod openapi_customization_tests {
                     .with_license("MIT", Some("https://opensource.org/licenses/MIT"))
                     .with_server("https://api.atelier.test", Some("Production"))
                     .with_tag("Authentication", Some("Sign-in and session endpoints."))
+                    .with_entrypoint()
                     .with_entrypoint_tag("Discovery")
                     .with_bearer_jwt_auth("bearerAuth"),
             )

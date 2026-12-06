@@ -54,14 +54,6 @@ export interface HydraConstraintViolation {
   }[];
 }
 
-/** Hydra API Entrypoint linking to top-level resource collections. */
-export interface HydraEntrypoint {
-  "@context": string;
-  "@id": string;
-  "@type": string;
-  article?: string;
-}
-
 /** JSON-LD Hydra error response carrying RFC 9457 Problem Details fields. */
 export interface HydraError {
   "@context"?: string;
@@ -211,11 +203,6 @@ export class ApiClient {
       return undefined as T;
     }
     return (await response.json()) as T;
-  }
-
-  /** Retrieve the Hydra API Entrypoint */
-  async getEntrypoint(headers?: Record<string, string>): Promise<HydraEntrypoint> {
-    return this.request<HydraEntrypoint>("GET", `/`, { headers });
   }
 
   /** Retrieve the collection of Article resources */

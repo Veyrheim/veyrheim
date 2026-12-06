@@ -730,6 +730,8 @@ impl App {
         }
         if let Some(entry) = entrypoint_path {
             openapi_info = openapi_info.with_entrypoint_path(entry);
+        } else {
+            openapi_info = openapi_info.hide_entrypoint();
         }
 
         let mut spec = crate::openapi::build_openapi_with_schemas(

@@ -611,3 +611,38 @@ fn openapi_info_builders_group_schemas_dtos_and_filters() {
     );
     assert!(patch_op["security"].is_array());
 }
+
+#[test]
+fn openapi_entrypoint_is_omitted_by_default_and_opt_in() {
+    let default_info = OpenApiInfo::new("Bookstore API", "1.0.0");
+    let default_doc = build_openapi(&default_info, &[&BOOK_METADATA]);
+    let default_json = serde_json::to_value(&default_doc).expect("serialize default openapi");
+    assert!(default_json["paths"].get("/").is_none());
+    assert!(
+        default_json["components"]["schemas"]
+            .get("HydraEntrypoint")
+            .is_none()
+    );
+
+    let opt_in_info = OpenApiInfo::new("Bookstore API", "1.0.0").with_entrypoint();
+    let opt_in_doc = build_openapi(&opt_in_info, &[&BOOK_METADATA]);
+    let opt_in_json = serde_json::to_value(&opt_in_doc).expect("serialize opt-in openapi");
+    assert!(opt_in_json["paths"]["/"]["get"].is_object());
+    assert!(
+        opt_in_json["components"]["schemas"]
+            .get("HydraEntrypoint")
+            .is_some()
+    );
+
+    let hidden_info = OpenApiInfo::new("Bookstore API", "1.0.0")
+        .with_entrypoint()
+        .hide_entrypoint();
+    let hidden_doc = build_openapi(&hidden_info, &[&BOOK_METADATA]);
+    let hidden_json = serde_json::to_value(&hidden_doc).expect("serialize hidden openapi");
+    assert!(hidden_json["paths"].get("/").is_none());
+    assert!(
+        hidden_json["components"]["schemas"]
+            .get("HydraEntrypoint")
+            .is_none()
+    );
+}
