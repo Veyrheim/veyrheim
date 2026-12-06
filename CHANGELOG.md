@@ -8,6 +8,9 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### Framework
+- Bumped the 9 workspace framework crates to `0.3.0` alongside `cli-v0.3.0` and updated local multi-database test docs and `Makefile` workflow to invoke `docker compose` directly.
+
 ## [cli-v0.2.0] - 2026-12-05
 
 ### CLI
