@@ -8,6 +8,11 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### CLI
+- Updated `veyrheim new` and `veyrheim make:test` templates to target `veyrheim 0.6` with `features = ["test-utils"]` in `[dev-dependencies]` (`use veyrheim::test::TestClient;`) and point `--veyrheim-path` at the single `veyrheim` crate.
+- Delegated `db` URL validation, parsing, and password redaction in `veyrheim-cli` to `veyrheim::orm::connect`.
+- Fixed `syn` static inspection (`consume_unknown_meta` in `project_index.rs`) to parse generic handler types (such as `provider = OrmProvider<Product>`) and non-meta parenthesized attributes (such as `uri_variables(category_id: Uuid)`) without aborting `#[api(...)]` scanning.
+
 ## [v0.6.0] - 2026-12-06
 
 ### Framework
