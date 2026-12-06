@@ -131,13 +131,13 @@ impl DecoratorRegistry {
         for op in &mut resolved.operations {
             match op {
                 ResolvedOperation::Get { provider, .. } => {
-                    wrap_item_provider(provider, &entry.item_providers);
+                    wrap_with(provider, &entry.item_providers);
                 }
                 ResolvedOperation::GetCollection { provider, .. } => {
-                    wrap_collection_provider(provider, &entry.collection_providers);
+                    wrap_with(provider, &entry.collection_providers);
                 }
                 ResolvedOperation::Post { processor, .. } => {
-                    wrap_processor(processor, &entry.processors);
+                    wrap_with(processor, &entry.processors);
                 }
                 ResolvedOperation::Put {
                     provider,
@@ -154,12 +154,12 @@ impl DecoratorRegistry {
                     processor,
                     ..
                 } => {
-                    wrap_item_provider(provider, &entry.item_providers);
-                    wrap_processor(processor, &entry.processors);
+                    wrap_with(provider, &entry.item_providers);
+                    wrap_with(processor, &entry.processors);
                 }
                 ResolvedOperation::TypedWrite { provider, .. } => {
                     if let Some(p) = provider {
-                        wrap_item_provider(p, &entry.item_providers);
+                        wrap_with(p, &entry.item_providers);
                     }
                 }
                 ResolvedOperation::Custom {
@@ -168,10 +168,10 @@ impl DecoratorRegistry {
                     ..
                 } => {
                     if let Some(p) = item_provider {
-                        wrap_item_provider(p, &entry.item_providers);
+                        wrap_with(p, &entry.item_providers);
                     }
                     if let Some(c) = collection_provider {
-                        wrap_collection_provider(c, &entry.collection_providers);
+                        wrap_with(c, &entry.collection_providers);
                     }
                 }
                 ResolvedOperation::SubresourceGetCollection { .. } => {}
@@ -180,29 +180,38 @@ impl DecoratorRegistry {
     }
 }
 
-fn wrap_item_provider<R: ApiResource>(
-    slot: &mut Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
-    decorators: &[ItemDecoratorFn<R>],
-) {
+fn wrap_with<T: Clone>(slot: &mut T, decorators: &[Box<dyn Fn(T) -> T + Send + Sync>]) {
     for decorate in decorators {
-        *slot = decorate(Arc::clone(slot));
+        *slot = decorate(slot.clone());
     }
 }
 
-fn wrap_collection_provider<R: ApiResource>(
-    slot: &mut Arc<dyn ErasedCollectionProvider<R, ()>>,
-    decorators: &[CollectionDecoratorFn<R>],
-) {
-    for decorate in decorators {
-        *slot = decorate(Arc::clone(slot));
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn wrap_processor<R: ApiResource>(
-    slot: &mut Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
-    decorators: &[ProcessorDecoratorFn<R>],
-) {
-    for decorate in decorators {
-        *slot = decorate(Arc::clone(slot));
+    #[test]
+    fn wrap_with_applies_decorators_in_registration_order() {
+        let mut value = String::from("base");
+        let decorators: Vec<Box<dyn Fn(String) -> String + Send + Sync>> = vec![
+            Box::new(|inner| format!("first({inner})")),
+            Box::new(|inner| format!("second({inner})")),
+        ];
+        wrap_with(&mut value, &decorators);
+        assert_eq!(value, "second(first(base))");
+    }
+
+    #[test]
+    fn wrap_with_empty_decorators_leaves_value_unchanged() {
+        let mut value = 42_u32;
+        let decorators: Vec<Box<dyn Fn(u32) -> u32 + Send + Sync>> = Vec::new();
+        wrap_with(&mut value, &decorators);
+        assert_eq!(value, 42);
+    }
+
+    #[test]
+    fn empty_registry_constructs_cleanly() {
+        let registry = DecoratorRegistry::new();
+        assert!(registry.per_resource.is_empty());
     }
 }

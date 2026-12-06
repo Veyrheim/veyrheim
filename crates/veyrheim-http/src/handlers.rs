@@ -17,10 +17,10 @@ use veyrheim_core::{
     ApiError, ApiResource, AuthRequest, CacheHeadersConfig, CollectionContext, ErasedAuthenticator,
     ErasedCollectionProvider, ErasedItemProvider, ErasedProcessor,
     ErasedSubresourceCollectionProvider, HookEvent, HookRegistry, HookStage, ItemContext,
-    OperationGuards, OperationMetadata, PaginationConfig, PaginationInput, Principal,
-    ProcessContext, QueryParams, ResolvedOperation, ResolvedResourceOperations, ResourceFilters,
-    ResourceMetadata, SecurityCheckContext, SecurityEvaluator, SecurityExpr, StatusCode,
-    TypedSecurityGuard, UriVariables, ValidationContext, parse_sparse_fields,
+    OperationGuards, OperationMetadata, OrderSpec, Page, PaginationConfig, PaginationInput,
+    Principal, ProcessContext, QueryParams, ResolvedOperation, ResolvedResourceOperations,
+    ResourceFilters, ResourceMetadata, SecurityCheckContext, SecurityEvaluator, SecurityExpr,
+    StatusCode, TypedSecurityGuard, UriVariables, ValidationContext, parse_sparse_fields,
 };
 use veyrheim_jsonld::{
     ContextMode, SerializeOptions, serialize_collection_with_options, serialize_item_with_options,
@@ -133,7 +133,84 @@ pub async fn run_hook(
     runtime.hooks.run(&event).await
 }
 
-async fn enforce_security<R: ApiResource>(
+pub(crate) struct OpContext<R: ApiResource> {
+    pub(crate) metadata: &'static OperationMetadata,
+    pub(crate) guards: OperationGuards<R>,
+    pub(crate) runtime: RuntimeConfig,
+}
+
+impl<R: ApiResource> OpContext<R> {
+    pub(crate) const fn new(
+        metadata: &'static OperationMetadata,
+        guards: OperationGuards<R>,
+        runtime: RuntimeConfig,
+    ) -> Self {
+        Self {
+            metadata,
+            guards,
+            runtime,
+        }
+    }
+}
+
+impl<R: ApiResource> Clone for OpContext<R> {
+    fn clone(&self) -> Self {
+        Self {
+            metadata: self.metadata,
+            guards: self.guards,
+            runtime: self.runtime.clone(),
+        }
+    }
+}
+
+pub(crate) struct ParsedCollectionQuery<R: ApiResource> {
+    pub(crate) query: QueryParams,
+    pub(crate) pagination: PaginationInput,
+    pub(crate) filters: R::Filters,
+    pub(crate) order: OrderSpec<<R::Filters as ResourceFilters>::Filterable>,
+    pub(crate) sparse_fields: Option<Vec<String>>,
+}
+
+pub(crate) fn parse_collection_query<R: ApiResource>(
+    raw_query: Option<&str>,
+    pagination_config: PaginationConfig,
+) -> Result<ParsedCollectionQuery<R>, ApiError> {
+    let query = QueryParams::parse(raw_query);
+    let pagination = PaginationInput::from_query_params(&query, pagination_config)?;
+    let filters = R::Filters::parse_query(&query)?;
+    let order = R::Filters::parse_order(&query)?;
+    let sparse_fields = parse_sparse_fields(&query, R::METADATA)?;
+    Ok(ParsedCollectionQuery {
+        query,
+        pagination,
+        filters,
+        order,
+        sparse_fields,
+    })
+}
+
+pub(crate) async fn serialize_secured_collection<R: ApiResource>(
+    page: &Page<R>,
+    base_iri: &str,
+    query: &QueryParams,
+    sparse_fields: Option<&[String]>,
+    op: &OpContext<R>,
+    user: Option<&Principal>,
+) -> Result<Value, ApiError> {
+    let hidden = op
+        .runtime
+        .security
+        .hidden_properties(R::METADATA, None, user)
+        .await;
+    let options = op.runtime.serialize_options(
+        op.metadata.name,
+        sparse_fields,
+        (!hidden.is_empty()).then_some(hidden.as_slice()),
+    );
+    serialize_collection_with_options(page, base_iri, query, &options)
+}
+
+pub(crate) async fn enforce_security<R: ApiResource>(
     runtime: &RuntimeConfig,
     expr: Option<&SecurityExpr>,
     guard: Option<TypedSecurityGuard<R>>,
@@ -184,8 +261,9 @@ fn build_operation_route<R: ApiResource>(
     pag: PaginationConfig,
     rt: RuntimeConfig,
 ) -> (&'static str, MethodRouter) {
+    use ResolvedOperation as Op;
     match op {
-        ResolvedOperation::Get {
+        Op::Get {
             metadata,
             provider,
             guards,
@@ -193,7 +271,7 @@ fn build_operation_route<R: ApiResource>(
             metadata.uri_template,
             get(make_get_handler(metadata, provider, guards, rt)),
         ),
-        ResolvedOperation::GetCollection {
+        Op::GetCollection {
             metadata,
             provider,
             guards,
@@ -203,7 +281,7 @@ fn build_operation_route<R: ApiResource>(
                 metadata, pag, provider, guards, rt,
             )),
         ),
-        ResolvedOperation::SubresourceGetCollection {
+        Op::SubresourceGetCollection {
             metadata,
             provider,
             guards,
@@ -213,7 +291,7 @@ fn build_operation_route<R: ApiResource>(
                 metadata, pag, provider, guards, rt,
             )),
         ),
-        ResolvedOperation::Post {
+        Op::Post {
             metadata,
             processor,
             guards,
@@ -221,27 +299,19 @@ fn build_operation_route<R: ApiResource>(
             metadata.uri_template,
             post(make_post_handler(metadata, processor, guards, rt)),
         ),
-        ResolvedOperation::Put {
+        Op::Put {
             metadata,
             provider,
             processor,
             guards,
-        } => (
-            metadata.uri_template,
-            put(make_put_handler(metadata, provider, processor, guards, rt)),
-        ),
-        ResolvedOperation::Patch {
+        } => build_item_write_route(metadata, provider, processor, guards, rt, false),
+        Op::Patch {
             metadata,
             provider,
             processor,
             guards,
-        } => (
-            metadata.uri_template,
-            patch(make_patch_handler(
-                metadata, provider, processor, guards, rt,
-            )),
-        ),
-        ResolvedOperation::Delete {
+        } => build_item_write_route(metadata, provider, processor, guards, rt, true),
+        Op::Delete {
             metadata,
             provider,
             processor,
@@ -252,7 +322,7 @@ fn build_operation_route<R: ApiResource>(
                 metadata, provider, processor, guards, rt,
             )),
         ),
-        ResolvedOperation::TypedWrite {
+        Op::TypedWrite {
             metadata,
             provider,
             processor,
@@ -261,7 +331,7 @@ fn build_operation_route<R: ApiResource>(
             metadata.uri_template,
             make_typed_write_route(metadata, provider, processor, guards, rt),
         ),
-        ResolvedOperation::Custom {
+        Op::Custom {
             metadata,
             item_provider,
             collection_provider,
@@ -280,6 +350,28 @@ fn build_operation_route<R: ApiResource>(
             ),
         ),
     }
+}
+
+fn build_item_write_route<R: ApiResource>(
+    metadata: &'static OperationMetadata,
+    provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
+    processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
+    guards: OperationGuards<R>,
+    rt: RuntimeConfig,
+    is_patch: bool,
+) -> (&'static str, MethodRouter) {
+    let handler = make_item_write_handler(
+        OpContext::new(metadata, guards, rt),
+        provider,
+        processor,
+        is_patch,
+    );
+    let router = if is_patch {
+        patch(handler)
+    } else {
+        put(handler)
+    };
+    (metadata.uri_template, router)
 }
 
 fn merge_route(
@@ -378,16 +470,14 @@ async fn handle_get<R: ApiResource>(
     )
     .await?;
 
-    let hidden = runtime
-        .security
-        .hidden_properties(R::METADATA, Some(&item), user.as_ref())
-        .await;
-    let options = runtime.serialize_options(
-        metadata.name,
+    let body = serialize_secured_item(
+        &item,
+        metadata,
+        user.as_ref(),
         sparse_fields.as_deref(),
-        (!hidden.is_empty()).then_some(hidden.as_slice()),
-    );
-    let body = serialize_item_with_options(&item, &options)?;
+        runtime,
+    )
+    .await?;
     let cache_cfg = effective_cache_headers(metadata, R::METADATA, runtime);
     Ok(cached_jsonld_response(
         &headers,
@@ -469,17 +559,13 @@ async fn handle_get_collection<R: ApiResource>(
     )
     .await?;
 
-    let query = QueryParams::parse(raw_query);
-    let pagination = PaginationInput::from_query_params(&query, pagination_config)?;
-    let filters = R::Filters::parse_query(&query)?;
-    let order = R::Filters::parse_order(&query)?;
-    let sparse_fields = parse_sparse_fields(&query, R::METADATA)?;
+    let parsed = parse_collection_query::<R>(raw_query, pagination_config)?;
 
     let ctx = CollectionContext::<R, ()>::with_query(
         (),
-        filters,
-        order,
-        pagination,
+        parsed.filters,
+        parsed.order,
+        parsed.pagination,
         metadata,
         user.clone(),
     );
@@ -494,16 +580,20 @@ async fn handle_get_collection<R: ApiResource>(
     )
     .await?;
 
-    let hidden = runtime
-        .security
-        .hidden_properties(R::METADATA, None, user.as_ref())
-        .await;
-    let options = runtime.serialize_options(
-        metadata.name,
-        sparse_fields.as_deref(),
-        (!hidden.is_empty()).then_some(hidden.as_slice()),
-    );
-    let body = serialize_collection_with_options(&page, R::METADATA.base_path, &query, &options)?;
+    let op_ctx = OpContext {
+        metadata,
+        guards,
+        runtime: runtime.clone(),
+    };
+    let body = serialize_secured_collection(
+        &page,
+        R::METADATA.base_path,
+        &parsed.query,
+        parsed.sparse_fields.as_deref(),
+        &op_ctx,
+        user.as_ref(),
+    )
+    .await?;
     let cache_cfg = effective_cache_headers(metadata, R::METADATA, runtime);
     Ok(cached_jsonld_response(
         &headers,
@@ -524,44 +614,46 @@ fn make_subresource_collection_handler<R: ApiResource>(
 + Send
 + Sync
 + 'static {
+    let op = OpContext {
+        metadata,
+        guards,
+        runtime,
+    };
     move |headers: HeaderMap,
           Path(path_params): Path<HashMap<String, String>>,
           RawQuery(raw_query): RawQuery| {
         let provider = Arc::clone(&provider);
-        let runtime = runtime.clone();
+        let op = op.clone();
         Box::pin(async move {
-            let link = runtime.hydra_link_header.clone();
+            let link = op.runtime.hydra_link_header.clone();
             finish_operation_with_prefix(
                 handle_subresource_collection(
                     headers,
                     &path_params,
                     raw_query.as_deref(),
-                    metadata,
                     pagination_config,
                     provider,
-                    guards,
-                    &runtime,
+                    &op,
                 )
                 .await,
-                metadata,
+                op.metadata,
                 link.as_ref(),
-                &runtime.api_prefix,
+                &op.runtime.api_prefix,
             )
         })
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn handle_subresource_collection<R: ApiResource>(
     headers: HeaderMap,
     path_params: &HashMap<String, String>,
     raw_query: Option<&str>,
-    metadata: &'static OperationMetadata,
     pagination_config: PaginationConfig,
     provider: Arc<dyn ErasedSubresourceCollectionProvider<R>>,
-    guards: OperationGuards<R>,
-    runtime: &RuntimeConfig,
+    op: &OpContext<R>,
 ) -> Result<Response, ApiError> {
+    let runtime = &op.runtime;
+    let metadata = op.metadata;
     check_accept(&headers, runtime.negotiation)?;
     let user = authenticate_request(&headers, runtime).await?;
     run_hook(
@@ -576,7 +668,7 @@ async fn handle_subresource_collection<R: ApiResource>(
     enforce_security::<R>(
         runtime,
         metadata.security,
-        guards.security_fn,
+        op.guards.security_fn,
         metadata,
         None,
         None,
@@ -584,12 +676,7 @@ async fn handle_subresource_collection<R: ApiResource>(
     )
     .await?;
 
-    let query = QueryParams::parse(raw_query);
-    let pagination = PaginationInput::from_query_params(&query, pagination_config)?;
-    let filters = R::Filters::parse_query(&query)?;
-    let order = R::Filters::parse_order(&query)?;
-    let sparse_fields = parse_sparse_fields(&query, R::METADATA)?;
-
+    let parsed = parse_collection_query::<R>(raw_query, pagination_config)?;
     let segments: Vec<(&str, &str)> = path_params
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -598,9 +685,9 @@ async fn handle_subresource_collection<R: ApiResource>(
     let page = provider
         .provide_subresource(
             &segments,
-            filters,
-            order,
-            pagination,
+            parsed.filters,
+            parsed.order,
+            parsed.pagination,
             metadata,
             user.clone(),
         )
@@ -616,16 +703,15 @@ async fn handle_subresource_collection<R: ApiResource>(
     .await?;
 
     let resolved_iri = resolve_uri_template(metadata.uri_template, path_params);
-    let hidden = runtime
-        .security
-        .hidden_properties(R::METADATA, None, user.as_ref())
-        .await;
-    let options = runtime.serialize_options(
-        metadata.name,
-        sparse_fields.as_deref(),
-        (!hidden.is_empty()).then_some(hidden.as_slice()),
-    );
-    let body = serialize_collection_with_options(&page, &resolved_iri, &query, &options)?;
+    let body = serialize_secured_collection(
+        &page,
+        &resolved_iri,
+        &parsed.query,
+        parsed.sparse_fields.as_deref(),
+        op,
+        user.as_ref(),
+    )
+    .await?;
     let cache_cfg = effective_cache_headers(metadata, R::METADATA, runtime);
     Ok(cached_jsonld_response(
         &headers,
@@ -771,7 +857,7 @@ async fn handle_post<R: ApiResource>(
     }
 }
 
-async fn serialize_secured_item<R: ApiResource>(
+pub(crate) async fn serialize_secured_item<R: ApiResource>(
     item: &R,
     metadata: &'static OperationMetadata,
     user: Option<&Principal>,
@@ -790,70 +876,41 @@ async fn serialize_secured_item<R: ApiResource>(
     serialize_item_with_options(item, &options)
 }
 
-fn make_put_handler<R: ApiResource>(
-    metadata: &'static OperationMetadata,
+fn make_item_write_handler<R: ApiResource>(
+    op: OpContext<R>,
     provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
     processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
-    guards: OperationGuards<R>,
-    runtime: RuntimeConfig,
+    is_patch: bool,
 ) -> impl Fn(HeaderMap, Path<String>, Bytes) -> BoxHandlerFuture + Clone + Send + Sync + 'static {
     move |headers: HeaderMap, Path(raw_id): Path<String>, body: Bytes| {
         let provider = Arc::clone(&provider);
         let processor = Arc::clone(&processor);
-        let runtime = runtime.clone();
+        let op = op.clone();
         Box::pin(async move {
-            let link = runtime.hydra_link_header.clone();
+            let link = op.runtime.hydra_link_header.clone();
             finish_operation_with_prefix(
-                handle_item_write(
-                    headers, &raw_id, &body, metadata, provider, processor, guards, &runtime, false,
-                )
-                .await,
-                metadata,
+                handle_item_write(headers, &raw_id, &body, provider, processor, &op, is_patch)
+                    .await,
+                op.metadata,
                 link.as_ref(),
-                &runtime.api_prefix,
+                &op.runtime.api_prefix,
             )
         })
     }
 }
 
-fn make_patch_handler<R: ApiResource>(
-    metadata: &'static OperationMetadata,
-    provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
-    processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
-    guards: OperationGuards<R>,
-    runtime: RuntimeConfig,
-) -> impl Fn(HeaderMap, Path<String>, Bytes) -> BoxHandlerFuture + Clone + Send + Sync + 'static {
-    move |headers: HeaderMap, Path(raw_id): Path<String>, body: Bytes| {
-        let provider = Arc::clone(&provider);
-        let processor = Arc::clone(&processor);
-        let runtime = runtime.clone();
-        Box::pin(async move {
-            let link = runtime.hydra_link_header.clone();
-            finish_operation_with_prefix(
-                handle_item_write(
-                    headers, &raw_id, &body, metadata, provider, processor, guards, &runtime, true,
-                )
-                .await,
-                metadata,
-                link.as_ref(),
-                &runtime.api_prefix,
-            )
-        })
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 async fn handle_item_write<R: ApiResource>(
     headers: HeaderMap,
     raw_id: &str,
     body: &[u8],
-    metadata: &'static OperationMetadata,
     provider: Arc<dyn ErasedItemProvider<R, R::UriVariables>>,
     processor: Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>,
-    guards: OperationGuards<R>,
-    runtime: &RuntimeConfig,
+    op: &OpContext<R>,
     is_patch: bool,
 ) -> Result<Response, ApiError> {
+    let runtime = &op.runtime;
+    let metadata = op.metadata;
+    let guards = op.guards;
     check_accept(&headers, runtime.negotiation)?;
     let ct = if is_patch {
         ExpectedContentType::MergePatch

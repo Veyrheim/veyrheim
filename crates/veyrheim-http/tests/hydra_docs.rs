@@ -207,7 +207,6 @@ async fn read_json(response: axum::response::Response) -> Value {
     serde_json::from_slice(&bytes).expect("valid json")
 }
 
-#[cfg(any(feature = "redoc", feature = "scalar"))]
 async fn read_text(response: axum::response::Response) -> String {
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await

@@ -229,4 +229,78 @@ mod tests {
         .expect_err("PATCH always requires merge-patch+json");
         assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
+
+    #[test]
+    fn accept_handles_empty_whitespace_and_non_ascii_headers() {
+        let strict = NegotiationConfig::default();
+
+        assert!(check_accept(&headers_with(ACCEPT, ""), strict).is_ok());
+        assert!(check_accept(&headers_with(ACCEPT, "   "), strict).is_ok());
+        assert!(check_accept(&headers_with(ACCEPT, ", , application/ld+json ,"), strict).is_ok());
+
+        let mut non_ascii = HeaderMap::new();
+        non_ascii.insert(
+            ACCEPT,
+            HeaderValue::from_bytes(&[0xFF, 0xFE]).expect("bytes"),
+        );
+        let err = check_accept(&non_ascii, strict).expect_err("non-ASCII Accept rejected");
+        assert_eq!(err.status(), StatusCode::NOT_ACCEPTABLE);
+    }
+
+    #[test]
+    fn accept_rejects_invalid_and_out_of_range_quality_values() {
+        let strict = NegotiationConfig::default();
+
+        for bad in [
+            "application/ld+json;q=abc",
+            "application/ld+json;q=1.5",
+            "application/ld+json;q=-0.1",
+            "application/ld+json;q=NaN",
+            "application/ld+json;q=0",
+            "*/*;q=0",
+        ] {
+            let err = check_accept(&headers_with(ACCEPT, bad), strict)
+                .expect_err("invalid or zero q rejected");
+            assert_eq!(err.status(), StatusCode::NOT_ACCEPTABLE, "for {bad}");
+        }
+    }
+
+    #[test]
+    fn content_type_rejects_missing_non_ascii_and_wrong_media_types() {
+        let strict = NegotiationConfig::default();
+
+        let err = check_content_type(&HeaderMap::new(), ExpectedContentType::JsonLd, strict)
+            .expect_err("missing Content-Type rejected");
+        assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let err = check_content_type(&HeaderMap::new(), ExpectedContentType::MergePatch, strict)
+            .expect_err("missing Content-Type for PATCH rejected");
+        assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let mut non_ascii = HeaderMap::new();
+        non_ascii.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_bytes(&[0x80, 0x81]).expect("bytes"),
+        );
+        let err = check_content_type(&non_ascii, ExpectedContentType::JsonLd, strict)
+            .expect_err("non-ASCII Content-Type rejected");
+        assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let err = check_content_type(
+            &headers_with(CONTENT_TYPE, "application/ld+json"),
+            ExpectedContentType::MergePatch,
+            strict,
+        )
+        .expect_err("PATCH rejects application/ld+json");
+        assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        assert!(
+            check_content_type(
+                &headers_with(CONTENT_TYPE, "application/merge-patch+json; charset=utf-8"),
+                ExpectedContentType::MergePatch,
+                strict,
+            )
+            .is_ok()
+        );
+    }
 }

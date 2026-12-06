@@ -244,12 +244,174 @@ pub fn finish_operation_with_prefix(
 /// Ensures the constant stays synced with `veyrheim_jsonld::JSONLD_MEDIA_TYPE`.
 #[cfg(test)]
 mod tests {
+    use http::header::{CONTENT_LOCATION, CONTENT_TYPE, LINK, LOCATION};
+    use serde_json::json;
+    use veyrheim_core::{HttpMethod, OperationKind};
     use veyrheim_jsonld::JSONLD_MEDIA_TYPE;
 
     use super::*;
 
+    const DEPRECATED_OP: OperationMetadata = OperationMetadata {
+        name: "legacy_get",
+        kind: OperationKind::Get,
+        method: HttpMethod::Get,
+        uri_template: "/items/{id}",
+        status_code: StatusCode::OK,
+        summary: None,
+        description: None,
+        deprecated: true,
+        sunset: Some("Wed, 31 Dec 2026 23:59:59 GMT"),
+        provider_type: None,
+        processor_type: None,
+        tag: None,
+        deprecation_reason: None,
+        normalization_groups: &[],
+        denormalization_groups: &[],
+        validation_groups: &[],
+        security: None,
+        security_post_denormalize: None,
+        security_message: None,
+        has_security_fn: false,
+        is_subresource: false,
+        uri_variables: &[],
+        cache_headers: None,
+        messenger: false,
+    };
+
     #[test]
     fn jsonld_content_type_matches_canonical_media_type() {
         assert!(JSONLD_CONTENT_TYPE_VALUE.starts_with(JSONLD_MEDIA_TYPE));
+    }
+
+    #[test]
+    fn no_content_and_created_responses_set_expected_status_and_headers() {
+        let empty = no_content_response();
+        assert_eq!(empty.status(), HttpStatusCode::NO_CONTENT);
+
+        let created = created_jsonld_response(
+            StatusCode::CREATED,
+            "/books/42",
+            &json!({"@id": "/books/42"}),
+        );
+        assert_eq!(created.status(), HttpStatusCode::CREATED);
+        assert_eq!(
+            created
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/books/42")
+        );
+        assert_eq!(
+            created
+                .headers()
+                .get(CONTENT_LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/books/42")
+        );
+        assert_eq!(
+            created
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some(JSONLD_CONTENT_TYPE_VALUE)
+        );
+    }
+
+    #[test]
+    fn finish_and_finish_operation_apply_link_and_deprecation_headers() {
+        let link = HeaderValue::from_static(
+            r#"</docs.jsonld>; rel="http://www.w3.org/ns/hydra/core#apiDocumentation""#,
+        );
+
+        let ok_resp = finish(Ok(empty_response(StatusCode::NO_CONTENT)), Some(&link));
+        assert_eq!(ok_resp.status(), HttpStatusCode::NO_CONTENT);
+        assert_eq!(ok_resp.headers().get(LINK), Some(&link));
+
+        let err_resp = finish(Err(ApiError::not_found("missing")), Some(&link));
+        assert_eq!(err_resp.status(), HttpStatusCode::NOT_FOUND);
+        assert_eq!(err_resp.headers().get(LINK), Some(&link));
+        assert_eq!(
+            err_resp
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some(JSONLD_CONTENT_TYPE_VALUE)
+        );
+
+        let dep_resp = finish_operation(
+            Ok(jsonld_response(StatusCode::OK, &json!({"ok": true}))),
+            &DEPRECATED_OP,
+            Some(&link),
+        );
+        assert_eq!(
+            dep_resp
+                .headers()
+                .get(&HEADER_DEPRECATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("true")
+        );
+        assert_eq!(
+            dep_resp
+                .headers()
+                .get(&HEADER_SUNSET)
+                .and_then(|v| v.to_str().ok()),
+            Some("Wed, 31 Dec 2026 23:59:59 GMT")
+        );
+        assert_eq!(dep_resp.headers().get(LINK), Some(&link));
+
+        let dep_err = finish_operation(Err(ApiError::forbidden("denied")), &DEPRECATED_OP, None);
+        assert_eq!(dep_err.status(), HttpStatusCode::FORBIDDEN);
+        assert!(dep_err.headers().get(&HEADER_DEPRECATION).is_none());
+        assert!(dep_err.headers().get(LINK).is_none());
+    }
+
+    #[test]
+    fn cached_jsonld_response_without_config_returns_plain_jsonld() {
+        let resp = cached_jsonld_response(
+            &HeaderMap::new(),
+            StatusCode::OK,
+            &json!({"@id": "/books/1"}),
+            None,
+        );
+        assert_eq!(resp.status(), HttpStatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some(JSONLD_CONTENT_TYPE_VALUE)
+        );
+    }
+
+    #[cfg(feature = "cache")]
+    #[test]
+    fn cached_jsonld_response_emits_etag_and_handles_if_none_match() {
+        use http::header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH};
+
+        let cfg = CacheHeadersConfig {
+            etag: true,
+            max_age: Some(60),
+            public: Some(true),
+            ..CacheHeadersConfig::default()
+        };
+        let body = json!({"@id": "/books/1", "title": "Dune"});
+        let first = cached_jsonld_response(&HeaderMap::new(), StatusCode::OK, &body, Some(cfg));
+        assert_eq!(first.status(), HttpStatusCode::OK);
+        let etag = first
+            .headers()
+            .get(ETAG)
+            .expect("ETag header")
+            .to_str()
+            .expect("valid etag")
+            .to_owned();
+        assert!(first.headers().get(CACHE_CONTROL).is_some());
+
+        let mut req_headers = HeaderMap::new();
+        req_headers.insert(IF_NONE_MATCH, HeaderValue::from_str(&etag).expect("etag"));
+        let second = cached_jsonld_response(&req_headers, StatusCode::OK, &body, Some(cfg));
+        assert_eq!(second.status(), HttpStatusCode::NOT_MODIFIED);
+        assert_eq!(
+            second.headers().get(ETAG).and_then(|v| v.to_str().ok()),
+            Some(etag.as_str())
+        );
     }
 }
