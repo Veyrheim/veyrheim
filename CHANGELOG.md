@@ -8,6 +8,11 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### CLI
+- Reduced `veyrheim make:resource` scaffolding from 10 files to 3 (`mod.rs`, `entity/mod.rs`, `mapper/mod.rs`) backed by `OrmProvider<R>` and `OrmProcessor<R>`, added `--veyrheim-path` to `veyrheim new`, derived `ApiDto` in `veyrheim make:dto`, and updated `veyrheim new` project scaffolding to target `veyrheim 0.4` and `veyrheim-test 0.4`.
+- Fixed `make:resource` relation codegen (`Iri::into_id()` and auto-imported relation targets) and fixed `db:query` SQLite untyped aggregate decoding (`COUNT(*)` returning integers instead of `NULL`).
+- Changed `migrations:diff` SQLite `Decimal` column mapping from `TEXT` to `REAL` to match `sea-query` and `sqlx-sqlite` runtime decoding (breaking for existing SQLite schemas with `TEXT` decimal columns; SQLite stores `REAL` as IEEE 754 floating point).
+
 ## [v0.4.0] - 2026-12-06
 
 ### Framework
