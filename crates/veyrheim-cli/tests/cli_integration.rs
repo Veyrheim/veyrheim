@@ -1144,6 +1144,55 @@ async fn make_resource_and_make_entity_always_emit_uuid_v7() {
 }
 
 #[tokio::test]
+async fn make_entity_supports_db_flag_and_belongs_to_with_related_impl() {
+    let tmp = unique_temp_dir("entity-db-flag");
+    let src_dir = tmp.join("src");
+    let src_str = src_dir.to_str().expect("utf8 path");
+
+    let out = run_cli(&[
+        "make:entity",
+        "Invoice",
+        "--dir",
+        src_str,
+        "--db",
+        "postgres",
+        "--fields",
+        "number:String,payload:Json",
+        "--belongs-to",
+        "Customer",
+    ])
+    .await
+    .expect("make:entity with --db postgres");
+    assert!(out.contains("Create entity `Invoice`"));
+
+    let entity_src = fs::read_to_string(src_dir.join("invoice/entity/mod.rs"))
+        .expect("read invoice/entity/mod.rs");
+    syn::parse_file(&entity_src).expect("generated entity must parse");
+    assert!(entity_src.contains("#[sea_orm(column_type = \"Json\")]"));
+    assert!(entity_src.contains("pub customer_id: Uuid,"));
+    assert!(entity_src.contains("belongs_to = \"crate::customer::entity::Entity\""));
+    assert!(entity_src.contains("impl Related<crate::customer::entity::Entity> for Entity"));
+
+    let bad_db_err = run_cli(&[
+        "make:entity",
+        "InvalidDb",
+        "--dir",
+        src_str,
+        "--db",
+        "oracle",
+    ])
+    .await
+    .expect_err("make:entity must reject unsupported --db values");
+    assert!(
+        bad_db_err
+            .to_string()
+            .contains("expected `sqlite`, `postgres`, or `mysql`")
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
 async fn cli_new_rejects_none_db_and_scaffolds_sqlite_postgres_mysql() {
     let tmp = unique_temp_dir("new-db-modes");
 

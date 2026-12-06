@@ -186,6 +186,7 @@ mod tests {
             project_root: Some(PathBuf::from(".")),
             package_name: Some("bookstore".to_owned()),
             has_orm: true,
+            db_backend: None,
             resources: vec![IndexedResource {
                 short_name: "Book".to_owned(),
                 struct_name: "Book".to_owned(),

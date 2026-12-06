@@ -81,6 +81,8 @@ pub struct ProjectIndex {
     pub package_name: Option<String>,
     /// Whether ORM support is detected in the project.
     pub has_orm: bool,
+    /// Inferred relational database backend (`sqlite`, `postgres`, or `mysql`), if detectable.
+    pub db_backend: Option<crate::db::DbBackendKind>,
     /// Discovered `ApiResource` definitions.
     pub resources: Vec<IndexedResource>,
     /// Discovered `SeaORM` entity definitions.
@@ -104,6 +106,7 @@ impl ProjectIndex {
             project_root,
             None,
             false,
+            None,
             src_dir,
             migrations_dir.as_deref(),
         )
@@ -115,6 +118,7 @@ impl ProjectIndex {
             Some(project.root.clone()),
             project.package_name.clone(),
             project.has_orm,
+            project.db_backend,
             &project.src_dir,
             Some(&project.migrations_dir),
         )
@@ -172,6 +176,7 @@ fn scan_sources(
     project_root: Option<PathBuf>,
     package_name: Option<String>,
     initial_has_orm: bool,
+    db_backend: Option<crate::db::DbBackendKind>,
     src_dir: &Path,
     migrations_dir: Option<&Path>,
 ) -> ProjectIndex {
@@ -239,6 +244,7 @@ fn scan_sources(
         project_root,
         package_name,
         has_orm,
+        db_backend,
         resources,
         entities,
         route_paths: route_set.into_iter().collect(),

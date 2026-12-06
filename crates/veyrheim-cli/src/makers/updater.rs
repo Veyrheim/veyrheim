@@ -9,6 +9,11 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use syn::{Attribute, Fields, Item, ItemEnum, ItemStruct};
 
+use crate::db::DbBackendKind;
+use crate::makers::entity::{
+    EntityColumn, EntityColumnKind, EntityRelationSpec, RelatedImplSpec, SeaOrmRelationVariant,
+    lower_entity_relations, stage_inverse_and_pivot_edits,
+};
 use crate::makers::plan::FileEditPlan;
 use crate::naming::{to_pascal_case, to_snake_case};
 use crate::scaffold_resource::{FieldSpec, render_resource_field};
@@ -65,7 +70,7 @@ pub fn add_fields_to_resource_source(
     // Ensure chrono imports if needed.
     let need_dt = to_add.iter().any(FieldSpec::needs_chrono_datetime);
     let need_date = to_add.iter().any(FieldSpec::needs_chrono_naive_date);
-    updated = ensure_chrono_imports(&updated, need_dt, need_date);
+    updated = ensure_chrono_imports(&updated, need_dt, need_date, false);
 
     // Ensure rust_decimal::Decimal import if needed.
     if to_add.iter().any(FieldSpec::needs_decimal) && !updated.contains("rust_decimal::Decimal") {
@@ -112,8 +117,12 @@ pub fn add_fields_to_resource_source(
     Ok((join_lines(&lines, source.ends_with('\n')), changes))
 }
 
-/// Adds `new_fields` and `new_belongs_to` relations to an existing `SeaORM`
-/// `#[derive(DeriveEntityModel)]` source file, skipping already-present columns and relations.
+/// Adds typed [`EntityColumn`]s, [`SeaOrmRelationVariant`]s, and [`RelatedImplSpec`] blocks to an
+/// existing `SeaORM` `#[derive(DeriveEntityModel)]` source file, skipping already-present columns,
+/// relation variants, and `impl Related<same_target> for Entity` blocks.
+///
+/// Automatically ensures `chrono` and `rust_decimal::Decimal` imports and drops `Eq` from
+/// `#[derive(... DeriveEntityModel ...)]` when a floating-point column is added.
 ///
 /// Returns `(updated_source, applied_changes)`.
 ///
@@ -121,44 +130,47 @@ pub fn add_fields_to_resource_source(
 ///
 /// Returns an error if `source` fails to parse or contains no `DeriveEntityModel` struct.
 #[allow(clippy::too_many_lines)]
-pub fn add_fields_to_entity_source(
+pub fn add_entity_changes_to_source(
     source: &str,
-    new_fields: &[FieldSpec],
-    new_belongs_to: &[String],
+    columns: &[EntityColumn],
+    relations: &[SeaOrmRelationVariant],
+    related_impls: &[RelatedImplSpec],
+    backend: DbBackendKind,
 ) -> Result<(String, Vec<String>)> {
     let file = syn::parse_file(source).context("failed to parse entity source")?;
     let item_struct = find_struct_with_derive(&file.items, "DeriveEntityModel")
         .ok_or_else(|| anyhow::anyhow!("no struct with `#[derive(DeriveEntityModel)]` found"))?;
     let struct_name = item_struct.ident.to_string();
-    let existing_cols: BTreeSet<String> = extract_struct_field_names(item_struct)
+
+    let mut seen_cols: BTreeSet<String> = extract_struct_field_names(item_struct)
         .into_iter()
         .collect();
-    let existing_rels: BTreeSet<String> =
-        extract_relation_variants(&file.items).into_iter().collect();
-
     let mut cols_to_add = Vec::new();
-    let mut seen_cols = existing_cols;
-    for field in new_fields {
-        let col = field.orm_column_name();
-        if seen_cols.insert(col) {
-            cols_to_add.push(field.clone());
+    for col in columns {
+        if seen_cols.insert(col.name.clone()) {
+            cols_to_add.push(col.clone());
         }
     }
 
+    let mut seen_rels: BTreeSet<String> =
+        extract_relation_variants(&file.items).into_iter().collect();
     let mut rels_to_add = Vec::new();
-    let mut seen_rels = existing_rels;
-    for target in new_belongs_to
-        .iter()
-        .map(String::as_str)
-        .chain(new_fields.iter().filter_map(FieldSpec::any_iri_target))
-    {
-        let pascal = to_pascal_case(target);
-        if !pascal.is_empty() && seen_rels.insert(pascal.clone()) {
-            rels_to_add.push(pascal);
+    for rel in relations {
+        if seen_rels.insert(rel.variant_name().to_owned()) {
+            rels_to_add.push(rel.clone());
         }
     }
 
-    if cols_to_add.is_empty() && rels_to_add.is_empty() {
+    let mut seen_related: BTreeSet<String> = extract_related_targets(&file.items);
+    let mut related_to_add = Vec::new();
+    for spec in related_impls {
+        let normalized = normalize_type_path(spec.target_entity_path());
+        if seen_related.insert(normalized) {
+            related_to_add.push(spec.clone());
+        }
+    }
+
+    if cols_to_add.is_empty() && rels_to_add.is_empty() && related_to_add.is_empty() {
         return Ok((source.to_owned(), Vec::new()));
     }
 
@@ -166,17 +178,26 @@ pub fn add_fields_to_entity_source(
     let mut changes = Vec::new();
 
     // Ensure chrono and rust_decimal imports.
-    let need_dt = cols_to_add.iter().any(FieldSpec::needs_chrono_datetime);
-    let need_date = cols_to_add.iter().any(FieldSpec::needs_chrono_naive_date);
-    updated = ensure_chrono_imports(&updated, need_dt, need_date);
+    let need_dt = cols_to_add.iter().any(EntityColumn::needs_chrono_datetime);
+    let need_date = cols_to_add
+        .iter()
+        .any(EntityColumn::needs_chrono_naive_date);
+    let need_time = cols_to_add
+        .iter()
+        .any(EntityColumn::needs_chrono_naive_time);
+    updated = ensure_chrono_imports(&updated, need_dt, need_date, need_time);
 
-    if cols_to_add.iter().any(FieldSpec::needs_decimal)
+    if cols_to_add.iter().any(EntityColumn::needs_decimal)
         && !updated.contains("rust_decimal::Decimal")
     {
         updated = insert_import_line(&updated, "use rust_decimal::Decimal;");
     }
 
     let mut lines: Vec<String> = updated.lines().map(ToOwned::to_owned).collect();
+
+    if cols_to_add.iter().any(EntityColumn::is_float) {
+        drop_eq_from_entity_derive(&mut lines);
+    }
 
     if !cols_to_add.is_empty() {
         let struct_start = find_struct_decl_line(&lines, &struct_name).ok_or_else(|| {
@@ -187,16 +208,14 @@ pub fn add_fields_to_entity_source(
         })?;
 
         let mut inserted = Vec::new();
-        for field in &cols_to_add {
-            let col_name = field.orm_column_name();
-            let col_type = field.orm_column_type();
-            inserted.push(format!("    /// `{col_name}` column."));
-            if field.needs_decimal() {
-                inserted
-                    .push("    #[sea_orm(column_type = \"Decimal(Some((19, 4)))\")]".to_owned());
+        for col in &cols_to_add {
+            let col_type = col.rust_type();
+            inserted.push(format!("    /// `{}` column.", col.name));
+            if let Some(attr) = col.sea_orm_attr(backend) {
+                inserted.push(format!("    {attr}"));
             }
-            inserted.push(format!("    pub {col_name}: {col_type},"));
-            changes.push(format!("added column `{col_name}: {col_type}`"));
+            inserted.push(format!("    pub {}: {col_type},", col.name));
+            changes.push(format!("added column `{}: {col_type}`", col.name));
         }
         for (offset, line) in inserted.into_iter().enumerate() {
             lines.insert(closing_idx + offset, line);
@@ -207,19 +226,13 @@ pub fn add_fields_to_entity_source(
         && let Some(rel_start) = find_enum_decl_line(&lines, "Relation")
     {
         let mut variant_lines = Vec::new();
-        for target_pascal in &rels_to_add {
-            let target_snake = to_snake_case(target_pascal);
-            variant_lines.push(format!("    /// Belongs-to relation to `{target_pascal}`."));
-            variant_lines.push(format!(
-                "    #[sea_orm(belongs_to = \"crate::{target_snake}::entity::Entity\", from = \"Column::{target_pascal}Id\", to = \"crate::{target_snake}::entity::Column::Id\")]"
-            ));
-            variant_lines.push(format!("    {target_pascal},"));
-            changes.push(format!("added relation `{target_pascal}`"));
+        for rel in &rels_to_add {
+            variant_lines.extend(rel.render_lines());
+            changes.push(format!("added relation `{}`", rel.variant_name()));
         }
 
         let rel_line = lines[rel_start].trim().to_owned();
         if rel_line.contains('{') && rel_line.contains('}') {
-            // Expand single-line `pub enum Relation {}` into a multiline block.
             let prefix = lines[rel_start]
                 .split('{')
                 .next()
@@ -239,7 +252,69 @@ pub fn add_fields_to_entity_source(
         }
     }
 
+    if !related_to_add.is_empty() {
+        let insert_idx = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("impl ActiveModelBehavior"))
+            .unwrap_or(lines.len());
+        let mut block_lines = Vec::new();
+        for spec in &related_to_add {
+            for line in spec.render_block().lines() {
+                block_lines.push(line.to_owned());
+            }
+            block_lines.push(String::new());
+            changes.push(format!(
+                "added `impl Related<{}>`",
+                spec.target_entity_path()
+            ));
+        }
+        for (offset, line) in block_lines.into_iter().enumerate() {
+            lines.insert(insert_idx + offset, line);
+        }
+    }
+
     Ok((join_lines(&lines, source.ends_with('\n')), changes))
+}
+
+/// Adds `new_fields` and `new_belongs_to` relations to an existing `SeaORM`
+/// `#[derive(DeriveEntityModel)]` source file, skipping already-present columns and relations.
+///
+/// Returns `(updated_source, applied_changes)`.
+///
+/// # Errors
+///
+/// Returns an error if `source` fails to parse or contains no `DeriveEntityModel` struct.
+pub fn add_fields_to_entity_source(
+    source: &str,
+    new_fields: &[FieldSpec],
+    new_belongs_to: &[String],
+) -> Result<(String, Vec<String>)> {
+    let columns: Vec<EntityColumn> = new_fields
+        .iter()
+        .map(EntityColumn::from_field_spec)
+        .collect();
+
+    let mut relations = Vec::new();
+    let mut seen_targets = BTreeSet::new();
+    for target in new_belongs_to
+        .iter()
+        .map(String::as_str)
+        .chain(new_fields.iter().filter_map(FieldSpec::any_iri_target))
+    {
+        let pascal = to_pascal_case(target);
+        if !pascal.is_empty() && seen_targets.insert(pascal.clone()) {
+            let snake = to_snake_case(&pascal);
+            relations.push(SeaOrmRelationVariant::BelongsTo {
+                variant: pascal.clone(),
+                target_entity_path: format!("crate::{snake}::entity::Entity"),
+                from_column_variant: format!("{pascal}Id"),
+                to_column_variant: "Id".to_owned(),
+                on_delete: None,
+            });
+        }
+    }
+
+    add_entity_changes_to_source(source, &columns, &relations, &[], DbBackendKind::Sqlite)
 }
 
 /// Adds field mappings and filterable column match arms for `new_fields` to an existing
@@ -494,6 +569,64 @@ pub fn plan_resource_update(
     Ok(plan)
 }
 
+/// Plans an in-place update adding typed columns, relations, inverse entity patches, and
+/// `ManyToMany` pivot entities in a single [`FileEditPlan`].
+///
+/// # Errors
+///
+/// Returns an error if the entity file does not exist or any affected file fails to read or parse.
+pub fn plan_entity_changes(
+    dir: &Path,
+    name: &str,
+    db_backend: DbBackendKind,
+    new_columns: &[EntityColumn],
+    new_relations: &[EntityRelationSpec],
+) -> Result<FileEditPlan> {
+    let pascal = to_pascal_case(name);
+    let snake = to_snake_case(&pascal);
+    let entity_rs = dir.join(&snake).join("entity/mod.rs");
+
+    if !entity_rs.exists() {
+        bail!("entity `{pascal}` not found at `{}`", entity_rs.display());
+    }
+
+    let lowered = lower_entity_relations(dir, &pascal, new_relations);
+    let mut combined_columns = new_columns.to_vec();
+    combined_columns.extend(lowered.primary_columns.iter().cloned());
+
+    let mut plan = FileEditPlan::new(format!("Update entity `{pascal}`"));
+    let before = fs::read_to_string(&entity_rs)
+        .with_context(|| format!("failed to read `{}`", entity_rs.display()))?;
+    let (after, changes) = add_entity_changes_to_source(
+        &before,
+        &combined_columns,
+        &lowered.primary_relations,
+        &lowered.primary_related_impls,
+        db_backend,
+    )?;
+    if after != before {
+        plan.add_modify(entity_rs, before, after, changes);
+    }
+
+    stage_inverse_and_pivot_edits(&mut plan, dir, &pascal, &lowered, db_backend)?;
+
+    if !plan.is_empty() {
+        if combined_columns
+            .iter()
+            .any(|c| matches!(c.kind, EntityColumnKind::Array))
+        {
+            plan.add_next_step(
+                "Ensure the `postgres-array` feature is enabled on `sea-orm` in `Cargo.toml`.",
+            );
+        }
+        plan.add_next_step(
+            "Run `veyrheim migrations:diff` to generate a SQL migration for the updated entity.",
+        );
+    }
+
+    Ok(plan)
+}
+
 /// Plans an in-place update adding `new_fields` and `belongs_to` relations to an existing
 /// `SeaORM` entity under `<dir>/<snake>/entity/mod.rs`.
 ///
@@ -588,6 +721,79 @@ fn extract_relation_variants(items: &[Item]) -> Vec<String> {
     Vec::new()
 }
 
+fn extract_related_targets(items: &[Item]) -> BTreeSet<String> {
+    let mut targets = BTreeSet::new();
+    for item in items {
+        let Item::Impl(item_impl) = item else {
+            continue;
+        };
+        let Some((trait_path, _)) = &item_impl.trait_ else {
+            continue;
+        };
+        let Some(last_seg) = trait_path.segments.last() else {
+            continue;
+        };
+        if last_seg.ident != "Related" {
+            continue;
+        }
+        if let syn::PathArguments::AngleBracketed(args) = &last_seg.arguments
+            && let Some(syn::GenericArgument::Type(target_ty)) = args.args.first()
+        {
+            let compact = compact_syn_type(target_ty);
+            if !compact.is_empty() {
+                targets.insert(normalize_type_path(&compact));
+            }
+        }
+    }
+    targets
+}
+
+fn compact_syn_type(ty: &syn::Type) -> String {
+    match ty {
+        syn::Type::Path(tp) => tp
+            .path
+            .segments
+            .iter()
+            .map(|seg| seg.ident.to_string())
+            .collect::<Vec<_>>()
+            .join("::"),
+        _ => String::new(),
+    }
+}
+
+fn normalize_type_path(path: &str) -> String {
+    path.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn drop_eq_from_entity_derive(lines: &mut [String]) {
+    for line in lines.iter_mut() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("#[derive(") || !trimmed.contains("DeriveEntityModel") {
+            continue;
+        }
+        let Some(start) = line.find("#[derive(") else {
+            continue;
+        };
+        let after_open = start + "#[derive(".len();
+        let Some(rel_end) = line[after_open..].find(")]") else {
+            continue;
+        };
+        let end = after_open + rel_end;
+        let traits: Vec<&str> = line[after_open..end]
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && *t != "Eq")
+            .collect();
+        *line = format!(
+            "{}#[derive({})]{}",
+            &line[..start],
+            traits.join(", "),
+            &line[end + ")]".len()..]
+        );
+        break;
+    }
+}
+
 fn find_struct_decl_line(lines: &[String], struct_name: &str) -> Option<usize> {
     let pub_pat = format!("pub struct {struct_name}");
     let priv_pat = format!("struct {struct_name}");
@@ -649,8 +855,8 @@ fn find_block_closing_line(lines: &[String], start_idx: usize) -> Option<usize> 
     None
 }
 
-fn ensure_chrono_imports(source: &str, need_dt: bool, need_date: bool) -> String {
-    if !need_dt && !need_date {
+fn ensure_chrono_imports(source: &str, need_dt: bool, need_date: bool, need_time: bool) -> String {
+    if !need_dt && !need_date && !need_time {
         return source.to_owned();
     }
 
@@ -668,6 +874,9 @@ fn ensure_chrono_imports(source: &str, need_dt: bool, need_date: bool) -> String
         if existing.contains("NaiveDate") || need_date {
             items.insert("NaiveDate");
         }
+        if existing.contains("NaiveTime") || need_time {
+            items.insert("NaiveTime");
+        }
         if existing.contains("Utc") {
             items.insert("Utc");
         }
@@ -680,13 +889,24 @@ fn ensure_chrono_imports(source: &str, need_dt: bool, need_date: bool) -> String
         return join_lines(&lines, source.ends_with('\n'));
     }
 
-    let import = match (need_dt, need_date) {
-        (true, true) => "use chrono::{DateTime, NaiveDate, Utc};",
-        (true, false) => "use chrono::{DateTime, Utc};",
-        (false, true) => "use chrono::NaiveDate;",
-        (false, false) => return source.to_owned(),
+    let mut items = BTreeSet::new();
+    if need_dt {
+        items.insert("DateTime");
+        items.insert("Utc");
+    }
+    if need_date {
+        items.insert("NaiveDate");
+    }
+    if need_time {
+        items.insert("NaiveTime");
+    }
+    let joined: Vec<&str> = items.into_iter().collect();
+    let import = if joined.len() == 1 {
+        format!("use chrono::{};", joined[0])
+    } else {
+        format!("use chrono::{{{}}};", joined.join(", "))
     };
-    insert_import_line(source, import)
+    insert_import_line(source, &import)
 }
 
 fn ensure_veyrheim_imports(source: &str, needed: &[&str]) -> String {
@@ -888,8 +1108,14 @@ mod tests {
             name: "Review".to_owned(),
             table_name: Some("reviews".to_owned()),
             dir: src_dir.clone(),
-            fields: FieldSpec::parse_csv("rating:i32").unwrap(),
-            belongs_to: Vec::new(),
+            db_backend: DbBackendKind::Sqlite,
+            columns: vec![EntityColumn {
+                name: "rating".to_owned(),
+                kind: EntityColumnKind::Integer,
+                nullable: false,
+                unique: false,
+            }],
+            relations: Vec::new(),
             force: false,
         })
         .unwrap();
@@ -932,5 +1158,72 @@ pub struct Book {
 ";
         let fields = parse_existing_struct_fields(src, "ApiResource").unwrap();
         assert_eq!(fields, vec!["id", "title", "pages"]);
+    }
+
+    #[test]
+    fn add_entity_changes_drops_eq_for_float_and_deduplicates_related_impls() {
+        let src = r#"//! SeaORM entity for the `items` table.
+
+use sea_orm::entity::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+#[sea_orm(table_name = "items")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}
+"#;
+
+        let cols = vec![
+            EntityColumn {
+                name: "sku".to_owned(),
+                kind: EntityColumnKind::String { length: Some(64) },
+                nullable: false,
+                unique: true,
+            },
+            EntityColumn {
+                name: "weight".to_owned(),
+                kind: EntityColumnKind::Float,
+                nullable: false,
+                unique: false,
+            },
+            EntityColumn {
+                name: "opens_at".to_owned(),
+                kind: EntityColumnKind::Time,
+                nullable: true,
+                unique: false,
+            },
+        ];
+        let rels = vec![SeaOrmRelationVariant::HasOne {
+            variant: "Profile".to_owned(),
+            target_entity_path: "crate::profile::entity::Entity".to_owned(),
+        }];
+        let related = vec![RelatedImplSpec::Direct {
+            target_entity_path: "crate::profile::entity::Entity".to_owned(),
+            relation_variant: "Profile".to_owned(),
+        }];
+
+        let (updated, changes) =
+            add_entity_changes_to_source(src, &cols, &rels, &related, DbBackendKind::Postgres)
+                .unwrap();
+        syn::parse_file(&updated).unwrap();
+        assert_ne!(changes, Vec::<String>::new());
+        assert!(updated.contains("use chrono::NaiveTime;"));
+        assert!(updated.contains("#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]"));
+        assert!(!updated.contains("PartialEq, Eq, DeriveEntityModel"));
+        assert!(updated.contains("#[sea_orm(column_type = \"String(StringLen::N(64))\", unique)]"));
+        assert!(updated.contains("has_one = \"crate::profile::entity::Entity\""));
+        assert!(updated.contains("impl Related<crate::profile::entity::Entity> for Entity"));
+
+        let (again, changes_again) =
+            add_entity_changes_to_source(&updated, &cols, &rels, &related, DbBackendKind::Postgres)
+                .unwrap();
+        assert_eq!(again, updated);
+        assert_eq!(changes_again, Vec::<String>::new());
     }
 }

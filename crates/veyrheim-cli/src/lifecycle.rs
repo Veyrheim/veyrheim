@@ -795,6 +795,7 @@ mod tests {
             ],
             env_vars: BTreeMap::new(),
             database_url: None,
+            db_backend: None,
         }
     }
 

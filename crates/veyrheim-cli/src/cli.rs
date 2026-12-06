@@ -24,8 +24,8 @@ use crate::db::migrations::{
 };
 use crate::db::schema_diff::{generate_diff_migration_styled, validate_schema_styled};
 use crate::db::{
-    create_database, drop_database, redact_database_url, run_query_styled, run_seeds,
-    test_connection,
+    DbBackendKind, create_database, drop_database, redact_database_url, run_query_styled,
+    run_seeds, test_connection,
 };
 use crate::inspect::{InspectOptions, InspectResult, inspect_project};
 use crate::inspect_cmds::{
@@ -48,7 +48,7 @@ use crate::makers::processor::{generate_processor_files, resolve_processor_wizar
 use crate::makers::provider::{generate_provider_files, resolve_provider_wizard};
 use crate::makers::seeder::{generate_seeder_files, resolve_seeder_interactive};
 use crate::makers::test_gen::{generate_test_files, resolve_test_interactive};
-use crate::makers::updater::{plan_entity_update, plan_resource_update};
+use crate::makers::updater::{plan_entity_changes, plan_resource_update};
 use crate::makers::voter::{generate_voter_files, resolve_voter_interactive};
 use crate::makers::{plan_from_generated, resolve_migration_name_interactive};
 use crate::naming::{to_kebab_case, to_pascal_case, to_snake_case};
@@ -602,6 +602,9 @@ pub struct MakeEntityArgs {
     /// Target entities for `belongs_to` relations (repeatable).
     #[arg(long = "belongs-to", add = ArgValueCompleter::new(complete_entity_names))]
     pub belongs_to: Vec<String>,
+    /// Database backend override (`sqlite`, `postgres`, or `mysql`); inferred from project when omitted.
+    #[arg(long, add = ArgValueCompleter::new(complete_db_kinds))]
+    pub db: Option<String>,
     /// Overwrite existing files if present.
     #[arg(long)]
     pub force: bool,
@@ -1668,6 +1671,9 @@ fn discover_index_for_dir(src_dir: &Path) -> (Option<ProjectContext>, ProjectInd
             index.package_name.clone_from(&proj.package_name);
         }
         index.has_orm = index.has_orm || proj.has_orm;
+        if index.db_backend.is_none() {
+            index.db_backend = proj.db_backend;
+        }
         if index.project_root.is_none() {
             index.project_root = Some(proj.root.clone());
         }
@@ -1769,18 +1775,28 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 dir,
                 fields,
                 belongs_to,
+                db,
                 force,
             } = *args;
             let (project, index) = discover_index_for_dir(&dir);
+            let db_backend = match db.as_deref() {
+                Some(raw) => match DbKind::parse(raw)? {
+                    DbKind::Sqlite => DbBackendKind::Sqlite,
+                    DbKind::Postgres => DbBackendKind::Postgres,
+                    DbKind::Mysql => DbBackendKind::Mysql,
+                },
+                None => index.db_backend.unwrap_or(DbBackendKind::Sqlite),
+            };
             let resolution = resolve_entity_wizard(
                 &mut prompter,
                 &index,
+                db_backend,
                 ctx.theme,
                 name,
                 table,
                 dir,
                 fields,
-                belongs_to,
+                &belongs_to,
                 force,
             )?;
 
@@ -1811,11 +1827,13 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 EntityResolution::Update {
                     name,
                     dir,
-                    new_fields,
-                    new_belongs_to,
+                    db_backend,
+                    new_columns,
+                    new_relations,
                 } => {
                     let pascal = to_pascal_case(&name);
-                    let plan = plan_entity_update(&dir, &name, &new_fields, &new_belongs_to)?;
+                    let plan =
+                        plan_entity_changes(&dir, &name, db_backend, &new_columns, &new_relations)?;
                     if plan.is_empty() {
                         return Ok(console
                             .render_note("No new fields to add; files are already up to date."));

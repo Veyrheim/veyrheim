@@ -314,11 +314,11 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread", "net"] }}
 tracing = "0.1"
 tracing-subscriber = {{ version = "0.3", features = ["env-filter"] }}
 uuid = {{ version = "1", features = ["serde", "v7"] }}
-veyrheim = {{ version = "0.2", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }}
+veyrheim = {{ version = "0.3", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }}
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.2"
+veyrheim-test = "0.3"
 "#
     )
 }

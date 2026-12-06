@@ -75,6 +75,8 @@ pub struct ProjectContext {
     pub env_vars: BTreeMap<String, String>,
     /// Resolved `DATABASE_URL` from process environment or `.env` files, if present.
     pub database_url: Option<String>,
+    /// Inferred relational database backend (`sqlite`, `postgres`, or `mysql`), if detectable.
+    pub db_backend: Option<crate::db::DbBackendKind>,
 }
 
 impl ProjectContext {
@@ -172,8 +174,16 @@ impl ProjectContext {
             env_files_loaded,
             env_vars,
             database_url: None,
+            db_backend: None,
         };
         ctx.database_url = ctx.env_var("DATABASE_URL");
+        ctx.db_backend = ctx
+            .database_url
+            .as_deref()
+            .and_then(|u| crate::db::DbBackendKind::from_url(u).ok())
+            .or_else(|| {
+                infer_db_backend_from_manifest(&manifest_toml, ctx.workspace_root.as_deref())
+            });
         Ok(ctx)
     }
 
@@ -407,6 +417,59 @@ fn extract_veyrheim_dependency(manifest: &toml::Value) -> (Option<String>, Vec<S
     (version, features, has_orm)
 }
 
+fn infer_db_backend_from_manifest(
+    manifest: &toml::Value,
+    workspace_root: Option<&Path>,
+) -> Option<crate::db::DbBackendKind> {
+    let sea_orm = manifest
+        .get("dependencies")
+        .and_then(|d| d.get("sea-orm"))?;
+
+    let mut features = extract_dep_features(sea_orm);
+
+    let uses_workspace = sea_orm
+        .get("workspace")
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false);
+    if uses_workspace
+        && let Some(ws_root) = workspace_root
+        && let Ok(ws_toml) = parse_toml_file(&ws_root.join("Cargo.toml"))
+        && let Some(ws_sea_orm) = ws_toml
+            .get("workspace")
+            .and_then(|w| w.get("dependencies"))
+            .and_then(|d| d.get("sea-orm"))
+    {
+        features.extend(extract_dep_features(ws_sea_orm));
+    }
+
+    if features.iter().any(|f| f == "sqlx-all") {
+        return None;
+    }
+
+    let has_sqlite = features.iter().any(|f| f == "sqlx-sqlite");
+    let has_postgres = features.iter().any(|f| f == "sqlx-postgres");
+    let has_mysql = features.iter().any(|f| f == "sqlx-mysql");
+
+    match (has_sqlite, has_postgres, has_mysql) {
+        (true, false, false) => Some(crate::db::DbBackendKind::Sqlite),
+        (false, true, false) => Some(crate::db::DbBackendKind::Postgres),
+        (false, false, true) => Some(crate::db::DbBackendKind::Mysql),
+        _ => None,
+    }
+}
+
+fn extract_dep_features(dep: &toml::Value) -> Vec<String> {
+    dep.get("features")
+        .and_then(toml::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(toml::Value::as_str)
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn load_env_files_in_dir(
     dir: &Path,
     loaded: &mut Vec<PathBuf>,
@@ -512,5 +575,72 @@ veyrheim = { version = "0.1.0", features = ["orm", "swagger-ui"] }
         assert_eq!(ctx.workspace_root.as_deref(), Some(workspace_root));
         assert!(ctx.has_orm);
         assert_ne!(ctx.find_rust_files(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn detects_db_backend_from_database_url_and_cargo_features() {
+        use crate::db::DbBackendKind;
+
+        let pg_dir = temp_dir("backend_url");
+        fs::write(
+            pg_dir.join("Cargo.toml"),
+            "[package]\nname = \"pg-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsea-orm = { version = \"1\", features = [\"sqlx-sqlite\"] }\n",
+        )
+        .unwrap();
+        fs::write(
+            pg_dir.join(".env"),
+            "DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/pg_app\n",
+        )
+        .unwrap();
+        let pg_ctx = ProjectContext::discover(Some(&pg_dir), None).unwrap();
+        assert_eq!(pg_ctx.db_backend, Some(DbBackendKind::Postgres));
+        let _ = fs::remove_dir_all(&pg_dir);
+
+        let mysql_dir = temp_dir("backend_mysql_feat");
+        fs::write(
+            mysql_dir.join("Cargo.toml"),
+            "[package]\nname = \"my-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsea-orm = { version = \"1\", features = [\"sqlx-mysql\", \"runtime-tokio-rustls\"] }\n",
+        )
+        .unwrap();
+        let mysql_ctx = ProjectContext::discover(Some(&mysql_dir), None).unwrap();
+        assert_eq!(mysql_ctx.db_backend, Some(DbBackendKind::Mysql));
+        let _ = fs::remove_dir_all(&mysql_dir);
+
+        let ws_dir = temp_dir("backend_ws");
+        let member_dir = ws_dir.join("crates/api");
+        fs::create_dir_all(&member_dir).unwrap();
+        fs::write(
+            ws_dir.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nsea-orm = { version = \"1\", features = [\"sqlx-postgres\"] }\n",
+        )
+        .unwrap();
+        fs::write(
+            member_dir.join("Cargo.toml"),
+            "[package]\nname = \"api\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsea-orm = { workspace = true, features = [\"with-chrono\"] }\n",
+        )
+        .unwrap();
+        let ws_ctx = ProjectContext::discover(Some(&member_dir), None).unwrap();
+        assert_eq!(ws_ctx.db_backend, Some(DbBackendKind::Postgres));
+        let _ = fs::remove_dir_all(&ws_dir);
+
+        let ambig_dir = temp_dir("backend_ambig");
+        fs::write(
+            ambig_dir.join("Cargo.toml"),
+            "[package]\nname = \"ambig-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsea-orm = { version = \"1\", features = [\"sqlx-sqlite\", \"sqlx-postgres\"] }\n",
+        )
+        .unwrap();
+        let ambig_ctx = ProjectContext::discover(Some(&ambig_dir), None).unwrap();
+        assert_eq!(ambig_ctx.db_backend, None);
+        let _ = fs::remove_dir_all(&ambig_dir);
+
+        let all_dir = temp_dir("backend_sqlx_all");
+        fs::write(
+            all_dir.join("Cargo.toml"),
+            "[package]\nname = \"all-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsea-orm = { version = \"1\", features = [\"sqlx-all\"] }\n",
+        )
+        .unwrap();
+        let all_ctx = ProjectContext::discover(Some(&all_dir), None).unwrap();
+        assert_eq!(all_ctx.db_backend, None);
+        let _ = fs::remove_dir_all(&all_dir);
     }
 }

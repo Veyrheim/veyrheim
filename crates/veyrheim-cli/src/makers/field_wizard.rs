@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use crate::naming::{is_valid_rust_ident, to_pascal_case, to_snake_case};
+use crate::naming::{is_valid_rust_ident, pluralize, to_pascal_case, to_snake_case};
 use crate::output::Table;
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, TextPrompt};
@@ -184,6 +184,10 @@ pub fn render_field_types_table(theme: Theme) -> String {
 }
 
 /// Builds autocomplete suggestions for the field type prompt based on the project index and mode.
+///
+/// Emits only the canonical lowercase alias for each catalog entry (never duplicating Rust type
+/// names alongside aliases). For [`FieldWizardMode::Resource`] and [`FieldWizardMode::Entity`],
+/// also appends `Iri<Resource>` and `Embedded<Resource>` suggestions for discovered resources.
 pub fn build_type_suggestions(index: &ProjectIndex, mode: FieldWizardMode) -> Vec<String> {
     let mut suggestions = Vec::new();
     let mut push_unique = |value: String| {
@@ -196,9 +200,6 @@ pub fn build_type_suggestions(index: &ProjectIndex, mode: FieldWizardMode) -> Ve
         if mode == FieldWizardMode::Dto && info.needs_target {
             continue;
         }
-        if !info.needs_target {
-            push_unique(info.rust_type.to_owned());
-        }
         push_unique(info.alias.to_owned());
     }
 
@@ -210,6 +211,355 @@ pub fn build_type_suggestions(index: &ProjectIndex, mode: FieldWizardMode) -> Ve
     }
 
     suggestions
+}
+
+struct FieldTypeRule {
+    prefixes: &'static [&'static str],
+    suffixes: &'static [&'static str],
+    exact: &'static [&'static str],
+    candidates: &'static [&'static str],
+}
+
+impl FieldTypeRule {
+    fn matches_exact(&self, snake: &str) -> bool {
+        self.exact.contains(&snake)
+    }
+
+    fn matches_affix(&self, snake: &str) -> bool {
+        self.prefixes.iter().any(|p| snake.starts_with(p))
+            || self.suffixes.iter().any(|s| snake.ends_with(s))
+    }
+
+    fn resolve(&self, available_aliases: &[&str], prefer_jsonb: bool) -> Option<&'static str> {
+        if self.candidates == ["json"] && prefer_jsonb && available_aliases.contains(&"jsonb") {
+            return Some("jsonb");
+        }
+        self.candidates
+            .iter()
+            .copied()
+            .find(|alias| available_aliases.contains(alias))
+    }
+}
+
+const DATETIME_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &["_at", "_timestamp"],
+    exact: &["timestamp"],
+    candidates: &["datetime"],
+};
+
+const DATE_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &["_date"],
+    exact: &["date", "birthday", "dob", "starts_on", "ends_on"],
+    candidates: &["date"],
+};
+
+const TIME_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &["_time"],
+    exact: &["time"],
+    candidates: &["time"],
+};
+
+const BOOLEAN_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[
+        "is_", "has_", "can_", "should_", "was_", "allow_", "enable_",
+    ],
+    suffixes: &[],
+    exact: &[
+        "active",
+        "enabled",
+        "disabled",
+        "published",
+        "verified",
+        "archived",
+        "deleted",
+        "featured",
+        "visible",
+        "public",
+        "private",
+        "completed",
+        "confirmed",
+        "approved",
+        "starred",
+        "pinned",
+        "locked",
+        "default",
+        "admin",
+    ],
+    candidates: &["boolean", "bool"],
+};
+
+const UUID_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &["_uuid", "_guid"],
+    exact: &[
+        "uuid",
+        "guid",
+        "external_id",
+        "correlation_id",
+        "trace_id",
+        "tenant_id",
+        "request_id",
+    ],
+    candidates: &["uuid"],
+};
+
+const DECIMAL_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &[
+        "_price",
+        "_amount",
+        "_cost",
+        "_total",
+        "_subtotal",
+        "_balance",
+        "_rate",
+        "_tax",
+        "_discount",
+        "_salary",
+        "_fee",
+        "_budget",
+        "_revenue",
+    ],
+    exact: &[
+        "price", "amount", "cost", "total", "subtotal", "balance", "rate", "tax", "discount",
+        "salary", "fee", "budget", "revenue",
+    ],
+    candidates: &["decimal"],
+};
+
+const FLOAT_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &["_ratio", "_percent", "_percentage"],
+    exact: &[
+        "latitude",
+        "longitude",
+        "lat",
+        "lng",
+        "lon",
+        "weight",
+        "height",
+        "width",
+        "depth",
+        "distance",
+        "ratio",
+        "percentage",
+        "percent",
+        "temperature",
+        "altitude",
+        "speed",
+    ],
+    candidates: &["float", "f64"],
+};
+
+const INTEGER_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &[
+        "_count",
+        "_year",
+        "_qty",
+        "_quantity",
+        "_pages",
+        "_rating",
+        "_score",
+        "_rank",
+        "_position",
+        "_order",
+        "_port",
+        "_days",
+        "_hours",
+        "_minutes",
+        "_seconds",
+        "_ms",
+        "_size",
+    ],
+    exact: &[
+        "count",
+        "quantity",
+        "qty",
+        "age",
+        "year",
+        "pages",
+        "rating",
+        "position",
+        "sort_order",
+        "rank",
+        "priority",
+        "score",
+        "views",
+        "likes",
+        "stock",
+        "port",
+        "limit",
+        "offset",
+        "duration",
+        "level",
+        "retries",
+        "attempts",
+    ],
+    candidates: &["integer", "i32"],
+};
+
+const TEXT_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &[
+        "_description",
+        "_content",
+        "_body",
+        "_notes",
+        "_html",
+        "_markdown",
+    ],
+    exact: &[
+        "description",
+        "content",
+        "body",
+        "bio",
+        "biography",
+        "summary",
+        "notes",
+        "note",
+        "comment",
+        "message",
+        "html",
+        "markdown",
+        "details",
+        "excerpt",
+        "text",
+    ],
+    candidates: &["text"],
+};
+
+const JSON_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &[
+        "_json",
+        "_meta",
+        "_metadata",
+        "_config",
+        "_settings",
+        "_payload",
+        "_data",
+    ],
+    exact: &[
+        "metadata",
+        "meta",
+        "payload",
+        "config",
+        "settings",
+        "options",
+        "attributes",
+        "extra",
+        "properties",
+        "schema",
+        "json",
+    ],
+    candidates: &["json"],
+};
+
+const ARRAY_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &[],
+    exact: &[
+        "tags",
+        "labels",
+        "roles",
+        "scopes",
+        "keywords",
+        "permissions",
+    ],
+    candidates: &["array", "json"],
+};
+
+const BLOB_RULE: FieldTypeRule = FieldTypeRule {
+    prefixes: &[],
+    suffixes: &["_bytes", "_blob"],
+    exact: &["blob", "bytes", "binary", "file_data", "content_bytes"],
+    candidates: &["blob"],
+};
+
+const ORDERED_FIELD_TYPE_RULES: &[FieldTypeRule] = &[
+    DATETIME_RULE,
+    DATE_RULE,
+    TIME_RULE,
+    BOOLEAN_RULE,
+    UUID_RULE,
+    DECIMAL_RULE,
+    FLOAT_RULE,
+    INTEGER_RULE,
+    TEXT_RULE,
+    JSON_RULE,
+    ARRAY_RULE,
+    BLOB_RULE,
+];
+
+/// Checks whether `field_name` matches any known target entity/resource name (singular or plural).
+///
+/// Normalizes `field_name` to `snake_case`, stripping a trailing `_id` for singular checks.
+/// Skips `self_name` case-insensitively. Returns `Some((target, is_plural))`.
+#[must_use]
+pub fn infer_relation_match(
+    field_name: &str,
+    known_targets: &[String],
+    self_name: Option<&str>,
+) -> Option<(String, bool)> {
+    let snake = to_snake_case(field_name);
+    let stem = snake.strip_suffix("_id").unwrap_or(&snake);
+
+    for target in known_targets {
+        if self_name.is_some_and(|s| s.eq_ignore_ascii_case(target)) {
+            continue;
+        }
+        let t_snake = to_snake_case(target);
+        let t_plural = pluralize(&t_snake);
+        if stem == t_snake {
+            return Some((target.clone(), false));
+        }
+        if snake == t_plural {
+            return Some((target.clone(), true));
+        }
+    }
+
+    None
+}
+
+/// Infers the most likely field type alias from a field name, available catalog aliases,
+/// and known target entities/resources.
+#[must_use]
+pub fn infer_default_field_type(
+    field_name: &str,
+    available_aliases: &[&str],
+    known_targets: &[String],
+    self_name: Option<&str>,
+    prefer_jsonb: bool,
+) -> &'static str {
+    let snake = to_snake_case(field_name);
+
+    if available_aliases.contains(&"relation")
+        && infer_relation_match(&snake, known_targets, self_name).is_some()
+    {
+        return "relation";
+    }
+
+    for rule in ORDERED_FIELD_TYPE_RULES {
+        if rule.matches_exact(&snake)
+            && let Some(resolved) = rule.resolve(available_aliases, prefer_jsonb)
+        {
+            return resolved;
+        }
+    }
+
+    for rule in ORDERED_FIELD_TYPE_RULES {
+        if rule.matches_affix(&snake)
+            && let Some(resolved) = rule.resolve(available_aliases, prefer_jsonb)
+        {
+            return resolved;
+        }
+    }
+
+    "string"
 }
 
 /// Runs the guided field-by-field interactive wizard, returning all newly defined fields.
@@ -275,6 +625,7 @@ pub fn prompt_fields_wizard(
         let mut resolved_type = prompt_field_type(
             prompter,
             &field_name,
+            mode,
             &suggestions,
             &resource_suggestions,
             theme,
@@ -303,15 +654,30 @@ pub fn prompt_fields_wizard(
 fn prompt_field_type(
     prompter: &mut dyn Prompter,
     field_name: &str,
+    mode: FieldWizardMode,
     suggestions: &[String],
     resource_suggestions: &[String],
     theme: Theme,
 ) -> Result<String> {
+    let available_aliases: Vec<&str> = FIELD_TYPE_CATALOG
+        .iter()
+        .filter(|info| !(mode == FieldWizardMode::Dto && info.needs_target))
+        .map(|info| info.alias)
+        .collect();
+    let default_type = infer_default_field_type(
+        field_name,
+        &available_aliases,
+        resource_suggestions,
+        None,
+        false,
+    );
+    let default_target =
+        infer_relation_match(field_name, resource_suggestions, None).map(|(target, _)| target);
     let type_label = format!("Field type for `{field_name}` (enter ? to see all types)");
     loop {
         let raw_type = prompter.text_with_options(
             TextPrompt::new(&type_label)
-                .default("String")
+                .default(default_type)
                 .suggestions(suggestions),
         )?;
         let trimmed = raw_type.trim();
@@ -322,7 +688,12 @@ fn prompt_field_type(
 
         if let Some(info) = resolve_field_type_alias(trimmed) {
             if info.needs_target {
-                let target = prompt_related_resource(prompter, field_name, resource_suggestions)?;
+                let target = prompt_related_resource(
+                    prompter,
+                    field_name,
+                    resource_suggestions,
+                    default_target.as_deref(),
+                )?;
                 let wrapper = if info.alias == "embedded" {
                     "Embedded"
                 } else {
@@ -334,11 +705,21 @@ fn prompt_field_type(
         }
 
         if trimmed.eq_ignore_ascii_case("iri") {
-            let target = prompt_related_resource(prompter, field_name, resource_suggestions)?;
+            let target = prompt_related_resource(
+                prompter,
+                field_name,
+                resource_suggestions,
+                default_target.as_deref(),
+            )?;
             return Ok(format!("Iri<{target}>"));
         }
         if trimmed.eq_ignore_ascii_case("embedded") {
-            let target = prompt_related_resource(prompter, field_name, resource_suggestions)?;
+            let target = prompt_related_resource(
+                prompter,
+                field_name,
+                resource_suggestions,
+                default_target.as_deref(),
+            )?;
             return Ok(format!("Embedded<{target}>"));
         }
 
@@ -356,6 +737,7 @@ fn prompt_related_resource(
     prompter: &mut dyn Prompter,
     field_name: &str,
     resource_suggestions: &[String],
+    default_target: Option<&str>,
 ) -> Result<String> {
     let validator = |raw: &str| {
         let pascal = to_pascal_case(raw.trim());
@@ -366,12 +748,14 @@ fn prompt_related_resource(
         }
     };
     let label = format!("Related resource for `{field_name}`");
-    let target = prompter.text_with_options(
-        TextPrompt::new(&label)
-            .placeholder("e.g. Author")
-            .suggestions(resource_suggestions)
-            .validator(&validator),
-    )?;
+    let mut prompt = TextPrompt::new(&label)
+        .placeholder("e.g. Author")
+        .suggestions(resource_suggestions)
+        .validator(&validator);
+    if let Some(default) = default_target {
+        prompt = prompt.default(default);
+    }
+    let target = prompter.text_with_options(prompt)?;
     Ok(to_pascal_case(target.trim()))
 }
 
@@ -463,11 +847,142 @@ mod tests {
         let res_suggestions = build_type_suggestions(&index, FieldWizardMode::Resource);
         assert!(res_suggestions.contains(&"Iri<Author>".to_owned()));
         assert!(res_suggestions.contains(&"Embedded<Author>".to_owned()));
-        assert!(res_suggestions.contains(&"Decimal".to_owned()));
+        assert!(res_suggestions.contains(&"decimal".to_owned()));
+        assert!(res_suggestions.contains(&"string".to_owned()));
+        assert!(!res_suggestions.contains(&"String".to_owned()));
+        assert!(!res_suggestions.contains(&"Decimal".to_owned()));
+        assert!(!res_suggestions.contains(&"Uuid".to_owned()));
 
         let dto_suggestions = build_type_suggestions(&index, FieldWizardMode::Dto);
         assert!(!dto_suggestions.contains(&"Iri<Author>".to_owned()));
         assert!(!dto_suggestions.contains(&"relation".to_owned()));
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn infers_default_field_types_and_relation_matches() {
+        let entity_aliases = [
+            "string", "text", "integer", "bigint", "float", "decimal", "boolean", "datetime",
+            "date", "time", "uuid", "json", "jsonb", "array", "blob", "relation",
+        ];
+        let sqlite_aliases = [
+            "string", "text", "integer", "bigint", "float", "decimal", "boolean", "datetime",
+            "date", "time", "uuid", "json", "blob", "relation",
+        ];
+        let resource_aliases = [
+            "string", "uuid", "i32", "i64", "u32", "u64", "f64", "decimal", "bool", "json",
+            "array", "datetime", "date", "relation", "embedded",
+        ];
+        let targets = vec!["Author".to_owned(), "Book".to_owned()];
+
+        assert_eq!(
+            infer_relation_match("author", &targets, Some("Book")),
+            Some(("Author".to_owned(), false))
+        );
+        assert_eq!(
+            infer_relation_match("author_id", &targets, Some("Book")),
+            Some(("Author".to_owned(), false))
+        );
+        assert_eq!(
+            infer_relation_match("books", &targets, Some("Author")),
+            Some(("Book".to_owned(), true))
+        );
+        assert_eq!(infer_relation_match("book", &targets, Some("Book")), None);
+
+        assert_eq!(
+            infer_default_field_type("createdAt", &entity_aliases, &targets, Some("Book"), true),
+            "datetime"
+        );
+        assert_eq!(
+            infer_default_field_type("updated_at", &entity_aliases, &targets, Some("Book"), true),
+            "datetime"
+        );
+        assert_eq!(
+            infer_default_field_type("birth_date", &entity_aliases, &targets, Some("Book"), true),
+            "date"
+        );
+        assert_eq!(
+            infer_default_field_type("start_time", &entity_aliases, &targets, Some("Book"), true),
+            "time"
+        );
+        assert_eq!(
+            infer_default_field_type("isActive", &entity_aliases, &targets, Some("Book"), true),
+            "boolean"
+        );
+        assert_eq!(
+            infer_default_field_type("isActive", &resource_aliases, &targets, Some("Book"), false),
+            "bool"
+        );
+        assert_eq!(
+            infer_default_field_type("external_id", &entity_aliases, &targets, Some("Book"), true),
+            "uuid"
+        );
+        assert_eq!(
+            infer_default_field_type("price", &entity_aliases, &targets, Some("Book"), true),
+            "decimal"
+        );
+        assert_eq!(
+            infer_default_field_type("latitude", &entity_aliases, &targets, Some("Book"), true),
+            "float"
+        );
+        assert_eq!(
+            infer_default_field_type("latitude", &resource_aliases, &targets, Some("Book"), false),
+            "f64"
+        );
+        assert_eq!(
+            infer_default_field_type("pages", &entity_aliases, &targets, Some("Book"), true),
+            "integer"
+        );
+        assert_eq!(
+            infer_default_field_type("pages", &resource_aliases, &targets, Some("Book"), false),
+            "i32"
+        );
+        assert_eq!(
+            infer_default_field_type("description", &entity_aliases, &targets, Some("Book"), true),
+            "text"
+        );
+        assert_eq!(
+            infer_default_field_type(
+                "description",
+                &resource_aliases,
+                &targets,
+                Some("Book"),
+                false
+            ),
+            "string"
+        );
+        assert_eq!(
+            infer_default_field_type("metadata", &entity_aliases, &targets, Some("Book"), true),
+            "jsonb"
+        );
+        assert_eq!(
+            infer_default_field_type("metadata", &sqlite_aliases, &targets, Some("Book"), false),
+            "json"
+        );
+        assert_eq!(
+            infer_default_field_type("tags", &entity_aliases, &targets, Some("Book"), true),
+            "array"
+        );
+        assert_eq!(
+            infer_default_field_type("tags", &sqlite_aliases, &targets, Some("Book"), false),
+            "json"
+        );
+        assert_eq!(
+            infer_default_field_type("file_data", &entity_aliases, &targets, Some("Book"), true),
+            "blob"
+        );
+        assert_eq!(
+            infer_default_field_type("author", &entity_aliases, &targets, Some("Book"), true),
+            "relation"
+        );
+        assert_eq!(
+            infer_default_field_type("books", &entity_aliases, &targets, Some("Author"), true),
+            "relation"
+        );
+        assert_eq!(
+            infer_default_field_type("title", &entity_aliases, &targets, Some("Book"), true),
+            "string"
+        );
     }
 
     #[test]

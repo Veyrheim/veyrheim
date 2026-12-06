@@ -126,7 +126,11 @@ fn extract_entities_from_items(
                     let col_name = field_attrs.column_name.unwrap_or_else(|| ident.to_string());
                     let (inner_type, is_option) = unwrap_option_type(&field.ty);
                     let rust_type = format_type_string(&field.ty);
-                    let sql_type = map_rust_type_to_sql(inner_type, backend);
+                    let sql_type = field_attrs
+                        .column_type
+                        .as_deref()
+                        .and_then(|ct| map_column_type_to_sql(ct, backend))
+                        .unwrap_or_else(|| map_rust_type_to_sql(inner_type, backend));
                     let nullable = is_option || field_attrs.nullable;
                     let is_int = is_integer_type(inner_type);
                     let auto_increment = field_attrs
@@ -214,6 +218,7 @@ struct FieldSeaOrmAttrs {
     primary_key: bool,
     auto_increment: Option<bool>,
     column_name: Option<String>,
+    column_type: Option<String>,
     unique: bool,
     nullable: bool,
 }
@@ -244,6 +249,13 @@ fn parse_field_sea_orm_attrs(attrs: &[Attribute]) -> FieldSeaOrmAttrs {
                     && let Lit::Str(lit_str) = expr_lit.lit
                 {
                     parsed.column_name = Some(lit_str.value());
+                }
+            } else if meta.path.is_ident("column_type") {
+                if let Ok(val) = meta.value()
+                    && let Ok(Expr::Lit(expr_lit)) = val.parse::<Expr>()
+                    && let Lit::Str(lit_str) = expr_lit.lit
+                {
+                    parsed.column_type = Some(lit_str.value());
                 }
             } else if meta.input.peek(syn::Token![=]) {
                 let _ = meta
@@ -303,6 +315,83 @@ fn is_integer_type(ty: &Type) -> bool {
     )
 }
 
+fn is_ascii_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn map_column_type_to_sql(column_type: &str, backend: DbBackendKind) -> Option<String> {
+    let normalized: String = column_type.chars().filter(|c| !c.is_whitespace()).collect();
+
+    if let Some(n) = normalized
+        .strip_prefix("String(StringLen::N(")
+        .and_then(|s| s.strip_suffix("))"))
+        .filter(|s| is_ascii_digits(s))
+    {
+        return Some(match backend {
+            DbBackendKind::Sqlite => "TEXT".to_owned(),
+            DbBackendKind::Postgres | DbBackendKind::Mysql => format!("VARCHAR({n})"),
+        });
+    }
+
+    if let Some(n) = normalized
+        .strip_prefix("Char(Some(")
+        .and_then(|s| s.strip_suffix("))"))
+        .filter(|s| is_ascii_digits(s))
+    {
+        return Some(match backend {
+            DbBackendKind::Sqlite => "TEXT".to_owned(),
+            DbBackendKind::Postgres | DbBackendKind::Mysql => format!("CHAR({n})"),
+        });
+    }
+
+    if let Some((p, s)) = normalized
+        .strip_prefix("Decimal(Some((")
+        .and_then(|s| s.strip_suffix(")))"))
+        .and_then(|inner| inner.split_once(','))
+        .filter(|(p, s)| is_ascii_digits(p) && is_ascii_digits(s))
+    {
+        return Some(match backend {
+            DbBackendKind::Sqlite => "TEXT".to_owned(),
+            DbBackendKind::Postgres | DbBackendKind::Mysql => format!("DECIMAL({p}, {s})"),
+        });
+    }
+
+    if let Some(n) = normalized
+        .strip_prefix("Binary(")
+        .and_then(|s| s.strip_suffix(')'))
+        .or_else(|| {
+            normalized
+                .strip_prefix("VarBinary(StringLen::N(")
+                .and_then(|s| s.strip_suffix("))"))
+        })
+        .filter(|s| is_ascii_digits(s))
+    {
+        return Some(match backend {
+            DbBackendKind::Sqlite => "BLOB".to_owned(),
+            DbBackendKind::Postgres => "BYTEA".to_owned(),
+            DbBackendKind::Mysql => format!("VARBINARY({n})"),
+        });
+    }
+
+    match normalized.as_str() {
+        "String(StringLen::None)" | "String(StringLen::Max)" | "Text" => Some("TEXT".to_owned()),
+        "Decimal(None)" => Some(match backend {
+            DbBackendKind::Sqlite => "TEXT".to_owned(),
+            DbBackendKind::Postgres | DbBackendKind::Mysql => "DECIMAL".to_owned(),
+        }),
+        "JsonBinary" => Some(match backend {
+            DbBackendKind::Sqlite => "TEXT".to_owned(),
+            DbBackendKind::Postgres => "JSONB".to_owned(),
+            DbBackendKind::Mysql => "JSON".to_owned(),
+        }),
+        "Json" => Some(match backend {
+            DbBackendKind::Sqlite => "TEXT".to_owned(),
+            DbBackendKind::Postgres | DbBackendKind::Mysql => "JSON".to_owned(),
+        }),
+        _ => None,
+    }
+}
+
 fn map_rust_type_to_sql(ty: &Type, backend: DbBackendKind) -> String {
     let name = format_type_string(ty);
     match name.as_str() {
@@ -311,13 +400,31 @@ fn map_rust_type_to_sql(ty: &Type, backend: DbBackendKind) -> String {
             DbBackendKind::Postgres => "UUID",
             DbBackendKind::Mysql => "BINARY(16)",
         },
-        "i16" | "i32" | "u16" | "u32" => match backend {
+        "i16" => match backend {
+            DbBackendKind::Sqlite => "INTEGER",
+            DbBackendKind::Postgres | DbBackendKind::Mysql => "SMALLINT",
+        },
+        "i32" => match backend {
             DbBackendKind::Sqlite | DbBackendKind::Postgres => "INTEGER",
             DbBackendKind::Mysql => "INT",
         },
-        "i64" | "u64" => match backend {
+        "u16" => match backend {
+            DbBackendKind::Sqlite | DbBackendKind::Postgres => "INTEGER",
+            DbBackendKind::Mysql => "SMALLINT UNSIGNED",
+        },
+        "u32" => match backend {
+            DbBackendKind::Sqlite => "INTEGER",
+            DbBackendKind::Postgres => "BIGINT",
+            DbBackendKind::Mysql => "INT UNSIGNED",
+        },
+        "i64" => match backend {
             DbBackendKind::Sqlite => "INTEGER",
             DbBackendKind::Postgres | DbBackendKind::Mysql => "BIGINT",
+        },
+        "u64" => match backend {
+            DbBackendKind::Sqlite => "INTEGER",
+            DbBackendKind::Postgres => "BIGINT",
+            DbBackendKind::Mysql => "BIGINT UNSIGNED",
         },
         "f32" => match backend {
             DbBackendKind::Sqlite | DbBackendKind::Postgres => "REAL",
@@ -345,6 +452,10 @@ fn map_rust_type_to_sql(ty: &Type, backend: DbBackendKind) -> String {
             DbBackendKind::Sqlite => "TEXT",
             DbBackendKind::Postgres | DbBackendKind::Mysql => "DATE",
         },
+        "NaiveTime" | "Time" => match backend {
+            DbBackendKind::Sqlite => "TEXT",
+            DbBackendKind::Postgres | DbBackendKind::Mysql => "TIME",
+        },
         "NaiveDateTime" | "DateTime" => match backend {
             DbBackendKind::Sqlite => "TEXT",
             DbBackendKind::Postgres => "TIMESTAMP",
@@ -358,6 +469,10 @@ fn map_rust_type_to_sql(ty: &Type, backend: DbBackendKind) -> String {
         "Vec<u8>" => match backend {
             DbBackendKind::Sqlite | DbBackendKind::Mysql => "BLOB",
             DbBackendKind::Postgres => "BYTEA",
+        },
+        "Vec<String>" => match backend {
+            DbBackendKind::Postgres => "TEXT[]",
+            DbBackendKind::Sqlite | DbBackendKind::Mysql => "TEXT",
         },
         _ => "TEXT",
     }
@@ -973,5 +1088,189 @@ mod tests {
         assert!(sync_msg.contains("already in sync"));
 
         let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    fn scan_snippet(source: &str, backend: DbBackendKind) -> Vec<EntityTableSpec> {
+        let parsed = syn::parse_file(source).unwrap();
+        let mut tables = Vec::new();
+        extract_entities_from_items(&parsed.items, Path::new("entity.rs"), backend, &mut tables);
+        tables
+    }
+
+    #[test]
+    fn maps_column_type_attributes_and_rust_types_across_backends() {
+        let source = r#"
+            use sea_orm::entity::prelude::*;
+
+            #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+            #[sea_orm(table_name = "articles")]
+            pub struct Model {
+                #[sea_orm(primary_key, auto_increment = false)]
+                pub id: Uuid,
+                #[sea_orm(column_type = "String(StringLen::N(180))", unique)]
+                pub slug: String,
+                #[sea_orm(column_type = "Text")]
+                pub body: String,
+                #[sea_orm(column_type = "Decimal(Some((10, 2)))")]
+                pub price: Decimal,
+                #[sea_orm(column_type = "JsonBinary")]
+                pub metadata: Json,
+                #[sea_orm(column_type = "Json")]
+                pub settings: Option<Json>,
+                pub publish_time: NaiveTime,
+                pub tags: Vec<String>,
+                pub rating: i16,
+                pub views: u32,
+                pub impressions: u64,
+            }
+        "#;
+
+        for (backend, expected_up, expected_down) in [
+            (
+                DbBackendKind::Postgres,
+                vec![
+                    r#""slug" VARCHAR(180) NOT NULL UNIQUE"#,
+                    r#""body" TEXT NOT NULL"#,
+                    r#""price" DECIMAL(10, 2) NOT NULL"#,
+                    r#""metadata" JSONB NOT NULL"#,
+                    r#""settings" JSON"#,
+                    r#""publish_time" TIME NOT NULL"#,
+                    r#""tags" TEXT[] NOT NULL"#,
+                    r#""rating" SMALLINT NOT NULL"#,
+                    r#""views" BIGINT NOT NULL"#,
+                    r#""impressions" BIGINT NOT NULL"#,
+                ],
+                r#"DROP TABLE IF EXISTS "articles";"#,
+            ),
+            (
+                DbBackendKind::Mysql,
+                vec![
+                    "`slug` VARCHAR(180) NOT NULL UNIQUE",
+                    "`body` TEXT NOT NULL",
+                    "`price` DECIMAL(10, 2) NOT NULL",
+                    "`metadata` JSON NOT NULL",
+                    "`settings` JSON",
+                    "`publish_time` TIME NOT NULL",
+                    "`tags` TEXT NOT NULL",
+                    "`rating` SMALLINT NOT NULL",
+                    "`views` INT UNSIGNED NOT NULL",
+                    "`impressions` BIGINT UNSIGNED NOT NULL",
+                ],
+                "DROP TABLE IF EXISTS `articles`;",
+            ),
+            (
+                DbBackendKind::Sqlite,
+                vec![
+                    r#""slug" TEXT NOT NULL UNIQUE"#,
+                    r#""body" TEXT NOT NULL"#,
+                    r#""price" TEXT NOT NULL"#,
+                    r#""metadata" TEXT NOT NULL"#,
+                    r#""settings" TEXT"#,
+                    r#""publish_time" TEXT NOT NULL"#,
+                    r#""tags" TEXT NOT NULL"#,
+                    r#""rating" INTEGER NOT NULL"#,
+                    r#""views" INTEGER NOT NULL"#,
+                    r#""impressions" INTEGER NOT NULL"#,
+                ],
+                r#"DROP TABLE IF EXISTS "articles";"#,
+            ),
+        ] {
+            let tables = scan_snippet(source, backend);
+            assert_eq!(tables.len(), 1);
+            let diff = compute_schema_diff(&tables, &[]);
+            let (up, down) = render_diff_sql(&diff, backend);
+            for needle in expected_up {
+                assert!(
+                    up.contains(needle),
+                    "{backend:?}: missing `{needle}` in:\n{up}"
+                );
+            }
+            assert!(!up.contains("settings\" JSON NOT NULL"), "{up}");
+            assert_eq!(down, expected_down);
+        }
+    }
+
+    #[test]
+    fn maps_additional_column_type_patterns_and_unrecognized_fallback() {
+        assert_eq!(
+            map_column_type_to_sql("String(StringLen::None)", DbBackendKind::Postgres).as_deref(),
+            Some("TEXT")
+        );
+        assert_eq!(
+            map_column_type_to_sql("String(StringLen::Max)", DbBackendKind::Mysql).as_deref(),
+            Some("TEXT")
+        );
+        assert_eq!(
+            map_column_type_to_sql("Char(Some( 4 ))", DbBackendKind::Postgres).as_deref(),
+            Some("CHAR(4)")
+        );
+        assert_eq!(
+            map_column_type_to_sql("Char(Some(4))", DbBackendKind::Sqlite).as_deref(),
+            Some("TEXT")
+        );
+        assert_eq!(
+            map_column_type_to_sql("Decimal(None)", DbBackendKind::Mysql).as_deref(),
+            Some("DECIMAL")
+        );
+        assert_eq!(
+            map_column_type_to_sql("Binary(16)", DbBackendKind::Postgres).as_deref(),
+            Some("BYTEA")
+        );
+        assert_eq!(
+            map_column_type_to_sql("VarBinary(StringLen::N(32))", DbBackendKind::Mysql).as_deref(),
+            Some("VARBINARY(32)")
+        );
+        assert_eq!(
+            map_column_type_to_sql("Binary(16)", DbBackendKind::Sqlite).as_deref(),
+            Some("BLOB")
+        );
+        assert_eq!(
+            map_column_type_to_sql("Custom(\"citext\")", DbBackendKind::Postgres),
+            None
+        );
+    }
+
+    #[test]
+    fn renders_composite_primary_key_pivot_entity_across_backends() {
+        let source = r#"
+            use sea_orm::entity::prelude::*;
+
+            #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+            #[sea_orm(table_name = "book_tags")]
+            pub struct Model {
+                #[sea_orm(primary_key, auto_increment = false)]
+                pub book_id: Uuid,
+                #[sea_orm(primary_key, auto_increment = false)]
+                pub tag_id: Uuid,
+            }
+        "#;
+
+        for (backend, expected_col_type, expected_pk) in [
+            (
+                DbBackendKind::Sqlite,
+                r#""book_id" TEXT NOT NULL"#,
+                r#"PRIMARY KEY ("book_id", "tag_id")"#,
+            ),
+            (
+                DbBackendKind::Postgres,
+                r#""book_id" UUID NOT NULL"#,
+                r#"PRIMARY KEY ("book_id", "tag_id")"#,
+            ),
+            (
+                DbBackendKind::Mysql,
+                "`book_id` BINARY(16) NOT NULL",
+                "PRIMARY KEY (`book_id`, `tag_id`)",
+            ),
+        ] {
+            let tables = scan_snippet(source, backend);
+            assert_eq!(tables.len(), 1);
+            assert!(tables[0].columns[0].primary_key);
+            assert!(tables[0].columns[1].primary_key);
+
+            let diff = compute_schema_diff(&tables, &[]);
+            let (up, _) = render_diff_sql(&diff, backend);
+            assert!(up.contains(expected_col_type), "{backend:?}: {up}");
+            assert!(up.contains(expected_pk), "{backend:?}: {up}");
+        }
     }
 }
