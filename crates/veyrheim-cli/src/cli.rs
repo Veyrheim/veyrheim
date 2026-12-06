@@ -383,6 +383,9 @@ pub enum LifecycleCommand {
         /// Default HTTP listening port in `src/main.rs`.
         #[arg(long)]
         port: Option<u16>,
+        /// Optional local path to a `veyrheim/crates` checkout (for workspace/unreleased testing).
+        #[arg(long)]
+        veyrheim_path: Option<PathBuf>,
         /// Overwrite existing files if present.
         #[arg(long)]
         force: bool,
@@ -1400,10 +1403,11 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
             resource,
             db,
             port,
+            veyrheim_path,
             force,
         } => {
             let mut prompter = ctx.prompter();
-            let spec = resolve_new_project_interactive(
+            let mut spec = resolve_new_project_interactive(
                 &mut prompter,
                 name,
                 dir,
@@ -1412,6 +1416,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
                 port,
                 force,
             )?;
+            spec.veyrheim_path = veyrheim_path;
             let written = create_project_for_spec(&spec)?;
             let console = ctx.console();
             let mut out = console.render_success(&format!(

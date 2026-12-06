@@ -163,8 +163,21 @@ impl FieldSpec {
 
     /// Returns `true` if this field is `Embedded<T>` (or `Option<Embedded<T>>`).
     pub fn is_embedded(&self) -> bool {
-        let inner = self.inner_type();
-        inner.starts_with("Embedded<") && inner.ends_with('>')
+        self.embedded_target().is_some()
+    }
+
+    /// Returns the target resource type for `Embedded<T>` or `Option<Embedded<T>>`.
+    pub fn embedded_target(&self) -> Option<&str> {
+        self.inner_type()
+            .strip_prefix("Embedded<")
+            .and_then(|rest| rest.strip_suffix('>'))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Returns the target resource type for any `Iri<T>` or `Embedded<T>` relation field.
+    pub fn any_relation_target(&self) -> Option<&str> {
+        self.any_iri_target().or_else(|| self.embedded_target())
     }
 
     /// Returns `true` if this field is `DateTime<Utc>`.
@@ -621,7 +634,7 @@ pub fn generate_resource_files_with_security(
     };
 
     let root = PathBuf::from(&snake);
-    let mut files = vec![
+    let files = vec![
         GeneratedFile {
             relative_path: root.join("mod.rs"),
             contents: render_resource_mod(&pascal, &snake, &base_path, opts, &fields, security),
@@ -632,11 +645,9 @@ pub fn generate_resource_files_with_security(
         },
         GeneratedFile {
             relative_path: root.join("mapper/mod.rs"),
-            contents: render_orm_mapper(&pascal, &snake, &fields),
+            contents: render_orm_mapper(&pascal, &snake, opts, &fields),
         },
     ];
-    append_orm_providers(&mut files, &root, &pascal, &snake, opts);
-    append_orm_processors(&mut files, &root, &pascal, &snake, opts, &fields);
 
     Ok(files)
 }
@@ -738,47 +749,21 @@ fn render_resource_mod(
     fields: &[FieldSpec],
     security: Option<&str>,
 ) -> String {
-    let mut s =
-        format!("//! `{pascal}` resource slice: API contract, providers, and processors.\n\n");
-    s.push_str("pub mod entity;\npub mod mapper;\n");
-    if has_create(&opts.operations) || has_update(&opts.operations) || has_delete(&opts.operations)
-    {
-        s.push_str("pub mod processor;\n");
-    }
-    if has_item_provider(&opts.operations) || has_collection_provider(&opts.operations) {
-        s.push_str("pub mod provider;\n");
-    }
-    s.push('\n');
+    let want_provider =
+        has_item_provider(&opts.operations) || has_collection_provider(&opts.operations);
+    let want_mutable = has_create(&opts.operations) || has_update(&opts.operations);
+    let want_delete_only = !want_mutable && has_delete(&opts.operations);
 
-    let needs_chrono_dt = fields.iter().any(FieldSpec::needs_chrono_datetime);
-    let needs_chrono_date = fields.iter().any(FieldSpec::needs_chrono_naive_date);
-    let needs_decimal = fields.iter().any(FieldSpec::needs_decimal);
-    let needs_iri = fields.iter().any(|f| f.any_iri_target().is_some());
-    let needs_embedded = fields.iter().any(FieldSpec::is_embedded);
-
-    match (needs_chrono_dt, needs_chrono_date) {
-        (true, true) => s.push_str("use chrono::{DateTime, NaiveDate, Utc};\n"),
-        (true, false) => s.push_str("use chrono::{DateTime, Utc};\n"),
-        (false, true) => s.push_str("use chrono::NaiveDate;\n"),
-        (false, false) => {}
-    }
-    if needs_decimal {
-        s.push_str("use rust_decimal::Decimal;\n");
-    }
-    s.push_str("use uuid::Uuid;\n");
-    let mut veyrheim_imports = vec!["ApiResource"];
-    if needs_embedded {
-        veyrheim_imports.push("Embedded");
-    }
-    if needs_iri {
-        veyrheim_imports.push("Iri");
-    }
-    if veyrheim_imports.len() == 1 {
-        s.push_str("use veyrheim::ApiResource;\n\n");
-    } else {
-        let _ = writeln!(s, "use veyrheim::{{{}}};\n", veyrheim_imports.join(", "));
-    }
-    append_state_imports(&mut s, pascal, &opts.operations);
+    let mut s = format!("//! `{pascal}` resource slice: API contract, ORM entity, and mapper.\n\n");
+    s.push_str("pub mod entity;\npub mod mapper;\n\n");
+    append_resource_imports(
+        &mut s,
+        pascal,
+        fields,
+        want_provider,
+        want_mutable,
+        want_delete_only,
+    );
 
     let _ = writeln!(s, "/// Public API contract for `{pascal}`.");
     s.push_str("#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]\n");
@@ -786,6 +771,14 @@ fn render_resource_mod(
     let _ = writeln!(s, "    short_name = \"{pascal}\",");
     let _ = writeln!(s, "    path = \"{base_path}\",");
     let _ = writeln!(s, "    description = \"{pascal} API resource.\",");
+    if want_provider {
+        let _ = writeln!(s, "    provider = OrmProvider<{pascal}>,");
+    }
+    if want_mutable {
+        let _ = writeln!(s, "    processor = OrmProcessor<{pascal}>,");
+    } else if want_delete_only {
+        let _ = writeln!(s, "    processor = OrmDeleteProcessor<{pascal}>,");
+    }
     if let Some(rule) = security.filter(|r| !r.trim().is_empty()) {
         let escaped = rule.replace('\\', "\\\\").replace('"', "\\\"");
         let _ = writeln!(s, "    security = \"{escaped}\",");
@@ -793,20 +786,12 @@ fn render_resource_mod(
     s.push_str("    validate,\n    operations(\n");
     for op in &opts.operations {
         let line = match op {
-            OperationKind::Get => format!("get(provider = {pascal}ItemProvider)"),
-            OperationKind::GetCollection => {
-                format!("get_collection(provider = {pascal}CollectionProvider)")
-            }
-            OperationKind::Post => format!("post(processor = Create{pascal}Processor)"),
-            OperationKind::Put => {
-                format!("put(provider = {pascal}ItemProvider, processor = Update{pascal}Processor)")
-            }
-            OperationKind::Patch => format!(
-                "patch(provider = {pascal}ItemProvider, processor = Update{pascal}Processor)"
-            ),
-            OperationKind::Delete => format!(
-                "delete(provider = {pascal}ItemProvider, processor = Delete{pascal}Processor)"
-            ),
+            OperationKind::Get => "get",
+            OperationKind::GetCollection => "get_collection",
+            OperationKind::Post => "post",
+            OperationKind::Put => "put",
+            OperationKind::Patch => "patch",
+            OperationKind::Delete => "delete",
         };
         let _ = writeln!(s, "        {line},");
     }
@@ -822,6 +807,73 @@ fn render_resource_mod(
     }
     s.push_str("}\n");
     s
+}
+
+fn append_resource_imports(
+    s: &mut String,
+    pascal: &str,
+    fields: &[FieldSpec],
+    want_provider: bool,
+    want_mutable: bool,
+    want_delete_only: bool,
+) {
+    let needs_chrono_dt = fields.iter().any(FieldSpec::needs_chrono_datetime);
+    let needs_chrono_date = fields.iter().any(FieldSpec::needs_chrono_naive_date);
+    match (needs_chrono_dt, needs_chrono_date) {
+        (true, true) => s.push_str("use chrono::{DateTime, NaiveDate, Utc};\n"),
+        (true, false) => s.push_str("use chrono::{DateTime, Utc};\n"),
+        (false, true) => s.push_str("use chrono::NaiveDate;\n"),
+        (false, false) => {}
+    }
+    if fields.iter().any(FieldSpec::needs_decimal) {
+        s.push_str("use rust_decimal::Decimal;\n");
+    }
+    s.push_str("use uuid::Uuid;\n");
+
+    let mut orm_imports = Vec::new();
+    if want_delete_only {
+        orm_imports.push("OrmDeleteProcessor");
+    }
+    if want_mutable {
+        orm_imports.push("OrmProcessor");
+    }
+    if want_provider {
+        orm_imports.push("OrmProvider");
+    }
+    if orm_imports.len() == 1 {
+        let _ = writeln!(s, "use veyrheim::orm::{};", orm_imports[0]);
+    } else if !orm_imports.is_empty() {
+        let _ = writeln!(s, "use veyrheim::orm::{{{}}};", orm_imports.join(", "));
+    }
+
+    let mut veyrheim_imports = vec!["ApiResource"];
+    if fields.iter().any(FieldSpec::is_embedded) {
+        veyrheim_imports.push("Embedded");
+    }
+    if fields.iter().any(|f| f.any_iri_target().is_some()) {
+        veyrheim_imports.push("Iri");
+    }
+    if veyrheim_imports.len() == 1 {
+        s.push_str("use veyrheim::ApiResource;\n\n");
+    } else {
+        let _ = writeln!(s, "use veyrheim::{{{}}};\n", veyrheim_imports.join(", "));
+    }
+
+    let mut target_imports: Vec<String> = fields
+        .iter()
+        .filter_map(FieldSpec::any_relation_target)
+        .filter(|target| *target != pascal && !target.contains("::"))
+        .map(ToOwned::to_owned)
+        .collect();
+    target_imports.sort();
+    target_imports.dedup();
+    if !target_imports.is_empty() {
+        for target in &target_imports {
+            let target_snake = to_snake_case(target);
+            let _ = writeln!(s, "use crate::{target_snake}::{target};");
+        }
+        s.push('\n');
+    }
 }
 
 pub(crate) fn render_resource_field(field: &FieldSpec) -> String {
@@ -852,90 +904,6 @@ pub(crate) fn render_resource_field(field: &FieldSpec) -> String {
         s.push_str("    #[api(read, write, sortable)]\n");
     }
     let _ = writeln!(s, "    pub {}: {},", field.name, field.rust_type);
-    s
-}
-
-fn append_state_imports(s: &mut String, pascal: &str, ops: &[OperationKind]) {
-    let mut processor_imports = Vec::new();
-    if has_create(ops) {
-        processor_imports.push(format!("Create{pascal}Processor"));
-    }
-    if has_update(ops) {
-        processor_imports.push(format!("Update{pascal}Processor"));
-    }
-    if has_delete(ops) {
-        processor_imports.push(format!("Delete{pascal}Processor"));
-    }
-    if !processor_imports.is_empty() {
-        let _ = writeln!(
-            s,
-            "use self::processor::{{{}}};",
-            processor_imports.join(", ")
-        );
-    }
-
-    let mut provider_imports = Vec::new();
-    if has_collection_provider(ops) {
-        provider_imports.push(format!("{pascal}CollectionProvider"));
-    }
-    if has_item_provider(ops) {
-        provider_imports.push(format!("{pascal}ItemProvider"));
-    }
-    if !provider_imports.is_empty() {
-        let _ = writeln!(
-            s,
-            "use self::provider::{{{}}};",
-            provider_imports.join(", ")
-        );
-    }
-    s.push('\n');
-}
-
-fn render_provider_mod(pascal: &str, want_item: bool, want_coll: bool, label: &str) -> String {
-    let mut s = format!("//! {label} state providers for [`super::{pascal}`].\n\n");
-    if want_coll {
-        s.push_str("pub mod collection;\n");
-    }
-    if want_item {
-        s.push_str("pub mod item;\n");
-    }
-    s.push('\n');
-    if want_coll {
-        let _ = writeln!(s, "pub use collection::{pascal}CollectionProvider;");
-    }
-    if want_item {
-        let _ = writeln!(s, "pub use item::{pascal}ItemProvider;");
-    }
-    s
-}
-
-fn render_processor_mod(
-    pascal: &str,
-    want_create: bool,
-    want_update: bool,
-    want_delete: bool,
-    label: &str,
-) -> String {
-    let mut s = format!("//! {label} state processors for [`super::{pascal}`].\n\n");
-    if want_create {
-        s.push_str("pub mod create;\n");
-    }
-    if want_delete {
-        s.push_str("pub mod delete;\n");
-    }
-    if want_update {
-        s.push_str("pub mod update;\n");
-    }
-    s.push('\n');
-    if want_create {
-        let _ = writeln!(s, "pub use create::Create{pascal}Processor;");
-    }
-    if want_delete {
-        let _ = writeln!(s, "pub use delete::Delete{pascal}Processor;");
-    }
-    if want_update {
-        let _ = writeln!(s, "pub use update::Update{pascal}Processor;");
-    }
     s
 }
 
@@ -976,23 +944,43 @@ fn render_orm_entity(pascal: &str, table_name: &str, fields: &[FieldSpec]) -> St
     s
 }
 
-fn render_orm_mapper(pascal: &str, snake: &str, fields: &[FieldSpec]) -> String {
+fn render_orm_mapper(
+    pascal: &str,
+    snake: &str,
+    opts: &MakeResourceOptions,
+    fields: &[FieldSpec],
+) -> String {
+    let want_mutable = has_create(&opts.operations) || has_update(&opts.operations);
     let has_iri = fields.iter().any(|f| f.any_iri_target().is_some());
-    let iri_import = if has_iri {
-        "use veyrheim::Iri;\n\n"
+    let needs_utc_now = want_mutable && fields.iter().any(FieldSpec::is_datetime);
+
+    let mut s = format!("//! Explicit mapping between ORM models/columns and [`{pascal}`].\n\n");
+    if needs_utc_now {
+        s.push_str("use chrono::Utc;\n");
+    }
+    if want_mutable {
+        s.push_str("use sea_orm::ActiveValue::Set;\n");
+        s.push_str("use uuid::Uuid;\n");
+        s.push_str("use veyrheim::orm::{OrmMutableResource, OrmResource};\n");
+        if has_iri {
+            s.push_str("use veyrheim::{ApiError, Iri};\n\n");
+        } else {
+            s.push_str("use veyrheim::ApiError;\n\n");
+        }
     } else {
-        ""
-    };
-    let mut s = format!(
-        r"//! Explicit mapping between ORM models/columns and [`{pascal}`].
+        s.push_str("use veyrheim::orm::OrmResource;\n");
+        if has_iri {
+            s.push_str("use veyrheim::Iri;\n\n");
+        } else {
+            s.push('\n');
+        }
+    }
 
-{iri_import}use super::{{{pascal}, {pascal}Filterable, entity}};
+    let _ = writeln!(s, "use super::{{{pascal}, {pascal}Filterable, entity}};\n");
 
-/// Maps an ORM [`entity::Model`] into a [`{pascal}`] API resource.
-pub fn to_{snake}(model: entity::Model) -> {pascal} {{
-    {pascal} {{
-        id: model.id,
-"
+    let _ = writeln!(
+        s,
+        "/// Maps an ORM [`entity::Model`] into a [`{pascal}`] API resource.\npub fn to_{snake}(model: entity::Model) -> {pascal} {{\n    {pascal} {{\n        id: model.id,"
     );
     for field in fields {
         if field.iri_target().is_some() {
@@ -1015,12 +1003,7 @@ pub fn to_{snake}(model: entity::Model) -> {pascal} {{
     }
     let _ = writeln!(
         s,
-        r"    }}
-}}
-
-/// Exhaustive compile-time mapping from [`{pascal}Filterable`] to ORM columns.
-pub const fn {snake}_column(prop: {pascal}Filterable) -> entity::Column {{
-    match prop {{"
+        "    }}\n}}\n\n/// Exhaustive compile-time mapping from [`{pascal}Filterable`] to ORM columns.\npub const fn {snake}_column(prop: {pascal}Filterable) -> entity::Column {{\n    match prop {{"
     );
     for field in fields {
         if field.is_embedded() || field.is_json_value() {
@@ -1033,242 +1016,71 @@ pub const fn {snake}_column(prop: {pascal}Filterable) -> entity::Column {{
             "        {pascal}Filterable::{variant} => entity::Column::{col_variant},"
         );
     }
-    s.push_str("    }\n}\n");
+    let _ = writeln!(
+        s,
+        "    }}\n}}\n\nimpl OrmResource for {pascal} {{\n    type Entity = entity::Entity;\n    type FilterColumn = entity::Column;\n\n    fn column(prop: {pascal}Filterable) -> entity::Column {{\n        {snake}_column(prop)\n    }}\n\n    fn from_model(model: entity::Model) -> Self {{\n        to_{snake}(model)\n    }}\n}}"
+    );
+
+    if want_mutable {
+        append_orm_mutable_impl(&mut s, pascal, fields);
+    }
+
     s
 }
 
-fn append_orm_providers(
-    files: &mut Vec<GeneratedFile>,
-    root: &Path,
-    pascal: &str,
-    snake: &str,
-    opts: &MakeResourceOptions,
-) {
-    let want_item = has_item_provider(&opts.operations);
-    let want_coll = has_collection_provider(&opts.operations);
-    if !want_item && !want_coll {
-        return;
-    }
-
-    files.push(GeneratedFile {
-        relative_path: root.join("provider/mod.rs"),
-        contents: render_provider_mod(pascal, want_item, want_coll, "ORM"),
-    });
-
-    if want_item {
-        files.push(GeneratedFile {
-            relative_path: root.join("provider/item.rs"),
-            contents: format!(
-                r"//! Item state provider for [`{pascal}`].
-
-use sea_orm::{{DatabaseConnection, EntityTrait}};
-use veyrheim::orm::OrmResultExt;
-use veyrheim::{{ApiError, ItemContext, ItemProvider, provider}};
-
-use super::super::mapper::to_{snake};
-use super::super::{{{pascal}, entity}};
-
-/// Loads a single [`{pascal}`] row by primary key.
-#[provider(db: DatabaseConnection)]
-impl ItemProvider<{pascal}> for {pascal}ItemProvider {{
-    async fn provide(&self, ctx: &ItemContext<{pascal}>) -> Result<Option<{pascal}>, ApiError> {{
-        let row = entity::Entity::find_by_id(*ctx.id())
-            .one(&self.db)
-            .await
-            .into_api_error()?;
-        Ok(row.map(to_{snake}))
-    }}
-}}
-"
-            ),
-        });
-    }
-
-    if want_coll {
-        files.push(GeneratedFile {
-            relative_path: root.join("provider/collection.rs"),
-            contents: format!(
-                r"//! Collection state provider for [`{pascal}`].
-
-use sea_orm::{{DatabaseConnection, EntityTrait}};
-use veyrheim::orm::{{OrmQueryExt, paginate}};
-use veyrheim::{{ApiError, CollectionContext, CollectionProvider, Page, provider}};
-
-use super::super::mapper::{{{snake}_column, to_{snake}}};
-use super::super::{{{pascal}, entity}};
-
-/// Loads a filtered, sorted, paginated collection of [`{pascal}`] rows.
-#[provider(db: DatabaseConnection)]
-impl CollectionProvider<{pascal}> for {pascal}CollectionProvider {{
-    async fn provide(
-        &self,
-        ctx: &CollectionContext<{pascal}>,
-    ) -> Result<Page<{pascal}>, ApiError> {{
-        let query = entity::Entity::find()
-            .apply_filters(ctx.filters(), {snake}_column)
-            .apply_order(ctx.order(), {snake}_column);
-        paginate(query, ctx.pagination(), &self.db, to_{snake}).await
-    }}
-}}
-"
-            ),
-        });
-    }
-}
-
-fn append_orm_processors(
-    files: &mut Vec<GeneratedFile>,
-    root: &Path,
-    pascal: &str,
-    snake: &str,
-    opts: &MakeResourceOptions,
-    fields: &[FieldSpec],
-) {
-    let want_create = has_create(&opts.operations);
-    let want_update = has_update(&opts.operations);
-    let want_delete = has_delete(&opts.operations);
-    if !want_create && !want_update && !want_delete {
-        return;
-    }
-
-    files.push(GeneratedFile {
-        relative_path: root.join("processor/mod.rs"),
-        contents: render_processor_mod(pascal, want_create, want_update, want_delete, "ORM"),
-    });
-
-    let mut set_fields = String::new();
+fn append_orm_mutable_impl(s: &mut String, pascal: &str, fields: &[FieldSpec]) {
+    let mut create_fields = String::new();
+    let mut update_fields = String::new();
     for field in fields {
         if field.iri_target().is_some() {
             let col = field.orm_column_name();
-            let _ = writeln!(
-                set_fields,
-                "            {col}: Set({snake}.{name}.extract()?),",
-                name = field.name
-            );
+            let line = format!("            {col}: Set(self.{}.into_id()),\n", field.name);
+            create_fields.push_str(&line);
+            update_fields.push_str(&line);
         } else if field.is_option_iri() {
             let col = field.orm_column_name();
+            let line = format!(
+                "            {col}: Set(self.{}.map(Iri::into_id)),\n",
+                field.name
+            );
+            create_fields.push_str(&line);
+            update_fields.push_str(&line);
+        } else if field.is_datetime() {
             let _ = writeln!(
-                set_fields,
-                "            {col}: Set({snake}.{name}.map(|v| v.extract()).transpose()?),",
+                create_fields,
+                "            {name}: Set(Utc::now()),",
+                name = field.name
+            );
+            let _ = writeln!(
+                update_fields,
+                "            {name}: Set(self.{name}),",
                 name = field.name
             );
         } else {
-            let _ = writeln!(
-                set_fields,
-                "            {name}: Set({snake}.{name}),",
-                name = field.name
-            );
+            let line = format!("            {name}: Set(self.{name}),\n", name = field.name);
+            create_fields.push_str(&line);
+            update_fields.push_str(&line);
         }
     }
 
-    if want_create {
-        files.push(GeneratedFile {
-            relative_path: root.join("processor/create.rs"),
-            contents: render_orm_create_processor(pascal, snake, &set_fields),
-        });
-    }
-
-    if want_update {
-        files.push(GeneratedFile {
-            relative_path: root.join("processor/update.rs"),
-            contents: format!(
-                r"//! Update processor for [`{pascal}`].
-
-use sea_orm::ActiveValue::Set;
-use sea_orm::{{ActiveModelTrait, DatabaseConnection}};
-use veyrheim::orm::OrmResultExt;
-use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
-
-use super::super::mapper::to_{snake};
-use super::super::{{{pascal}, entity}};
-
-/// Updates an existing [`{pascal}`] row.
-#[processor(db: DatabaseConnection)]
-impl Processor<{pascal}> for Update{pascal}Processor {{
-    async fn process(
-        &self,
-        {snake}: {pascal},
-        _ctx: &ProcessContext<{pascal}>,
-    ) -> Result<Option<{pascal}>, ApiError> {{
-        let saved = entity::ActiveModel {{
-            id: Set({snake}.id),
-{set_fields}        }}
-        .update(&self.db)
-        .await
-        .into_api_error()?;
-        Ok(Some(to_{snake}(saved)))
-    }}
-}}
-"
-            ),
-        });
-    }
-
-    if want_delete {
-        files.push(GeneratedFile {
-            relative_path: root.join("processor/delete.rs"),
-            contents: format!(
-                r"//! Delete processor for [`{pascal}`].
-
-use sea_orm::{{DatabaseConnection, EntityTrait}};
-use veyrheim::orm::OrmResultExt;
-use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
-
-use super::super::{{{pascal}, entity}};
-
-/// Deletes an existing [`{pascal}`] row.
-#[processor(db: DatabaseConnection)]
-impl Processor<{pascal}> for Delete{pascal}Processor {{
-    async fn process(
-        &self,
-        {snake}: {pascal},
-        _ctx: &ProcessContext<{pascal}>,
-    ) -> Result<Option<{pascal}>, ApiError> {{
-        entity::Entity::delete_by_id({snake}.id)
-            .exec(&self.db)
-            .await
-            .into_api_error()?;
-        Ok(None)
-    }}
-}}
-"
-            ),
-        });
-    }
-}
-
-fn render_orm_create_processor(pascal: &str, snake: &str, set_fields: &str) -> String {
-    format!(
-        r"//! Create processor for [`{pascal}`].
-
-use sea_orm::ActiveValue::Set;
-use sea_orm::{{ActiveModelTrait, DatabaseConnection}};
-use uuid::Uuid;
-use veyrheim::orm::OrmResultExt;
-use veyrheim::{{ApiError, ProcessContext, Processor, processor}};
-
-use super::super::mapper::to_{snake};
-use super::super::{{{pascal}, entity}};
-
-/// Inserts a new [`{pascal}`] row into the database.
-#[processor(db: DatabaseConnection)]
-impl Processor<{pascal}> for Create{pascal}Processor {{
-    async fn process(
-        &self,
-        {snake}: {pascal},
-        _ctx: &ProcessContext<{pascal}>,
-    ) -> Result<Option<{pascal}>, ApiError> {{
-        let saved = entity::ActiveModel {{
+    let _ = write!(
+        s,
+        r"
+impl OrmMutableResource for {pascal} {{
+    fn into_create_model(self) -> Result<entity::ActiveModel, ApiError> {{
+        Ok(entity::ActiveModel {{
             id: Set(Uuid::now_v7()),
-{set_fields}        }}
-        .insert(&self.db)
-        .await
-        .into_api_error()?;
-        Ok(Some(to_{snake}(saved)))
+{create_fields}        }})
+    }}
+
+    fn into_update_model(self, id: Uuid) -> Result<entity::ActiveModel, ApiError> {{
+        Ok(entity::ActiveModel {{
+            id: Set(id),
+{update_fields}        }})
     }}
 }}
 "
-    )
+    );
 }
 
 #[cfg(test)]
@@ -1344,18 +1156,14 @@ mod tests {
             .find(|f| f.relative_path == Path::new("book/mapper/mod.rs"))
             .unwrap()
             .contents;
-        assert!(mapper_rs.contains("use veyrheim::Iri;"));
+        assert!(mapper_rs.contains("use veyrheim::{ApiError, Iri};"));
         assert!(mapper_rs.contains("author: Iri::from_id(model.author_id),"));
         assert!(mapper_rs.contains("BookFilterable::Author => entity::Column::AuthorId,"));
-
-        let create_rs = &files
-            .iter()
-            .find(|f| f.relative_path == Path::new("book/processor/create.rs"))
-            .unwrap()
-            .contents;
-        assert!(create_rs.contains("use uuid::Uuid;"));
-        assert!(create_rs.contains("id: Set(Uuid::now_v7()),"));
-        assert!(create_rs.contains("author_id: Set(book.author.extract()?),"));
+        assert!(mapper_rs.contains("impl OrmResource for Book"));
+        assert!(mapper_rs.contains("impl OrmMutableResource for Book"));
+        assert!(mapper_rs.contains("id: Set(Uuid::now_v7()),"));
+        assert!(mapper_rs.contains("author_id: Set(self.author.into_id()),"));
+        assert!(mapper_rs.contains("published_at: Set(Utc::now()),"));
     }
 
     #[test]

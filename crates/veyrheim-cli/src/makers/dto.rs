@@ -175,14 +175,16 @@ pub fn generate_dto_files(opts: &MakeDtoOptions) -> Result<Vec<GeneratedFile>> {
 
     let mut s = format!("//! Typed DTOs for `{pascal}`.\n\n");
     match opts.kind {
-        DtoKind::Input => s.push_str("use serde::Deserialize;\n\n"),
-        DtoKind::Output => s.push_str("use serde::Serialize;\n\n"),
-        DtoKind::Both => s.push_str("use serde::{Deserialize, Serialize};\n\n"),
+        DtoKind::Input => s.push_str("use serde::Deserialize;\nuse veyrheim::ApiDto;\n\n"),
+        DtoKind::Output => s.push_str("use serde::Serialize;\nuse veyrheim::ApiDto;\n\n"),
+        DtoKind::Both => {
+            s.push_str("use serde::{Deserialize, Serialize};\nuse veyrheim::ApiDto;\n\n");
+        }
     }
 
     if matches!(opts.kind, DtoKind::Input | DtoKind::Both) {
         let _ = writeln!(s, "/// Validated input DTO for `{pascal}`.");
-        s.push_str("#[derive(Debug, Clone, Deserialize, garde::Validate)]\n");
+        s.push_str("#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]\n");
         s.push_str("#[garde(allow_unvalidated)]\n");
         let _ = writeln!(s, "pub struct {pascal}Input {{");
         for field in &fields {
@@ -201,7 +203,7 @@ pub fn generate_dto_files(opts: &MakeDtoOptions) -> Result<Vec<GeneratedFile>> {
 
     if matches!(opts.kind, DtoKind::Output | DtoKind::Both) {
         let _ = writeln!(s, "/// Serialized output DTO for `{pascal}`.");
-        s.push_str("#[derive(Debug, Clone, Serialize)]\n");
+        s.push_str("#[derive(Debug, Clone, Serialize, ApiDto)]\n");
         let _ = writeln!(s, "pub struct {pascal}Output {{");
         for field in &fields {
             let _ = writeln!(s, "    /// `{}` field.", field.name);

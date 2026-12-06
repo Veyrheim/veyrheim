@@ -565,8 +565,17 @@ pub async fn run_query_styled(
         let mut rows = Vec::with_capacity(results.len());
 
         for qr in &results {
-            let json_val = JsonValue::from_query_result(qr, "")
+            let mut json_val = JsonValue::from_query_result(qr, "")
                 .context("failed to decode SQL query row as JSON")?;
+            if let Some(obj) = json_val.as_object_mut() {
+                for (idx, col) in columns.iter().enumerate() {
+                    if matches!(obj.get(col), None | Some(serde_json::Value::Null))
+                        && let Some(recovered) = decode_untyped_cell(qr, idx)
+                    {
+                        obj.insert(col.clone(), recovered);
+                    }
+                }
+            }
             let row_cells: Vec<String> = columns
                 .iter()
                 .map(|col| format_json_cell(json_val.get(col)))
@@ -596,6 +605,22 @@ pub async fn run_query_styled(
 
     let _ = db.close().await;
     render_query_output(&output, format, theme)
+}
+
+fn decode_untyped_cell(qr: &sea_orm::QueryResult, idx: usize) -> Option<serde_json::Value> {
+    if let Ok(Some(v)) = qr.try_get_by_index::<Option<i64>>(idx) {
+        return Some(serde_json::json!(v));
+    }
+    if let Ok(Some(v)) = qr.try_get_by_index::<Option<f64>>(idx) {
+        return serde_json::Number::from_f64(v).map(serde_json::Value::Number);
+    }
+    if let Ok(Some(v)) = qr.try_get_by_index::<Option<bool>>(idx) {
+        return Some(serde_json::Value::Bool(v));
+    }
+    if let Ok(Some(v)) = qr.try_get_by_index::<Option<String>>(idx) {
+        return Some(serde_json::Value::String(v));
+    }
+    None
 }
 
 fn is_result_query(sql: &str) -> bool {
@@ -969,6 +994,7 @@ $$ LANGUAGE plpgsql;
         assert!(stmts[2].contains("PERFORM 1;"));
     }
 
+    #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn full_sqlite_db_and_migrations_lifecycle() {
         let db_path = temp_sqlite_path("lifecycle");
@@ -1032,6 +1058,14 @@ $$ LANGUAGE plpgsql;
             .await
             .unwrap();
         assert!(select_table.contains("alpha"));
+
+        let count_table = run_query(&url, "SELECT COUNT(*) AS n FROM items", OutputFormat::Table)
+            .await
+            .unwrap();
+        assert!(
+            count_table.contains('1') && !count_table.contains("NULL"),
+            "COUNT(*) on SQLite must decode integer instead of NULL, got:\n{count_table}"
+        );
 
         let select_json = run_query(&url, "SELECT id, name FROM items", OutputFormat::Json)
             .await

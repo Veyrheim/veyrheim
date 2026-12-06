@@ -106,19 +106,14 @@ fn make_resource_generates_clean_orm_slice() {
             "blog_post/mod.rs",
             "blog_post/entity/mod.rs",
             "blog_post/mapper/mod.rs",
-            "blog_post/provider/mod.rs",
-            "blog_post/provider/item.rs",
-            "blog_post/provider/collection.rs",
-            "blog_post/processor/mod.rs",
-            "blog_post/processor/create.rs",
-            "blog_post/processor/update.rs",
-            "blog_post/processor/delete.rs",
         ]
     );
 
     let contract = &files[0].contents;
     assert!(contract.contains("short_name = \"BlogPost\""));
     assert!(contract.contains("path = \"/blog-posts\""));
+    assert!(contract.contains("provider = OrmProvider<BlogPost>"));
+    assert!(contract.contains("processor = OrmProcessor<BlogPost>"));
     assert!(contract.contains("pub id: Uuid,"));
     assert!(
         !contract.contains("sea_orm"),
@@ -142,14 +137,15 @@ fn make_resource_generates_orm_slice_with_entity_and_mapper() {
     assert!(tmp.join("category/mod.rs").exists());
     assert!(tmp.join("category/entity/mod.rs").exists());
     assert!(tmp.join("category/mapper/mod.rs").exists());
-    assert!(tmp.join("category/provider/collection.rs").exists());
-    assert!(tmp.join("category/processor/create.rs").exists());
-    assert!(!tmp.join("category/processor/update.rs").exists());
-    assert_eq!(written.len(), 9);
+    assert!(!tmp.join("category/provider").exists());
+    assert!(!tmp.join("category/processor").exists());
+    assert_eq!(written.len(), 3);
 
     let mapper = fs::read_to_string(tmp.join("category/mapper/mod.rs")).expect("read mapper");
     assert!(mapper.contains("CategoryFilterable::Name => entity::Column::Name"));
     assert!(mapper.contains("CategoryFilterable::Description => entity::Column::Description"));
+    assert!(mapper.contains("impl OrmResource for Category"));
+    assert!(mapper.contains("impl OrmMutableResource for Category"));
 
     let err = create_resource(&MakeResourceOptions {
         name: "Category".to_owned(),
@@ -177,6 +173,7 @@ fn new_project_scaffolds_complete_project_tree() {
         resource: None,
         db: DbKind::Sqlite,
         port: 4000,
+        veyrheim_path: None,
         force: false,
     })
     .expect("create empty project");
@@ -207,11 +204,12 @@ fn new_project_scaffolds_complete_project_tree() {
         resource: Some("Widget".to_owned()),
         db: DbKind::Sqlite,
         port: 4000,
+        veyrheim_path: None,
         force: false,
     })
     .expect("create project");
 
-    assert!(written.len() >= 15);
+    assert_eq!(written.len(), 13);
     assert!(project_dir.join("Cargo.toml").exists());
     assert!(project_dir.join(".env").exists());
     assert!(project_dir.join(".env.example").exists());
@@ -966,7 +964,6 @@ async fn make_resource_updates_existing_orm_slice_in_place() {
         src_dir.join("product/mod.rs"),
         src_dir.join("product/entity/mod.rs"),
         src_dir.join("product/mapper/mod.rs"),
-        src_dir.join("product/processor/create.rs"),
     ];
     for file in &files {
         let contents = fs::read_to_string(file).expect("read updated file");
@@ -1113,14 +1110,14 @@ async fn make_resource_and_make_entity_always_emit_uuid_v7() {
     let orm_mod = fs::read_to_string(src_dir.join("invoice/mod.rs")).expect("read invoice/mod.rs");
     let orm_entity = fs::read_to_string(src_dir.join("invoice/entity/mod.rs"))
         .expect("read invoice/entity/mod.rs");
-    let orm_create = fs::read_to_string(src_dir.join("invoice/processor/create.rs"))
-        .expect("read invoice/processor/create.rs");
+    let orm_mapper = fs::read_to_string(src_dir.join("invoice/mapper/mod.rs"))
+        .expect("read invoice/mapper/mod.rs");
     assert!(!src_dir.join("invoice/store.rs").exists());
     assert!(orm_mod.contains("pub id: Uuid,"));
     assert!(orm_entity.contains("#[sea_orm(primary_key, auto_increment = false)]"));
     assert!(orm_entity.contains("pub id: Uuid,"));
     assert!(orm_entity.contains("#[sea_orm(column_type = \"Decimal(Some((19, 4)))\")]"));
-    assert!(orm_create.contains("id: Set(Uuid::now_v7()),"));
+    assert!(orm_mapper.contains("id: Set(Uuid::now_v7()),"));
 
     let entity_cli = Cli::try_parse_from([
         "veyrheim",

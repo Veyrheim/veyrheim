@@ -94,6 +94,17 @@ pub fn add_fields_to_resource_source(
         updated = ensure_veyrheim_imports(&updated, &veyrheim_needed);
     }
 
+    for field in &to_add {
+        if let Some(target) = field.any_relation_target()
+            && target != struct_name
+            && !target.contains("::")
+        {
+            let target_snake = to_snake_case(target);
+            let import_line = format!("use crate::{target_snake}::{target};");
+            updated = insert_import_line(&updated, &import_line);
+        }
+    }
+
     let mut lines: Vec<String> = updated.lines().map(ToOwned::to_owned).collect();
     let struct_start = find_struct_decl_line(&lines, &struct_name)
         .ok_or_else(|| anyhow::anyhow!("could not locate `struct {struct_name}` declaration"))?;
@@ -420,16 +431,75 @@ pub fn add_fields_to_mapper_source(
         }
     }
 
+    let need_utc_import = update_orm_mutable_active_models(&mut lines, new_fields, &mut changes);
+
     if changes.is_empty() {
         return Ok((source.to_owned(), Vec::new()));
     }
 
     updated = join_lines(&lines, source.ends_with('\n'));
-    if need_iri_import && !updated.contains("use veyrheim::Iri;") {
-        updated = insert_import_before_super(&updated, "use veyrheim::Iri;");
+    if need_utc_import && !updated.contains("chrono::Utc") {
+        updated = insert_import_line(&updated, "use chrono::Utc;");
+    }
+    if need_iri_import && !updated.contains("Iri") {
+        updated = ensure_veyrheim_imports(&updated, &["Iri"]);
     }
 
     Ok((updated, changes))
+}
+
+fn update_orm_mutable_active_models(
+    lines: &mut Vec<String>,
+    new_fields: &[FieldSpec],
+    changes: &mut Vec<String>,
+) -> bool {
+    let mut need_utc_import = false;
+    for (fn_marker, is_create) in [
+        ("fn into_create_model(", true),
+        ("fn into_update_model(", false),
+    ] {
+        if let Some(fn_idx) = lines.iter().position(|l| l.contains(fn_marker))
+            && let Some(fn_close) = find_block_closing_line(lines, fn_idx)
+            && let Some(am_offset) = lines[fn_idx..=fn_close]
+                .iter()
+                .position(|l| l.contains("entity::ActiveModel {"))
+        {
+            let am_start = fn_idx + am_offset;
+            if let Some(am_close) = find_block_closing_line(lines, am_start) {
+                let block_body = lines[am_start..=am_close].join("\n");
+                let mut inserted = Vec::new();
+                for field in new_fields {
+                    let col = field.orm_column_name();
+                    let needle = format!("{col}:");
+                    if block_body
+                        .lines()
+                        .any(|l| l.trim_start().starts_with(&needle))
+                    {
+                        continue;
+                    }
+                    let line = if field.iri_target().is_some() {
+                        format!("            {col}: Set(self.{}.into_id()),", field.name)
+                    } else if field.is_option_iri() {
+                        format!(
+                            "            {col}: Set(self.{}.map(Iri::into_id)),",
+                            field.name
+                        )
+                    } else if is_create && field.is_datetime() {
+                        need_utc_import = true;
+                        format!("            {col}: Set(Utc::now()),")
+                    } else {
+                        format!("            {col}: Set(self.{}),", field.name)
+                    };
+                    inserted.push(line);
+                    changes.push(format!("assigned `{col}` in `OrmMutableResource`"));
+                }
+                for (offset, line) in inserted.into_iter().enumerate() {
+                    lines.insert(am_close + offset, line);
+                }
+            }
+        }
+    }
+    need_utc_import
 }
 
 /// Adds `Set(...)` field assignments inside `entity::ActiveModel { ... }` in an existing ORM
@@ -472,10 +542,10 @@ pub fn add_fields_to_processor_source(
             continue;
         }
         let line = if field.iri_target().is_some() {
-            format!("            {col}: Set({snake}.{}.extract()?),", field.name)
+            format!("            {col}: Set({snake}.{}.into_id()),", field.name)
         } else if field.is_option_iri() {
             format!(
-                "            {col}: Set({snake}.{}.map(|v| v.extract()).transpose()?),",
+                "            {col}: Set({snake}.{}.map(veyrheim::Iri::into_id)),",
                 field.name
             )
         } else {
@@ -912,10 +982,11 @@ fn ensure_chrono_imports(source: &str, need_dt: bool, need_date: bool, need_time
 fn ensure_veyrheim_imports(source: &str, needed: &[&str]) -> String {
     let mut lines: Vec<String> = source.lines().map(ToOwned::to_owned).collect();
 
-    if let Some(idx) = lines
-        .iter()
-        .position(|l| l.trim_start().starts_with("use veyrheim::"))
-    {
+    if let Some(idx) = lines.iter().position(|l| {
+        let t = l.trim();
+        t.strip_prefix("use veyrheim::")
+            .is_some_and(|rest| !rest.contains("::"))
+    }) {
         let trimmed = lines[idx].trim();
         let mut items = BTreeSet::new();
         if let Some(inner) = trimmed
@@ -982,22 +1053,6 @@ fn insert_import_line(source: &str, import_line: &str) -> String {
     join_lines(&lines, source.ends_with('\n'))
 }
 
-fn insert_import_before_super(source: &str, import_line: &str) -> String {
-    if source.lines().any(|l| l.trim() == import_line) {
-        return source.to_owned();
-    }
-    let mut lines: Vec<String> = source.lines().map(ToOwned::to_owned).collect();
-    if let Some(super_idx) = lines
-        .iter()
-        .position(|l| l.trim_start().starts_with("use super::"))
-    {
-        lines.insert(super_idx, String::new());
-        lines.insert(super_idx, import_line.to_owned());
-        return join_lines(&lines, source.ends_with('\n'));
-    }
-    insert_import_line(source, import_line)
-}
-
 fn join_lines(lines: &[String], trailing_newline: bool) -> String {
     let mut out = lines.join("\n");
     if trailing_newline || !out.is_empty() {
@@ -1048,14 +1103,14 @@ mod tests {
         .unwrap();
 
         let plan = plan_resource_update(&src_dir, "Book", &new_fields).unwrap();
-        assert_eq!(plan.edits.len(), 5);
+        assert_eq!(plan.edits.len(), 3);
 
         let mut prompter = NonInteractivePrompter;
         let outcome = plan
             .confirm_and_apply(&mut prompter, &Console::plain(), false, true)
             .unwrap();
         assert!(outcome.applied);
-        assert_eq!(outcome.modified.len(), 5);
+        assert_eq!(outcome.modified.len(), 3);
 
         // Verify every updated file parses cleanly with syn and has expected additions.
         for path in &outcome.modified {
@@ -1079,18 +1134,13 @@ mod tests {
         assert!(entity_rs.contains("belongs_to = \"crate::author::entity::Entity\""));
 
         let mapper_rs = fs::read_to_string(src_dir.join("book/mapper/mod.rs")).unwrap();
-        assert!(mapper_rs.contains("use veyrheim::Iri;"));
+        assert!(mapper_rs.contains("Iri"));
         assert!(mapper_rs.contains("isbn: model.isbn,"));
         assert!(mapper_rs.contains("author: Iri::from_id(model.author_id),"));
         assert!(mapper_rs.contains("BookFilterable::Author => entity::Column::AuthorId,"));
-
-        let create_rs = fs::read_to_string(src_dir.join("book/processor/create.rs")).unwrap();
-        assert!(create_rs.contains("isbn: Set(book.isbn),"));
-        assert!(create_rs.contains("author_id: Set(book.author.extract()?),"));
-        assert!(create_rs.contains("published_at: Set(book.published_at),"));
-
-        let update_rs = fs::read_to_string(src_dir.join("book/processor/update.rs")).unwrap();
-        assert!(update_rs.contains("author_id: Set(book.author.extract()?),"));
+        assert!(mapper_rs.contains("isbn: Set(self.isbn),"));
+        assert!(mapper_rs.contains("author_id: Set(self.author.into_id()),"));
+        assert!(mapper_rs.contains("published_at: Set(self.published_at),"));
 
         // Re-running the same update is a pure no-op.
         let plan_again = plan_resource_update(&src_dir, "Book", &new_fields).unwrap();

@@ -83,6 +83,8 @@ pub struct ProjectScaffoldSpec {
     pub db: DbKind,
     /// Default HTTP listening port in `src/main.rs`.
     pub port: u16,
+    /// Optional local path to a `veyrheim/crates` directory (for unreleased local testing).
+    pub veyrheim_path: Option<PathBuf>,
     /// Overwrite existing files if present.
     pub force: bool,
 }
@@ -149,6 +151,7 @@ pub fn resolve_new_project_interactive(
         resource: resolved_resource,
         db: resolved_db,
         port: resolved_port,
+        veyrheim_path: None,
         force,
     })
 }
@@ -187,7 +190,7 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
     let mut files = vec![
         GeneratedFile {
             relative_path: PathBuf::from("Cargo.toml"),
-            contents: render_cargo_toml(&pkg_name, spec.db),
+            contents: render_cargo_toml(&pkg_name, spec.db, spec.veyrheim_path.as_deref()),
         },
         GeneratedFile {
             relative_path: PathBuf::from(".env.example"),
@@ -295,8 +298,29 @@ pub fn create_project_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec<PathBuf
     write_generated_files(&spec.destination, &files, spec.force)
 }
 
-fn render_cargo_toml(pkg_name: &str, db: DbKind) -> String {
+fn render_cargo_toml(
+    pkg_name: &str,
+    db: DbKind,
+    veyrheim_path: Option<&std::path::Path>,
+) -> String {
     let driver = db.sea_orm_driver_feature();
+    let (veyrheim_dep, veyrheim_test_dep) = if let Some(crates_dir) = veyrheim_path {
+        let v_path = crates_dir.join("veyrheim");
+        let vt_path = crates_dir.join("veyrheim-test");
+        (
+            format!(
+                "veyrheim = {{ path = \"{}\", features = [\"openapi\", \"swagger-ui\", \"redoc\", \"scalar\", \"orm\", \"cache\"] }}",
+                v_path.display()
+            ),
+            format!("veyrheim-test = {{ path = \"{}\" }}", vt_path.display()),
+        )
+    } else {
+        (
+            "veyrheim = { version = \"0.4\", features = [\"openapi\", \"swagger-ui\", \"redoc\", \"scalar\", \"orm\", \"cache\"] }"
+                .to_owned(),
+            "veyrheim-test = \"0.4\"".to_owned(),
+        )
+    };
     format!(
         r#"[package]
 name = "{pkg_name}"
@@ -306,19 +330,21 @@ rust-version = "1.94"
 
 [dependencies]
 axum = "0.8"
+chrono = {{ version = "0.4", features = ["serde"] }}
 dotenvy = "0.15"
-garde = {{ version = "0.23", features = ["derive"] }}
+garde = {{ version = "0.23", features = ["derive", "email", "url", "rust_decimal"] }}
+rust_decimal = {{ version = "1", features = ["serde"] }}
 sea-orm = {{ version = "2.0", features = ["{driver}", "runtime-tokio-rustls", "macros", "with-chrono", "with-rust_decimal", "with-uuid"] }}
 serde = {{ version = "1", features = ["derive"] }}
 tokio = {{ version = "1", features = ["macros", "rt-multi-thread", "net"] }}
 tracing = "0.1"
 tracing-subscriber = {{ version = "0.3", features = ["env-filter"] }}
 uuid = {{ version = "1", features = ["serde", "v7"] }}
-veyrheim = {{ version = "0.3", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }}
+{veyrheim_dep}
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.3"
+{veyrheim_test_dep}
 "#
     )
 }
@@ -466,9 +492,9 @@ fn render_lib_rs(pkg_name: &str, starter: Option<&StarterResource>) -> String {
         .map(|res| format!("\npub mod {};\n", res.snake))
         .unwrap_or_default();
     let sea_orm_imports = if starter.is_some() {
-        "ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DbErr, Schema"
+        "ConnectionTrait, DatabaseConnection, DbErr, Schema"
     } else {
-        "ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DbErr"
+        "DatabaseConnection, DbErr"
     };
     let resource_use = starter
         .map(|res| format!("\nuse crate::{}::{};\n", res.snake, res.pascal))
@@ -480,20 +506,14 @@ fn render_lib_rs(pkg_name: &str, starter: Option<&StarterResource>) -> String {
     };
     let init_db_tail = match starter {
         Some(res) => format!(
-            r#"    let backend = db.get_database_backend();
-    if backend == DatabaseBackend::Sqlite {{
-        db.execute_unprepared("PRAGMA foreign_keys = ON;").await?;
-    }}
-    let schema = Schema::new(backend);
+            r"    let schema = Schema::new(db.get_database_backend());
     let mut stmt = schema.create_table_from_entity({}::entity::Entity);
     stmt.if_not_exists();
-    db.execute(&stmt).await?;"#,
+    db.execute(&stmt).await?;
+",
             res.snake
         ),
-        None => r#"    if db.get_database_backend() == DatabaseBackend::Sqlite {
-        db.execute_unprepared("PRAGMA foreign_keys = ON;").await?;
-    }"#
-        .to_owned(),
+        None => String::new(),
     };
     let resource_registration = starter
         .map(|res| format!("\n        .resource::<{}>()", res.pascal))
@@ -502,42 +522,14 @@ fn render_lib_rs(pkg_name: &str, starter: Option<&StarterResource>) -> String {
     format!(
         r#"//! `{pkg_name}` Veyrheim API application.
 {mod_section}
-use std::path::Path;
-
 use sea_orm::{{{sea_orm_imports}}};
 use veyrheim::openapi::OpenApiInfo;
 use veyrheim::{{App, BuildError, BuiltApp}};
 {resource_use}
 {init_db_doc}
 pub async fn init_db(database_url: &str) -> Result<DatabaseConnection, DbErr> {{
-    let trimmed = database_url.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains(":memory:") || lower.contains("mode=memory") {{
-        return Err(DbErr::Custom(
-            "in-memory SQLite (`:memory:`) is not supported; use a file-backed SQLite URL, PostgreSQL, or MySQL"
-                .to_owned(),
-        ));
-    }}
-
-    if let Some(rest) = trimmed.strip_prefix("sqlite:") {{
-        let path_part = rest.split_once('?').map_or(rest, |(p, _)| p);
-        let file_path = if let Some(abs) = path_part.strip_prefix("///") {{
-            format!("/{{abs}}")
-        }} else if let Some(rel) = path_part.strip_prefix("//") {{
-            rel.to_owned()
-        }} else {{
-            path_part.to_owned()
-        }};
-        if let Some(parent) = Path::new(&file_path).parent()
-            && !parent.as_os_str().is_empty()
-        {{
-            std::fs::create_dir_all(parent).map_err(|e| DbErr::Custom(e.to_string()))?;
-        }}
-    }}
-
-    let db = Database::connect(trimmed).await?;
-{init_db_tail}
-    Ok(db)
+    let db = veyrheim::orm::connect(database_url).await?;
+{init_db_tail}    Ok(db)
 }}
 
 /// Builds the complete Veyrheim [`BuiltApp`] router.
@@ -794,6 +786,7 @@ mod tests {
                 resource: None,
                 db,
                 port: 8080,
+                veyrheim_path: None,
                 force: false,
             };
             let empty_files = generate_project_files_for_spec(&empty_spec).unwrap();
@@ -825,8 +818,7 @@ mod tests {
                 .find(|f| f.relative_path == Path::new("src/lib.rs"))
                 .unwrap()
                 .contents;
-            assert!(empty_lib.contains("PRAGMA foreign_keys = ON;"));
-            assert!(empty_lib.contains("in-memory SQLite"));
+            assert!(empty_lib.contains("veyrheim::orm::connect(database_url)"));
             assert!(!empty_lib.contains("Schema"));
             assert!(!empty_lib.contains(".resource::<"));
 
@@ -880,6 +872,7 @@ mod tests {
                 resource: Some("Article".to_owned()),
                 db,
                 port: 8080,
+                veyrheim_path: None,
                 force: false,
             };
             let files = generate_project_files_for_spec(&spec).unwrap();
@@ -913,8 +906,7 @@ mod tests {
                 .find(|f| f.relative_path == Path::new("src/lib.rs"))
                 .unwrap()
                 .contents;
-            assert!(lib_rs.contains("PRAGMA foreign_keys = ON;"));
-            assert!(lib_rs.contains("in-memory SQLite"));
+            assert!(lib_rs.contains("veyrheim::orm::connect(database_url)"));
             assert!(lib_rs.contains("pub mod article;"));
             assert!(lib_rs.contains(".resource::<Article>()"));
 

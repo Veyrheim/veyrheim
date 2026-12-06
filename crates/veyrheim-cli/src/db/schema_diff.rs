@@ -351,7 +351,7 @@ fn map_column_type_to_sql(column_type: &str, backend: DbBackendKind) -> Option<S
         .filter(|(p, s)| is_ascii_digits(p) && is_ascii_digits(s))
     {
         return Some(match backend {
-            DbBackendKind::Sqlite => "TEXT".to_owned(),
+            DbBackendKind::Sqlite => "REAL".to_owned(),
             DbBackendKind::Postgres | DbBackendKind::Mysql => format!("DECIMAL({p}, {s})"),
         });
     }
@@ -376,7 +376,7 @@ fn map_column_type_to_sql(column_type: &str, backend: DbBackendKind) -> Option<S
     match normalized.as_str() {
         "String(StringLen::None)" | "String(StringLen::Max)" | "Text" => Some("TEXT".to_owned()),
         "Decimal(None)" => Some(match backend {
-            DbBackendKind::Sqlite => "TEXT".to_owned(),
+            DbBackendKind::Sqlite => "REAL".to_owned(),
             DbBackendKind::Postgres | DbBackendKind::Mysql => "DECIMAL".to_owned(),
         }),
         "JsonBinary" => Some(match backend {
@@ -440,7 +440,7 @@ fn map_rust_type_to_sql(ty: &Type, backend: DbBackendKind) -> String {
             DbBackendKind::Postgres | DbBackendKind::Mysql => "BOOLEAN",
         },
         "Decimal" => match backend {
-            DbBackendKind::Sqlite => "TEXT",
+            DbBackendKind::Sqlite => "REAL",
             DbBackendKind::Postgres | DbBackendKind::Mysql => "DECIMAL(19, 4)",
         },
         "DateTime<Utc>" | "DateTimeWithTimeZone" | "DateTimeUtc" => match backend {
@@ -1163,7 +1163,7 @@ mod tests {
                 vec![
                     r#""slug" TEXT NOT NULL UNIQUE"#,
                     r#""body" TEXT NOT NULL"#,
-                    r#""price" TEXT NOT NULL"#,
+                    r#""price" REAL NOT NULL"#,
                     r#""metadata" TEXT NOT NULL"#,
                     r#""settings" TEXT"#,
                     r#""publish_time" TEXT NOT NULL"#,
