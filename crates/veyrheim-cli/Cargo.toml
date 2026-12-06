@@ -2,7 +2,7 @@
 name = "veyrheim-cli"
 description = "Command-line console, project generator, makers, and SQL migration tool for Veyrheim."
 readme = "README.md"
-version = "0.5.0"
+version = "0.6.0"
 publish = false
 edition.workspace = true
 rust-version.workspace = true

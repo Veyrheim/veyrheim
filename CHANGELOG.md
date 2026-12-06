@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [cli-v0.6.0] - 2026-12-06
+
 ### CLI
 - Updated `veyrheim new` and `veyrheim make:test` templates to target `veyrheim 0.6` with `features = ["test-utils"]` in `[dev-dependencies]` (`use veyrheim::test::TestClient;`) and point `--veyrheim-path` at the single `veyrheim` crate.
 - Delegated `db` URL validation, parsing, and password redaction in `veyrheim-cli` to `veyrheim::orm::connect`.
