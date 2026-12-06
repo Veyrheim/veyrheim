@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [cli-v0.3.0] - 2026-12-06
+
 ### CLI
 - Derived `make:entity` field types from the project database backend (`DATABASE_URL`, `Cargo.toml` `sea-orm` driver features, or `--db <sqlite|postgres|mysql>`) and rejected unsupported types per backend.
 - Deduplicated field-wizard autocomplete to one lowercase alias per type and inferred smart defaults from `camelCase` and `snake_case` field names (`createdAt` to `datetime`, `isActive` to `boolean`, `price` to `decimal`, `description` to `text`, `metadata` to `jsonb` or `json`, and existing entity names to `relation`).

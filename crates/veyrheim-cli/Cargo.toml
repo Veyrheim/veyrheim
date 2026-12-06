@@ -1,7 +1,7 @@
 [package]
 name = "veyrheim-cli"
 description = "Command-line scaffolding and code generation tool for Veyrheim."
-version = "0.2.0"
+version = "0.3.0"
 publish = false
 edition.workspace = true
 rust-version.workspace = true
