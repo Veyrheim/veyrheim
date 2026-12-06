@@ -11,7 +11,7 @@ use veyrheim::{
     ProcessContext, Processor, SingleId,
 };
 use veyrheim_cli::{
-    Cli, DbKind, FieldSpec, MakeResourceOptions, OperationKind, ProjectScaffoldSpec,
+    Cli, DbKind, DocsUi, FieldSpec, MakeResourceOptions, OperationKind, ProjectScaffoldSpec,
     TsCodegenOptions, create_project_for_spec, create_resource, execute, generate_resource_files,
     generate_typescript_from_openapi,
 };
@@ -171,6 +171,7 @@ fn new_project_scaffolds_complete_project_tree() {
         resource: None,
         db: DbKind::Sqlite,
         port: 4000,
+        docs: DocsUi::DEFAULT.to_vec(),
         veyrheim_path: None,
         force: false,
     })
@@ -202,6 +203,7 @@ fn new_project_scaffolds_complete_project_tree() {
         resource: Some("Widget".to_owned()),
         db: DbKind::Sqlite,
         port: 4000,
+        docs: DocsUi::DEFAULT.to_vec(),
         veyrheim_path: None,
         force: false,
     })
@@ -534,6 +536,22 @@ async fn cli_execute_all_makers_in_temp_project() {
     .await
     .expect("make:resource");
     assert!(src_dir.join("product/mod.rs").exists());
+    assert!(tests_dir.join("product_http.rs").exists());
+    assert!(
+        fs::read_dir(&migrations_dir)
+            .expect("read migrations dir")
+            .filter_map(Result::ok)
+            .any(|e| e
+                .file_name()
+                .to_string_lossy()
+                .ends_with("_create_products.sql"))
+    );
+    assert!(
+        fs::read_dir(proj_dir.join("seeds"))
+            .expect("read seeds dir")
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().ends_with("_product.sql"))
+    );
 
     run_cli(&[
         "make:entity",
@@ -644,10 +662,10 @@ async fn cli_execute_all_makers_in_temp_project() {
     .expect("make:filter");
     assert!(src_dir.join("filters/in_stock_filter.rs").exists());
 
-    run_cli(&["make:test", "Product", "--dir", tests_str])
+    run_cli(&["make:test", "Order", "--dir", tests_str])
         .await
         .expect("make:test");
-    assert!(tests_dir.join("product_http.rs").exists());
+    assert!(tests_dir.join("order_http.rs").exists());
 
     run_cli(&["make:seeder", "Products", "--sql", "--dir", proj_str])
         .await
@@ -1287,7 +1305,9 @@ async fn cli_new_rejects_none_db_and_scaffolds_sqlite_postgres_mysql() {
     let default_out = run_cli(&["new", "default-api", "--dir", default_dir.to_str().unwrap()])
         .await
         .expect("default new project");
-    assert!(default_out.contains("veyrheim make:resource Product"));
+    assert!(!default_out.contains("veyrheim make:resource Product"));
+    assert!(default_out.contains("Build your API"));
+    assert!(default_out.contains("veyrheim make:resource"));
     assert!(default_out.contains("veyrheim serve"));
     assert!(!default_out.contains("docker compose up -d --wait"));
     assert!(!default_dir.join("src/item").exists());
@@ -1317,7 +1337,9 @@ async fn cli_new_rejects_none_db_and_scaffolds_sqlite_postgres_mysql() {
 
         assert!(!proj_dir.join("src/item").exists());
         assert!(proj_dir.join("migrations/.gitkeep").exists());
-        assert!(out.contains("veyrheim make:resource Product"));
+        assert!(!out.contains("veyrheim make:resource Product"));
+        assert!(out.contains("Build your API"));
+        assert!(out.contains("veyrheim make:resource"));
         assert!(out.contains("veyrheim serve"));
 
         let cargo = fs::read_to_string(proj_dir.join("Cargo.toml")).expect("Cargo.toml");
@@ -1826,6 +1848,181 @@ async fn cli_execute_db_flags_and_json_outputs() {
     ])
     .await
     .expect("second db:drop --if-exists --force");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn cli_new_docs_ui_selection_and_next_steps() {
+    let tmp = unique_temp_dir("new-docs-ui");
+
+    let default_dir = tmp.join("default-docs");
+    let default_out = run_cli(&[
+        "new",
+        "default-docs",
+        "--dir",
+        default_dir.to_str().unwrap(),
+    ])
+    .await
+    .expect("default new");
+    assert!(!default_out.contains("veyrheim make:resource Product"));
+    assert!(default_out.contains("Build your API"));
+    assert!(default_out.contains("veyrheim make:authenticator"));
+    assert!(default_out.contains("veyrheim make:voter"));
+    assert!(default_out.contains("veyrheim make:hook"));
+    assert!(default_out.contains("veyrheim list"));
+
+    let default_cargo = fs::read_to_string(default_dir.join("Cargo.toml")).expect("Cargo.toml");
+    assert!(default_cargo.contains(r#"features = ["openapi", "swagger-ui", "orm", "cache"]"#));
+    let default_lib = fs::read_to_string(default_dir.join("src/lib.rs")).expect("src/lib.rs");
+    assert!(default_lib.contains(r#".docs("/docs")"#));
+    assert!(!default_lib.contains(r#".scalar("/scalar")"#));
+    assert!(!default_lib.contains(r#".redoc("/redoc")"#));
+    let default_main = fs::read_to_string(default_dir.join("src/main.rs")).expect("src/main.rs");
+    assert!(default_main.contains("(docs: http://{addr}/docs)"));
+    let default_readme = fs::read_to_string(default_dir.join("README.md")).expect("README.md");
+    assert!(default_readme.contains("Swagger UI"));
+    assert!(!default_readme.contains("Scalar"));
+    assert!(!default_readme.contains("ReDoc"));
+    assert!(default_readme.contains("## Build Your API"));
+    assert!(!default_readme.contains("veyrheim make:resource Product"));
+
+    let custom_dir = tmp.join("custom-docs");
+    run_cli(&[
+        "new",
+        "custom-docs",
+        "--dir",
+        custom_dir.to_str().unwrap(),
+        "--docs",
+        "scalar,redoc",
+    ])
+    .await
+    .expect("custom docs new");
+    let custom_cargo = fs::read_to_string(custom_dir.join("Cargo.toml")).expect("Cargo.toml");
+    assert!(custom_cargo.contains(r#"features = ["openapi", "scalar", "redoc", "orm", "cache"]"#));
+    assert!(!custom_cargo.contains("swagger-ui"));
+    let custom_lib = fs::read_to_string(custom_dir.join("src/lib.rs")).expect("src/lib.rs");
+    assert!(custom_lib.contains(r#".docs("/docs")"#));
+    assert!(custom_lib.contains(r#".scalar("/scalar")"#));
+    assert!(custom_lib.contains(r#".redoc("/redoc")"#));
+    let custom_main = fs::read_to_string(custom_dir.join("src/main.rs")).expect("src/main.rs");
+    assert!(custom_main.contains("(docs: http://{addr}/scalar)"));
+    let custom_readme = fs::read_to_string(custom_dir.join("README.md")).expect("README.md");
+    assert!(!custom_readme.contains("Swagger UI"));
+    assert!(custom_readme.contains("Scalar"));
+    assert!(custom_readme.contains("ReDoc"));
+
+    let none_dir = tmp.join("none-docs");
+    run_cli(&[
+        "new",
+        "none-docs",
+        "--dir",
+        none_dir.to_str().unwrap(),
+        "--docs",
+        "none",
+    ])
+    .await
+    .expect("none docs new");
+    let none_cargo = fs::read_to_string(none_dir.join("Cargo.toml")).expect("Cargo.toml");
+    assert!(none_cargo.contains(r#"features = ["openapi", "orm", "cache"]"#));
+    let none_lib = fs::read_to_string(none_dir.join("src/lib.rs")).expect("src/lib.rs");
+    assert!(none_lib.contains(r#".docs("/docs")"#));
+    assert!(!none_lib.contains(r#".scalar("/scalar")"#));
+    assert!(!none_lib.contains(r#".redoc("/redoc")"#));
+    let none_main = fs::read_to_string(none_dir.join("src/main.rs")).expect("src/main.rs");
+    assert!(none_main.contains("(openapi: http://{addr}/docs.json)"));
+    let none_readme = fs::read_to_string(none_dir.join("README.md")).expect("README.md");
+    assert!(none_readme.contains("OpenAPI 3.1 JSON"));
+    assert!(!none_readme.contains("Swagger UI"));
+    assert!(!none_readme.contains("Scalar"));
+    assert!(!none_readme.contains("ReDoc"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn make_resource_auto_creates_companions_and_respects_opt_out_flags() {
+    let tmp = unique_temp_dir("resource-companions");
+    let proj_dir = tmp.join("store-api");
+    let proj_str = proj_dir.to_str().unwrap();
+    let src_dir = proj_dir.join("src");
+    let src_str = src_dir.to_str().unwrap();
+
+    run_cli(&["new", "store-api", "--dir", proj_str, "--db", "sqlite"])
+        .await
+        .expect("new project");
+
+    run_cli(&[
+        "make:resource",
+        "Product",
+        "--dir",
+        src_str,
+        "--fields",
+        "title:String,price:Decimal,in_stock:bool",
+    ])
+    .await
+    .expect("make:resource Product");
+
+    let mig_entry = fs::read_dir(proj_dir.join("migrations"))
+        .expect("read migrations")
+        .filter_map(Result::ok)
+        .find(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .ends_with("_create_products.sql")
+        })
+        .expect("expected generated migration for products");
+    let mig_sql = fs::read_to_string(mig_entry.path()).expect("read migration");
+    assert!(mig_sql.contains("CREATE TABLE \"products\""));
+    assert!(mig_sql.contains("\"title\" TEXT NOT NULL"));
+    assert!(mig_sql.contains("\"price\" REAL NOT NULL"));
+    assert!(mig_sql.contains("\"in_stock\" INTEGER NOT NULL"));
+
+    let seed_entry = fs::read_dir(proj_dir.join("seeds"))
+        .expect("read seeds")
+        .filter_map(Result::ok)
+        .find(|e| e.file_name().to_string_lossy().ends_with("_product.sql"))
+        .expect("expected generated seeder for product");
+    let seed_sql = fs::read_to_string(seed_entry.path()).expect("read seeder");
+    assert!(seed_sql.contains("INSERT INTO products (id, title, price, in_stock)"));
+    assert!(seed_sql.contains("'Sample title', 10.00, 1"));
+
+    let test_rs =
+        fs::read_to_string(proj_dir.join("tests/product_http.rs")).expect("read product_http.rs");
+    syn::parse_file(&test_rs).expect("product_http.rs must parse");
+    assert!(test_rs.contains("create_table_from_entity(store_api::product::entity::Entity)"));
+    assert!(test_rs.contains("\"title\": \"Sample title\""));
+    assert!(test_rs.contains("\"price\": \"10.00\""));
+    assert!(test_rs.contains("\"in_stock\": true"));
+
+    run_cli(&[
+        "make:resource",
+        "Tag",
+        "--dir",
+        src_str,
+        "--fields",
+        "label:String",
+        "--no-migration",
+        "--no-seeder",
+        "--no-test",
+    ])
+    .await
+    .expect("make:resource Tag with opt-out flags");
+
+    assert!(src_dir.join("tag/mod.rs").exists());
+    assert!(!proj_dir.join("tests/tag_http.rs").exists());
+    assert!(
+        !fs::read_dir(proj_dir.join("migrations"))
+            .expect("read migrations")
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().contains("create_tags"))
+    );
+    assert!(
+        !fs::read_dir(proj_dir.join("seeds"))
+            .expect("read seeds")
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().ends_with("_tag.sql"))
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }

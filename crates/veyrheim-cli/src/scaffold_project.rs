@@ -6,11 +6,133 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 
 use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
-use crate::prompt::Prompter;
+use crate::prompt::{Prompter, TextPrompt};
 use crate::scaffold_resource::{
     FieldSpec, GeneratedFile, MakeResourceOptions, OperationKind, generate_resource_files,
     write_generated_files,
 };
+
+/// OpenAPI documentation UI options for `veyrheim new`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DocsUi {
+    /// Interactive Swagger UI served at `/docs`.
+    Swagger,
+    /// Modern Scalar API reference served at `/scalar`.
+    Scalar,
+    /// Three-panel ReDoc reference served at `/redoc`.
+    Redoc,
+}
+
+impl DocsUi {
+    /// All supported documentation UIs in canonical order.
+    pub const ALL: [Self; 3] = [Self::Swagger, Self::Scalar, Self::Redoc];
+
+    /// Default documentation UI selection (Swagger UI only).
+    pub const DEFAULT: [Self; 1] = [Self::Swagger];
+
+    /// Parses a comma-separated list of documentation UIs (`swagger`, `scalar`, `redoc`, `all`,
+    /// or `none`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the input is empty, contains an unknown token, or mixes `none` with
+    /// UI tokens.
+    pub fn parse_csv(csv: &str) -> Result<Vec<Self>> {
+        let tokens: Vec<String> = csv
+            .split(',')
+            .map(|t| t.trim().to_ascii_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+        if tokens.is_empty() {
+            bail!(
+                "expected at least one documentation UI (`swagger`, `scalar`, `redoc`, `all`, or `none`)"
+            );
+        }
+        let mut has_none = false;
+        let mut selected = Vec::new();
+        for token in &tokens {
+            match token.as_str() {
+                "none" => has_none = true,
+                "all" => {
+                    for ui in Self::ALL {
+                        if !selected.contains(&ui) {
+                            selected.push(ui);
+                        }
+                    }
+                }
+                "swagger" | "swagger-ui" => {
+                    if !selected.contains(&Self::Swagger) {
+                        selected.push(Self::Swagger);
+                    }
+                }
+                "scalar" => {
+                    if !selected.contains(&Self::Scalar) {
+                        selected.push(Self::Scalar);
+                    }
+                }
+                "redoc" => {
+                    if !selected.contains(&Self::Redoc) {
+                        selected.push(Self::Redoc);
+                    }
+                }
+                other => bail!(
+                    "unknown documentation UI `{other}`; expected `swagger`, `scalar`, `redoc`, `all`, or `none`"
+                ),
+            }
+        }
+        if has_none && !selected.is_empty() {
+            bail!("cannot combine `none` with other documentation UIs");
+        }
+        if has_none {
+            return Ok(Vec::new());
+        }
+        let ordered: Vec<Self> = Self::ALL
+            .into_iter()
+            .filter(|ui| selected.contains(ui))
+            .collect();
+        Ok(ordered)
+    }
+
+    /// Returns the canonical lowercase CLI name of this documentation UI.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Swagger => "swagger",
+            Self::Scalar => "scalar",
+            Self::Redoc => "redoc",
+        }
+    }
+
+    /// Returns the `veyrheim` Cargo feature name enabling this documentation UI.
+    #[must_use]
+    pub const fn cargo_feature(self) -> &'static str {
+        match self {
+            Self::Swagger => "swagger-ui",
+            Self::Scalar => "scalar",
+            Self::Redoc => "redoc",
+        }
+    }
+
+    /// Returns the human-readable display name of this documentation UI.
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Swagger => "Swagger UI",
+            Self::Scalar => "Scalar",
+            Self::Redoc => "ReDoc",
+        }
+    }
+
+    /// Returns the HTTP route path where this documentation UI is mounted.
+    #[must_use]
+    pub const fn route_path(self) -> &'static str {
+        match self {
+            Self::Swagger => "/docs",
+            Self::Scalar => "/scalar",
+            Self::Redoc => "/redoc",
+        }
+    }
+}
 
 /// Database backend template for `veyrheim new`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -93,6 +215,8 @@ pub struct ProjectScaffoldSpec {
     pub db: DbKind,
     /// Default HTTP listening port in `src/main.rs`.
     pub port: u16,
+    /// OpenAPI documentation UIs to include (defaults to Swagger UI only).
+    pub docs: Vec<DocsUi>,
     /// Optional local path to a `veyrheim/crates` directory (for unreleased local testing).
     pub veyrheim_path: Option<PathBuf>,
     /// Overwrite existing files if present.
@@ -120,6 +244,7 @@ pub fn resolve_new_project_interactive(
     resource: Option<String>,
     db: Option<String>,
     port: Option<u16>,
+    docs: Option<String>,
     force: bool,
 ) -> Result<ProjectScaffoldSpec> {
     let resolved_name = match name {
@@ -146,13 +271,37 @@ pub fn resolve_new_project_interactive(
     };
 
     let resolved_port = match port {
+        Some(0) => bail!("invalid port `0` (expected 1..=65535)"),
         Some(p) => p,
         None if prompter.is_interactive() => {
-            let raw = prompter.text("Default HTTP port", Some("3000"))?;
-            raw.parse::<u16>()
+            let validator = |raw: &str| match raw.trim().parse::<u16>() {
+                Ok(p) if p > 0 => Ok(()),
+                _ => Err(format!("invalid port `{raw}` (expected 1..=65535)")),
+            };
+            let raw = prompter.text_with_options(
+                TextPrompt::new("Default HTTP port")
+                    .default("3000")
+                    .validator(&validator),
+            )?;
+            raw.trim()
+                .parse::<u16>()
                 .map_err(|_| anyhow::anyhow!("invalid port `{raw}` (expected 1..=65535)"))?
         }
         None => 3000,
+    };
+
+    let resolved_docs = match docs {
+        Some(raw) => DocsUi::parse_csv(&raw)?,
+        None if prompter.is_interactive() => {
+            let choices = ["swagger", "scalar", "redoc"];
+            let selected = prompter.multi_select("Documentation UIs", &choices, &[0])?;
+            DocsUi::ALL
+                .into_iter()
+                .enumerate()
+                .filter_map(|(idx, ui)| selected.contains(&idx).then_some(ui))
+                .collect()
+        }
+        None => DocsUi::DEFAULT.to_vec(),
     };
 
     Ok(ProjectScaffoldSpec {
@@ -161,6 +310,7 @@ pub fn resolve_new_project_interactive(
         resource: resolved_resource,
         db: resolved_db,
         port: resolved_port,
+        docs: resolved_docs,
         veyrheim_path: None,
         force,
     })
@@ -200,7 +350,12 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
     let mut files = vec![
         GeneratedFile {
             relative_path: PathBuf::from("Cargo.toml"),
-            contents: render_cargo_toml(&pkg_name, spec.db, spec.veyrheim_path.as_deref()),
+            contents: render_cargo_toml(
+                &pkg_name,
+                spec.db,
+                &spec.docs,
+                spec.veyrheim_path.as_deref(),
+            ),
         },
         GeneratedFile {
             relative_path: PathBuf::from(".env.example"),
@@ -216,15 +371,15 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
         },
         GeneratedFile {
             relative_path: PathBuf::from("README.md"),
-            contents: render_readme(&pkg_name, starter.as_ref(), spec.port, spec.db),
+            contents: render_readme(&pkg_name, starter.as_ref(), spec.port, spec.db, &spec.docs),
         },
         GeneratedFile {
             relative_path: PathBuf::from("src/lib.rs"),
-            contents: render_lib_rs(&pkg_name, starter.as_ref()),
+            contents: render_lib_rs(&pkg_name, starter.as_ref(), &spec.docs),
         },
         GeneratedFile {
             relative_path: PathBuf::from("src/main.rs"),
-            contents: render_main_rs(&crate_ident, spec.port),
+            contents: render_main_rs(&crate_ident, spec.port, &spec.docs),
         },
         GeneratedFile {
             relative_path: PathBuf::from("tests/api_test.rs"),
@@ -311,14 +466,25 @@ pub fn create_project_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec<PathBuf
 fn render_cargo_toml(
     pkg_name: &str,
     db: DbKind,
+    docs: &[DocsUi],
     veyrheim_path: Option<&std::path::Path>,
 ) -> String {
     let driver = db.sea_orm_driver_feature();
+    let mut features = vec!["\"openapi\"".to_owned()];
+    for ui in DocsUi::ALL {
+        if docs.contains(&ui) {
+            features.push(format!("\"{}\"", ui.cargo_feature()));
+        }
+    }
+    features.push("\"orm\"".to_owned());
+    features.push("\"cache\"".to_owned());
+    let features_list = features.join(", ");
+
     let (veyrheim_dep, veyrheim_test_dep) = if let Some(crates_dir) = veyrheim_path {
         let v_path = crates_dir.join("veyrheim");
         (
             format!(
-                "veyrheim = {{ path = \"{}\", features = [\"openapi\", \"swagger-ui\", \"redoc\", \"scalar\", \"orm\", \"cache\"] }}",
+                "veyrheim = {{ path = \"{}\", features = [{features_list}] }}",
                 v_path.display()
             ),
             format!(
@@ -328,8 +494,7 @@ fn render_cargo_toml(
         )
     } else {
         (
-            "veyrheim = { version = \"0.6\", features = [\"openapi\", \"swagger-ui\", \"redoc\", \"scalar\", \"orm\", \"cache\"] }"
-                .to_owned(),
+            format!("veyrheim = {{ version = \"0.6\", features = [{features_list}] }}"),
             "veyrheim = { version = \"0.6\", features = [\"test-utils\"] }".to_owned(),
         )
     };
@@ -444,6 +609,7 @@ fn render_readme(
     starter: Option<&StarterResource>,
     port: u16,
     db: DbKind,
+    docs: &[DocsUi],
 ) -> String {
     let db_commands = match db {
         DbKind::Sqlite => "veyrheim migrations:migrate",
@@ -456,12 +622,34 @@ fn render_readme(
         db.as_str()
     );
 
+    let mut endpoints = format!(
+        "- Hydra Entrypoint: `http://127.0.0.1:{port}/`\n\
+         - Hydra API Documentation: `http://127.0.0.1:{port}/docs.jsonld`\n\
+         - OpenAPI 3.1 JSON: `http://127.0.0.1:{port}/docs.json`"
+    );
+    for ui in DocsUi::ALL {
+        if docs.contains(&ui) {
+            let _ = write!(
+                endpoints,
+                "\n- {}: `http://127.0.0.1:{port}{}`",
+                ui.display_name(),
+                ui.route_path()
+            );
+        }
+    }
+
     let resource_section = match starter {
         Some(res) => format!(
             "## Starter Resource\n\nInspect `{}` in `src/` and run `cargo test` to exercise the full JSON-LD\npipeline via `veyrheim::test::TestClient`.\n",
             res.pascal
         ),
-        None => "## Adding Your First Resource\n\nGenerate your first resource slice and run `cargo test`:\n\n```bash\nveyrheim make:resource Product\ncargo test\n```\n".to_owned(),
+        None => "## Build Your API\n\n\
+            - `veyrheim make:resource` — scaffold a new API resource slice\n\
+            - `veyrheim make:authenticator` — add JWT, API key, or bearer authentication\n\
+            - `veyrheim make:voter` — add fine-grained authorization rules\n\
+            - `veyrheim make:hook` — add request lifecycle hooks\n\
+            - `veyrheim list` — browse all CLI generators and database commands\n"
+            .to_owned(),
     };
 
     format!(
@@ -488,18 +676,13 @@ Useful CLI commands:
 
 Endpoints:
 
-- Hydra Entrypoint: `http://127.0.0.1:{port}/`
-- Hydra API Documentation: `http://127.0.0.1:{port}/docs.jsonld`
-- OpenAPI 3.1 JSON: `http://127.0.0.1:{port}/docs.json`
-- Swagger UI: `http://127.0.0.1:{port}/docs`
-- ReDoc: `http://127.0.0.1:{port}/redoc`
-- Scalar: `http://127.0.0.1:{port}/scalar`
+{endpoints}
 
 {resource_section}"
     )
 }
 
-fn render_lib_rs(pkg_name: &str, starter: Option<&StarterResource>) -> String {
+fn render_lib_rs(pkg_name: &str, starter: Option<&StarterResource>, docs: &[DocsUi]) -> String {
     let mod_section = starter
         .map(|res| format!("\npub mod {};\n", res.snake))
         .unwrap_or_default();
@@ -531,6 +714,14 @@ fn render_lib_rs(pkg_name: &str, starter: Option<&StarterResource>) -> String {
         .map(|res| format!("\n        .resource::<{}>()", res.pascal))
         .unwrap_or_default();
 
+    let mut extra_docs_routes = String::new();
+    if docs.contains(&DocsUi::Redoc) {
+        extra_docs_routes.push_str("\n        .redoc(\"/redoc\")");
+    }
+    if docs.contains(&DocsUi::Scalar) {
+        extra_docs_routes.push_str("\n        .scalar(\"/scalar\")");
+    }
+
     format!(
         r#"//! `{pkg_name}` Veyrheim API application.
 {mod_section}
@@ -548,9 +739,7 @@ pub async fn init_db(database_url: &str) -> Result<DatabaseConnection, DbErr> {{
 pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, BuildError> {{
     App::new()
         .openapi_info(OpenApiInfo::new("{pkg_name}", "0.1.0"))
-        .docs("/docs")
-        .redoc("/redoc")
-        .scalar("/scalar")
+        .docs("/docs"){extra_docs_routes}
         .state(db){resource_registration}
         .build()
 }}
@@ -558,7 +747,12 @@ pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, BuildError> {{
     )
 }
 
-fn render_main_rs(crate_ident: &str, port: u16) -> String {
+fn render_main_rs(crate_ident: &str, port: u16, docs: &[DocsUi]) -> String {
+    let docs_hint = if let Some(first_ui) = docs.first() {
+        format!("(docs: http://{{addr}}{})", first_ui.route_path())
+    } else {
+        "(openapi: http://{addr}/docs.json)".to_owned()
+    };
     format!(
         r#"//! Binary entry point for `{crate_ident}`.
 
@@ -586,7 +780,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {{
     }}
 
     let listener = TcpListener::bind(&addr).await?;
-    tracing::info!("Listening on http://{{addr}} (docs: http://{{addr}}/docs)");
+    tracing::info!("Listening on http://{{addr}} {docs_hint}");
     axum::serve(listener, app.into_router()).await?;
     Ok(())
 }}
@@ -798,6 +992,7 @@ mod tests {
                 resource: None,
                 db,
                 port: 8080,
+                docs: DocsUi::DEFAULT.to_vec(),
                 veyrheim_path: None,
                 force: false,
             };
@@ -849,7 +1044,12 @@ mod tests {
                 .find(|f| f.relative_path == Path::new("README.md"))
                 .unwrap()
                 .contents;
-            assert!(empty_readme.contains("veyrheim make:resource Product"));
+            assert!(empty_readme.contains("## Build Your API"));
+            assert!(empty_readme.contains("veyrheim make:resource"));
+            assert!(!empty_readme.contains("veyrheim make:resource Product"));
+            assert!(empty_readme.contains("Swagger UI"));
+            assert!(!empty_readme.contains("Scalar"));
+            assert!(!empty_readme.contains("ReDoc"));
             if db == DbKind::Sqlite {
                 assert!(!empty_readme.contains("docker compose up -d --wait"));
             } else {
@@ -884,6 +1084,7 @@ mod tests {
                 resource: Some("Article".to_owned()),
                 db,
                 port: 8080,
+                docs: DocsUi::DEFAULT.to_vec(),
                 veyrheim_path: None,
                 force: false,
             };
@@ -965,21 +1166,80 @@ mod tests {
     }
 
     #[test]
+    fn docs_ui_parsing_and_metadata() {
+        assert_eq!(DocsUi::parse_csv("swagger").unwrap(), vec![DocsUi::Swagger]);
+        assert_eq!(
+            DocsUi::parse_csv("swagger-ui").unwrap(),
+            vec![DocsUi::Swagger]
+        );
+        assert_eq!(
+            DocsUi::parse_csv("redoc, scalar, redoc").unwrap(),
+            vec![DocsUi::Scalar, DocsUi::Redoc]
+        );
+        assert_eq!(DocsUi::parse_csv("ALL").unwrap(), DocsUi::ALL.to_vec());
+        assert_eq!(DocsUi::parse_csv("none").unwrap(), Vec::<DocsUi>::new());
+
+        assert!(DocsUi::parse_csv("").is_err());
+        assert!(DocsUi::parse_csv(" , ").is_err());
+        assert!(DocsUi::parse_csv("rapidoc").is_err());
+        assert!(DocsUi::parse_csv("none,swagger").is_err());
+
+        assert_eq!(DocsUi::Swagger.as_str(), "swagger");
+        assert_eq!(DocsUi::Scalar.as_str(), "scalar");
+        assert_eq!(DocsUi::Redoc.as_str(), "redoc");
+        assert_eq!(DocsUi::Swagger.cargo_feature(), "swagger-ui");
+        assert_eq!(DocsUi::Scalar.cargo_feature(), "scalar");
+        assert_eq!(DocsUi::Redoc.cargo_feature(), "redoc");
+        assert_eq!(DocsUi::Swagger.display_name(), "Swagger UI");
+        assert_eq!(DocsUi::Scalar.display_name(), "Scalar");
+        assert_eq!(DocsUi::Redoc.display_name(), "ReDoc");
+        assert_eq!(DocsUi::Swagger.route_path(), "/docs");
+        assert_eq!(DocsUi::Scalar.route_path(), "/scalar");
+        assert_eq!(DocsUi::Redoc.route_path(), "/redoc");
+    }
+
+    #[test]
     fn interactive_new_project_prompter() {
-        let input = Cursor::new("shop-api\n2\n4000\n");
+        let input = Cursor::new("shop-api\n2\n0\n4000\nscalar,redoc\n");
         let mut output = Vec::new();
         let mut prompter = IoPrompter::new(input, &mut output, true);
 
-        let spec =
-            resolve_new_project_interactive(&mut prompter, None, None, None, None, None, false)
-                .unwrap();
+        let spec = resolve_new_project_interactive(
+            &mut prompter,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
 
         assert_eq!(spec.name, "shop-api");
         assert!(spec.resource.is_none());
         assert_eq!(spec.db, DbKind::Postgres);
         assert_eq!(spec.port, 4000);
+        assert_eq!(spec.docs, vec![DocsUi::Scalar, DocsUi::Redoc]);
 
         let rendered_prompts = String::from_utf8(output).unwrap();
         assert!(!rendered_prompts.contains("Starter resource"));
+        assert!(rendered_prompts.contains("invalid port `0`"));
+        assert!(rendered_prompts.contains("Documentation UIs"));
+
+        let mut non_int = crate::prompt::NonInteractivePrompter;
+        assert!(
+            resolve_new_project_interactive(
+                &mut non_int,
+                Some("shop-api".to_owned()),
+                None,
+                None,
+                None,
+                Some(0),
+                None,
+                false,
+            )
+            .is_err()
+        );
     }
 }

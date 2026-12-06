@@ -275,6 +275,13 @@ pub fn complete_db_kinds(current: &OsStr) -> Vec<CompletionCandidate> {
     complete_static(current, &["sqlite", "postgres", "mysql"])
 }
 
+/// Dynamic value completer for OpenAPI documentation UIs (`swagger`, `scalar`, `redoc`, `all`,
+/// `none`).
+#[must_use]
+pub fn complete_docs_uis(current: &OsStr) -> Vec<CompletionCandidate> {
+    complete_static(current, &["swagger", "scalar", "redoc", "all", "none"])
+}
+
 /// Dynamic value completer for state provider kinds (`item`, `collection`, `subresource`).
 #[must_use]
 pub fn complete_provider_kinds(current: &OsStr) -> Vec<CompletionCandidate> {
@@ -457,6 +464,18 @@ mod tests {
             .map(|c| c.get_value().to_string_lossy().into_owned())
             .collect();
         assert_eq!(dbs, vec!["postgres"]);
+
+        let docs_all: Vec<String> = complete_docs_uis(OsStr::new(""))
+            .into_iter()
+            .map(|c| c.get_value().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(docs_all, vec!["swagger", "scalar", "redoc", "all", "none"]);
+
+        let docs_s: Vec<String> = complete_docs_uis(OsStr::new("s"))
+            .into_iter()
+            .map(|c| c.get_value().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(docs_s, vec!["swagger", "scalar"]);
 
         let providers: Vec<String> = complete_provider_kinds(OsStr::new(""))
             .into_iter()

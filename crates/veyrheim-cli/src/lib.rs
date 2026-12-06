@@ -51,11 +51,11 @@ pub use project_index::{IndexedEntity, IndexedField, IndexedResource, ProjectInd
 pub use prompt::{InquirePrompter, PromptCancelled, SelectItem, TextPrompt};
 pub use resolver::{CommandGroup, CommandSpec, ResolveOutcome, resolve_command_name, rewrite_argv};
 pub use scaffold_project::{
-    DbKind, ProjectScaffoldSpec, create_project_for_spec, generate_project_files_for_spec,
+    DbKind, DocsUi, ProjectScaffoldSpec, create_project_for_spec, generate_project_files_for_spec,
 };
 pub use scaffold_resource::{
-    FieldSpec, GeneratedFile, MakeResourceOptions, OperationKind, create_resource,
-    generate_resource_files,
+    FieldSpec, GeneratedFile, MakeResourceOptions, OperationKind, ResourceCompanions,
+    create_resource, generate_resource_files,
 };
 pub use theme::{ColorMode, Theme};
 pub use ts_codegen::{TsCodegenOptions, generate_typescript_from_openapi};

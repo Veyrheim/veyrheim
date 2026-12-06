@@ -23,10 +23,10 @@ use crate::theme::{ColorMode, Theme};
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServeOptions {
-    /// Interface address to bind (defaults to `"127.0.0.1"`).
-    pub host: String,
-    /// TCP port to bind (defaults to `3000`).
-    pub port: u16,
+    /// Optional interface address override (overrides `BIND_ADDR`; defaults to `"127.0.0.1"`).
+    pub host: Option<String>,
+    /// Optional TCP port override (overrides `BIND_ADDR`; defaults to `3000`).
+    pub port: Option<u16>,
     /// Watch source files and rebuild/restart on changes (defaults to `true`).
     pub watch: bool,
     /// Open the interactive documentation URL in the default browser once ready.
@@ -48,8 +48,8 @@ pub struct ServeOptions {
 impl Default for ServeOptions {
     fn default() -> Self {
         Self {
-            host: "127.0.0.1".to_owned(),
-            port: 3000,
+            host: None,
+            port: None,
             watch: true,
             open: false,
             open_path: "/docs".to_owned(),
@@ -269,6 +269,67 @@ pub fn format_serve_banner_styled(
     out
 }
 
+/// Parses a `host:port` bind address string into `(host, port)`.
+///
+/// Supports IPv4 (`127.0.0.1:4000`), hostnames (`localhost:4000`), and bracketed IPv6
+/// (`[::1]:4000`).
+#[must_use]
+pub fn parse_bind_addr(raw: &str) -> Option<(String, u16)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let (host, after_bracket) = rest.split_once(']')?;
+        let port_str = after_bracket.strip_prefix(':')?;
+        let port = port_str.parse::<u16>().ok()?;
+        if host.is_empty() {
+            return None;
+        }
+        return Some((host.to_owned(), port));
+    }
+    let (host, port_str) = trimmed.rsplit_once(':')?;
+    if host.is_empty() || host.contains(':') {
+        return None;
+    }
+    let port = port_str.parse::<u16>().ok()?;
+    Some((host.to_owned(), port))
+}
+
+fn format_bind_addr(host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    if trimmed.contains(':') && !(trimmed.starts_with('[') && trimmed.ends_with(']')) {
+        format!("[{trimmed}]:{port}")
+    } else {
+        format!("{trimmed}:{port}")
+    }
+}
+
+/// Resolves the effective `host:port` bind address using precedence:
+/// explicit CLI override > `project.env_var("BIND_ADDR")` > `(default_host, 3000)`.
+#[must_use]
+pub fn resolve_bind_addr(
+    project: &ProjectContext,
+    host_override: Option<&str>,
+    port_override: Option<u16>,
+    default_host: &str,
+) -> String {
+    let env_parsed = project
+        .env_var("BIND_ADDR")
+        .as_deref()
+        .and_then(parse_bind_addr);
+    let host = host_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| env_parsed.as_ref().map(|(h, _)| h.clone()))
+        .unwrap_or_else(|| default_host.to_owned());
+    let port = port_override
+        .or_else(|| env_parsed.map(|(_, p)| p))
+        .unwrap_or(3000);
+    format_bind_addr(&host, port)
+}
+
 /// Builds and runs the Veyrheim application in development mode with styled console output.
 ///
 /// # Errors
@@ -279,7 +340,7 @@ pub async fn run_serve_styled(
     opts: &ServeOptions,
     theme: Theme,
 ) -> Result<String> {
-    let addr = format!("{}:{}", opts.host, opts.port);
+    let addr = resolve_bind_addr(project, opts.host.as_deref(), opts.port, "127.0.0.1");
     let banner = format_serve_banner_styled(project, &addr, opts.watch, opts.release, theme);
     eprint!("{banner}");
 
@@ -295,7 +356,14 @@ pub async fn run_serve_styled(
     .await?;
 
     let binary_path = resolve_binary_path(project, opts.bin.as_deref(), None, opts.release)?;
-    let mut child = spawn_server_binary(project, &binary_path, Some(&addr), "info")?;
+    let explicit_bind =
+        opts.host.is_some() || opts.port.is_some() || project.env_var("BIND_ADDR").is_some();
+    let mut child = spawn_server_binary(
+        project,
+        &binary_path,
+        explicit_bind.then_some(addr.as_str()),
+        "info",
+    )?;
 
     if opts.open {
         let open_addr = addr.clone();
@@ -354,6 +422,7 @@ async fn run_serve_watch_loop(
     watch_project_paths(&mut watcher, project, &opts.watch_paths)?;
 
     let debounce = Duration::from_millis(opts.debounce_ms.max(50));
+    let mut current_addr = addr.to_owned();
     loop {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {
@@ -382,9 +451,35 @@ async fn run_serve_watch_loop(
                 .await
                 {
                     Ok(()) => {
+                        let active_project = ProjectContext::discover(
+                            Some(&project.root),
+                            opts.package.as_deref(),
+                        )
+                        .unwrap_or_else(|_| project.clone());
+                        let next_addr = resolve_bind_addr(
+                            &active_project,
+                            opts.host.as_deref(),
+                            opts.port,
+                            "127.0.0.1",
+                        );
+                        if next_addr != current_addr {
+                            eprint!(
+                                "{}",
+                                console.render_note(&format!("Updated bind address: http://{next_addr}"))
+                            );
+                            current_addr = next_addr;
+                        }
                         eprint!("{}", console.render_success("Rebuild succeeded — restarting server..."));
                         terminate_child(child).await;
-                        *child = spawn_server_binary(project, binary_path, Some(addr), "info")?;
+                        let explicit_bind = opts.host.is_some()
+                            || opts.port.is_some()
+                            || active_project.env_var("BIND_ADDR").is_some();
+                        *child = spawn_server_binary(
+                            &active_project,
+                            binary_path,
+                            explicit_bind.then_some(current_addr.as_str()),
+                            "info",
+                        )?;
                     }
                     Err(err) => {
                         eprint!("{}", console.render_error(&format!(
@@ -566,11 +661,15 @@ pub async fn run_start(project: &ProjectContext, opts: &StartOptions) -> Result<
         }
     }
 
-    let bind_addr = match (opts.host.as_deref(), opts.port) {
-        (Some(host), Some(port)) => Some(format!("{host}:{port}")),
-        (Some(host), None) => Some(format!("{host}:3000")),
-        (None, Some(port)) => Some(format!("0.0.0.0:{port}")),
-        (None, None) => None,
+    let bind_addr = if opts.host.is_some() || opts.port.is_some() {
+        Some(resolve_bind_addr(
+            project,
+            opts.host.as_deref(),
+            opts.port,
+            "0.0.0.0",
+        ))
+    } else {
+        None
     };
 
     let mut child = spawn_server_binary(project, &binary_path, bind_addr.as_deref(), "info")?;
@@ -906,8 +1005,8 @@ mod tests {
         assert!(!colored.contains("Env:"));
 
         let serve_defaults = ServeOptions::default();
-        assert_eq!(serve_defaults.host, "127.0.0.1");
-        assert_eq!(serve_defaults.port, 3000);
+        assert_eq!(serve_defaults.host, None);
+        assert_eq!(serve_defaults.port, None);
         assert!(serve_defaults.watch);
         assert!(!serve_defaults.release);
 
@@ -918,5 +1017,63 @@ mod tests {
         let start_defaults = StartOptions::default();
         assert!(!start_defaults.debug);
         assert!(!start_defaults.build_if_missing);
+    }
+
+    #[test]
+    fn parse_and_resolve_bind_addr_respects_env_overrides_ipv6_and_fallback() {
+        assert_eq!(
+            parse_bind_addr("127.0.0.1:4000"),
+            Some(("127.0.0.1".to_owned(), 4000))
+        );
+        assert_eq!(
+            parse_bind_addr("localhost:8080"),
+            Some(("localhost".to_owned(), 8080))
+        );
+        assert_eq!(
+            parse_bind_addr("[::1]:4000"),
+            Some(("::1".to_owned(), 4000))
+        );
+        assert_eq!(parse_bind_addr(""), None);
+        assert_eq!(parse_bind_addr(":4000"), None);
+        assert_eq!(parse_bind_addr("127.0.0.1"), None);
+        assert_eq!(parse_bind_addr("::1:4000"), None);
+
+        let mut project = sample_project(None);
+        assert_eq!(
+            resolve_bind_addr(&project, None, None, "127.0.0.1"),
+            "127.0.0.1:3000"
+        );
+
+        project
+            .env_vars
+            .insert("BIND_ADDR".to_owned(), "127.0.0.1:4567".to_owned());
+        assert_eq!(
+            resolve_bind_addr(&project, None, None, "127.0.0.1"),
+            "127.0.0.1:4567"
+        );
+        assert_eq!(
+            resolve_bind_addr(&project, Some("0.0.0.0"), None, "127.0.0.1"),
+            "0.0.0.0:4567"
+        );
+        assert_eq!(
+            resolve_bind_addr(&project, None, Some(8080), "127.0.0.1"),
+            "127.0.0.1:8080"
+        );
+        assert_eq!(
+            resolve_bind_addr(&project, Some("::1"), None, "127.0.0.1"),
+            "[::1]:4567"
+        );
+
+        project
+            .env_vars
+            .insert("BIND_ADDR".to_owned(), "[::1]:9000".to_owned());
+        assert_eq!(
+            resolve_bind_addr(&project, None, None, "127.0.0.1"),
+            "[::1]:9000"
+        );
+        assert_eq!(
+            resolve_bind_addr(&project, None, Some(9090), "127.0.0.1"),
+            "[::1]:9090"
+        );
     }
 }

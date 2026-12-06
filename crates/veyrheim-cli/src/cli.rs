@@ -11,7 +11,7 @@ use clap_complete::engine::ArgValueCompleter;
 use serde_json::Value;
 
 use crate::completions::{
-    CompletionShell, complete_auth_kinds, complete_db_kinds, complete_dto_kinds,
+    CompletionShell, complete_auth_kinds, complete_db_kinds, complete_docs_uis, complete_dto_kinds,
     complete_entity_names, complete_http_methods, complete_output_formats,
     complete_processor_kinds, complete_provider_kinds, complete_resource_names,
     complete_route_paths, complete_shells, generate_completions, generate_dynamic_registration,
@@ -57,7 +57,10 @@ use crate::project::ProjectContext;
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, SelectItem, TerminalPrompter};
 use crate::scaffold_project::{DbKind, create_project_for_spec, resolve_new_project_interactive};
-use crate::scaffold_resource::{ResourceResolution, plan_new_resource, resolve_resource_wizard};
+use crate::scaffold_resource::{
+    ResourceCompanions, ResourceResolution, plan_new_resource_with_companions,
+    resolve_resource_wizard,
+};
 use crate::theme::{ColorMode, Theme};
 use crate::ts_codegen::{TsCodegenOptions, generate_typescript_from_openapi};
 use crate::wiring::WireItem;
@@ -268,12 +271,12 @@ pub enum GeneralCommand {
 /// Arguments for `veyrheim serve`.
 #[derive(Debug, Args)]
 pub struct ServeArgs {
-    /// Interface address to bind.
-    #[arg(long, default_value = "127.0.0.1")]
-    pub host: String,
-    /// TCP port to bind.
-    #[arg(long, default_value_t = 3000)]
-    pub port: u16,
+    /// Interface address override (overrides `BIND_ADDR`; defaults to `127.0.0.1`).
+    #[arg(long)]
+    pub host: Option<String>,
+    /// TCP port override (overrides `BIND_ADDR`; defaults to `3000`).
+    #[arg(long)]
+    pub port: Option<u16>,
     /// Disable filesystem watching and hot reload.
     #[arg(long)]
     pub no_watch: bool,
@@ -383,6 +386,9 @@ pub enum LifecycleCommand {
         /// Default HTTP listening port in `src/main.rs`.
         #[arg(long)]
         port: Option<u16>,
+        /// Comma-separated OpenAPI documentation UIs (`swagger`, `scalar`, `redoc`, `all`, or `none`).
+        #[arg(long, add = ArgValueCompleter::new(complete_docs_uis))]
+        docs: Option<String>,
         /// Optional local path to a `veyrheim/crates` checkout (for workspace/unreleased testing).
         #[arg(long)]
         veyrheim_path: Option<PathBuf>,
@@ -559,6 +565,7 @@ pub enum InspectCommand {
 }
 
 /// Arguments for `veyrheim make:resource`.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Args)]
 pub struct MakeResourceArgs {
     /// Resource struct name in `PascalCase` (e.g. `Article`).
@@ -585,6 +592,15 @@ pub struct MakeResourceArgs {
     /// Skip automatic `src/lib.rs` wiring.
     #[arg(long)]
     pub no_wire: bool,
+    /// Skip generating a SQL migration alongside the new resource.
+    #[arg(long)]
+    pub no_migration: bool,
+    /// Skip generating a SQL seeder alongside the new resource.
+    #[arg(long)]
+    pub no_seeder: bool,
+    /// Skip generating an HTTP integration test alongside the new resource.
+    #[arg(long)]
+    pub no_test: bool,
 }
 
 /// Arguments for `veyrheim make:entity`.
@@ -1403,6 +1419,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
             resource,
             db,
             port,
+            docs,
             veyrheim_path,
             force,
         } => {
@@ -1414,6 +1431,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
                 resource,
                 db,
                 port,
+                docs,
                 force,
             )?;
             spec.veyrheim_path = veyrheim_path;
@@ -1441,14 +1459,6 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
                     ctx.theme.command("docker compose up -d --wait")
                 );
             }
-            if spec.resource.is_none() {
-                let _ = writeln!(
-                    out,
-                    "  {} {}",
-                    ctx.theme.accent("▸"),
-                    ctx.theme.command("veyrheim make:resource Product")
-                );
-            }
             let _ = writeln!(
                 out,
                 "  {} {}",
@@ -1461,6 +1471,35 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
                 ctx.theme.accent("▸"),
                 ctx.theme.command("veyrheim serve")
             );
+            out.push('\n');
+            out.push_str(&console.render_section("Build your API"));
+            for (cmd, desc) in [
+                (
+                    "veyrheim make:resource",
+                    "scaffold a new API resource slice",
+                ),
+                (
+                    "veyrheim make:authenticator",
+                    "add JWT, API key, or bearer authentication",
+                ),
+                (
+                    "veyrheim make:voter",
+                    "add fine-grained authorization rules",
+                ),
+                ("veyrheim make:hook", "add request lifecycle hooks"),
+                (
+                    "veyrheim list",
+                    "browse all CLI generators and database commands",
+                ),
+            ] {
+                let _ = writeln!(
+                    out,
+                    "  {} {} {}",
+                    ctx.theme.accent("▸"),
+                    ctx.theme.command(cmd),
+                    ctx.theme.muted(&format!("— {desc}"))
+                );
+            }
             Ok(out)
         }
         LifecycleCommand::Serve(args) => {
@@ -1701,8 +1740,16 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 security,
                 force,
                 no_wire,
+                no_migration,
+                no_seeder,
+                no_test,
             } = *args;
             let (project, index) = discover_index_for_dir(&dir);
+            let requested_companions = ResourceCompanions {
+                migration: !no_migration,
+                seeder: !no_seeder,
+                test: !no_test,
+            };
             let resolution = resolve_resource_wizard(
                 &mut prompter,
                 &index,
@@ -1713,14 +1760,42 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                 operations,
                 fields,
                 security,
+                requested_companions,
                 force,
             )?;
 
-            let (pascal, plan, target_dir, allow_overwrite) = match resolution {
-                ResourceResolution::Create { opts, security } => {
+            let (pascal, plan, target_dir, allow_overwrite, is_update) = match resolution {
+                ResourceResolution::Create {
+                    opts,
+                    security,
+                    companions,
+                } => {
                     let pascal = to_pascal_case(&opts.name);
-                    let plan = plan_new_resource(&opts, security.as_deref(), no_wire)?;
-                    (pascal, plan, opts.dir, opts.force)
+                    let project_root = if let Some(p) = project.as_ref()
+                        && (opts.dir.is_relative() || opts.dir.starts_with(&p.root))
+                    {
+                        p.root.clone()
+                    } else {
+                        opts.dir
+                            .parent()
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+                    };
+                    let crate_name = project
+                        .as_ref()
+                        .and_then(|p| p.package_name.as_deref())
+                        .unwrap_or("my_api");
+                    let db_backend = index.db_backend.unwrap_or(DbBackendKind::Sqlite);
+                    let plan = plan_new_resource_with_companions(
+                        &opts,
+                        security.as_deref(),
+                        no_wire,
+                        companions,
+                        &project_root,
+                        crate_name,
+                        db_backend,
+                    )?;
+                    (pascal, plan, opts.dir, opts.force, false)
                 }
                 ResourceResolution::Update {
                     name,
@@ -1733,13 +1808,13 @@ async fn dispatch_make(cmd: MakeCommand, ctx: ExecContext) -> Result<String> {
                         return Ok(console
                             .render_note("No new fields to add; files are already up to date."));
                     }
-                    (pascal, plan, dir, false)
+                    (pascal, plan, dir, false, true)
                 }
             };
             let outcome =
                 plan.confirm_and_apply(&mut prompter, &console, allow_overwrite, ctx.yes)?;
             let mut out = outcome.summary;
-            if outcome.applied && ctx.interactive {
+            if outcome.applied && is_update && ctx.interactive {
                 let follow_up = run_resource_follow_up(
                     &mut prompter,
                     &console,

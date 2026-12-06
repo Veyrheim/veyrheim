@@ -5,10 +5,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
 
+use crate::db::DbBackendKind;
 use crate::naming::{is_valid_rust_ident, pluralize, to_pascal_case, to_snake_case};
 use crate::project_index::ProjectIndex;
 use crate::prompt::{Prompter, SelectItem, TextPrompt};
-use crate::scaffold_resource::GeneratedFile;
+use crate::scaffold_resource::{FieldSpec, GeneratedFile};
 
 /// Format of seeder to generate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -51,6 +52,10 @@ pub struct MakeSeederOptions {
     pub project_dir: PathBuf,
     /// Optional explicit timestamp prefix for SQL seed filenames (defaults to Unix epoch seconds).
     pub timestamp: Option<String>,
+    /// Optional non-identifier resource fields used to generate column-accurate SQL inserts.
+    pub fields: Vec<FieldSpec>,
+    /// Optional database backend dialect for SQL literal formatting (defaults to SQLite).
+    pub db_backend: Option<DbBackendKind>,
     /// Overwrite existing files if present.
     pub force: bool,
 }
@@ -129,8 +134,94 @@ pub fn resolve_seeder_interactive(
         format: resolved_format,
         project_dir,
         timestamp: None,
+        fields: Vec::new(),
+        db_backend: None,
         force,
     })
+}
+
+fn sample_uuid_sql(uuid: &str, backend: DbBackendKind) -> String {
+    match backend {
+        DbBackendKind::Mysql => format!("UUID_TO_BIN('{uuid}')"),
+        DbBackendKind::Sqlite | DbBackendKind::Postgres => format!("'{uuid}'"),
+    }
+}
+
+fn sample_sql_value(field: &FieldSpec, backend: DbBackendKind) -> String {
+    if field.is_option() {
+        return "NULL".to_owned();
+    }
+    if field.iri_target().is_some() {
+        return sample_uuid_sql("01950000-0000-7000-8000-000000000002", backend);
+    }
+    if field.is_embedded() || field.is_json_value() {
+        return "'{}'".to_owned();
+    }
+    if field.is_datetime() {
+        return match backend {
+            DbBackendKind::Mysql => "'2026-01-01 00:00:00'".to_owned(),
+            DbBackendKind::Sqlite | DbBackendKind::Postgres => "'2026-01-01T00:00:00Z'".to_owned(),
+        };
+    }
+    if field.is_naive_date() {
+        return "'2026-01-01'".to_owned();
+    }
+    if field.is_decimal() {
+        return "10.00".to_owned();
+    }
+    if field.is_bool() {
+        return match backend {
+            DbBackendKind::Sqlite => "1".to_owned(),
+            DbBackendKind::Postgres | DbBackendKind::Mysql => "TRUE".to_owned(),
+        };
+    }
+    match field.rust_type.as_str() {
+        "Uuid" | "uuid::Uuid" => sample_uuid_sql("01950000-0000-7000-8000-000000000002", backend),
+        "i16" | "i32" | "i64" | "u16" | "u32" | "u64" => "1".to_owned(),
+        "f32" | "f64" => "1.0".to_owned(),
+        "NaiveTime" | "chrono::NaiveTime" => "'00:00:00'".to_owned(),
+        "NaiveDateTime" | "chrono::NaiveDateTime" => "'2026-01-01 00:00:00'".to_owned(),
+        "Vec<String>" => match backend {
+            DbBackendKind::Postgres => "ARRAY['sample']".to_owned(),
+            DbBackendKind::Sqlite | DbBackendKind::Mysql => "'[]'".to_owned(),
+        },
+        _ => {
+            let escaped = field.name.replace('\'', "''");
+            format!("'Sample {escaped}'")
+        }
+    }
+}
+
+fn build_seed_insert_sql(table: &str, pascal: &str, opts: &MakeSeederOptions) -> String {
+    const SAMPLE_ID: &str = "01950000-0000-7000-8000-000000000001";
+    if opts.fields.is_empty() {
+        return format!(
+            "INSERT INTO {table} (id, name)\n\
+             SELECT '{SAMPLE_ID}', 'Sample {pascal}'\n\
+             WHERE NOT EXISTS (\n\
+                 SELECT 1 FROM {table} WHERE id = '{SAMPLE_ID}'\n\
+             );"
+        );
+    }
+
+    let backend = opts.db_backend.unwrap_or(DbBackendKind::Sqlite);
+    let sample_id = sample_uuid_sql(SAMPLE_ID, backend);
+    let mut columns = vec!["id".to_owned()];
+    let mut values = vec![sample_id.clone()];
+    for field in &opts.fields {
+        columns.push(field.orm_column_name());
+        values.push(sample_sql_value(field, backend));
+    }
+
+    format!(
+        "INSERT INTO {table} ({})\n\
+         SELECT {}\n\
+         WHERE NOT EXISTS (\n\
+             SELECT 1 FROM {table} WHERE id = {sample_id}\n\
+         );",
+        columns.join(", "),
+        values.join(", "),
+    )
 }
 
 /// Renders SQL and/or Rust seeder files without touching disk.
@@ -151,19 +242,12 @@ pub fn generate_seeder_files(opts: &MakeSeederOptions) -> Result<Vec<GeneratedFi
             .map_or(0, |d| d.as_secs())
             .to_string()
     });
+    let insert_sql = build_seed_insert_sql(&table, &pascal, opts);
 
     let mut files = Vec::new();
 
     if matches!(opts.format, SeederFormat::Sql | SeederFormat::Both) {
-        let sql = format!(
-            r"-- Idempotent seed data for `{table}`.
-INSERT INTO {table} (id, name)
-SELECT '01950000-0000-7000-8000-000000000001', 'Sample {pascal}'
-WHERE NOT EXISTS (
-    SELECT 1 FROM {table} WHERE id = '01950000-0000-7000-8000-000000000001'
-);
-"
-        );
+        let sql = format!("-- Idempotent seed data for `{table}`.\n{insert_sql}\n");
         files.push(GeneratedFile {
             relative_path: PathBuf::from(format!("seeds/{ts}_{snake}.sql")),
             contents: sql,
@@ -171,6 +255,14 @@ WHERE NOT EXISTS (
     }
 
     if matches!(opts.format, SeederFormat::Rust | SeederFormat::Both) {
+        let inline_sql = insert_sql
+            .lines()
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_end_matches(';')
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
         let rs = format!(
             r#"//! Idempotent Rust database seeder for `{pascal}`.
 
@@ -185,7 +277,7 @@ pub async fn seed_{snake}(db: &DatabaseConnection) -> Result<(), DbErr> {{
     let backend = db.get_database_backend();
     let stmt = Statement::from_string(
         backend,
-        "INSERT INTO {table} (id, name) SELECT '01950000-0000-7000-8000-000000000001', 'Sample {pascal}' WHERE NOT EXISTS (SELECT 1 FROM {table} WHERE id = '01950000-0000-7000-8000-000000000001')".to_owned(),
+        "{inline_sql}".to_owned(),
     );
     db.execute_raw(stmt).await?;
     Ok(())
@@ -215,6 +307,8 @@ mod tests {
             format: SeederFormat::Both,
             project_dir: PathBuf::from("."),
             timestamp: Some("20260101".to_owned()),
+            fields: Vec::new(),
+            db_backend: None,
             force: false,
         })
         .unwrap();
@@ -224,6 +318,54 @@ mod tests {
         assert_eq!(files[1].relative_path, Path::new("src/seeders/book.rs"));
         assert!(files[1].contents.contains("pub async fn seed_book"));
         assert!(files[1].contents.contains("db.execute_raw(stmt).await?"));
+    }
+
+    #[test]
+    fn generates_field_aware_dialect_sql_seeders() {
+        let fields = FieldSpec::parse_csv(
+            "title:String,price:Decimal,in_stock:bool,notes:Option<String>,author:Iri<Author>",
+        )
+        .unwrap();
+
+        let sqlite = generate_seeder_files(&MakeSeederOptions {
+            name: "Product".to_owned(),
+            table: Some("products".to_owned()),
+            format: SeederFormat::Sql,
+            project_dir: PathBuf::from("."),
+            timestamp: Some("20260103".to_owned()),
+            fields: fields.clone(),
+            db_backend: Some(DbBackendKind::Sqlite),
+            force: false,
+        })
+        .unwrap();
+        assert!(
+            sqlite[0]
+                .contents
+                .contains("INSERT INTO products (id, title, price, in_stock, notes, author_id)")
+        );
+        assert!(
+            sqlite[0]
+                .contents
+                .contains("'Sample title', 10.00, 1, NULL")
+        );
+
+        let mysql = generate_seeder_files(&MakeSeederOptions {
+            name: "Product".to_owned(),
+            table: Some("products".to_owned()),
+            format: SeederFormat::Sql,
+            project_dir: PathBuf::from("."),
+            timestamp: Some("20260103".to_owned()),
+            fields,
+            db_backend: Some(DbBackendKind::Mysql),
+            force: false,
+        })
+        .unwrap();
+        assert!(
+            mysql[0]
+                .contents
+                .contains("UUID_TO_BIN('01950000-0000-7000-8000-000000000001')")
+        );
+        assert!(mysql[0].contents.contains("TRUE, NULL"));
     }
 
     #[test]
@@ -239,6 +381,8 @@ mod tests {
             format: SeederFormat::Sql,
             project_dir: PathBuf::from("."),
             timestamp: Some("20260102".to_owned()),
+            fields: Vec::new(),
+            db_backend: None,
             force: false,
         })
         .unwrap();
@@ -251,6 +395,8 @@ mod tests {
             format: SeederFormat::Rust,
             project_dir: PathBuf::from("."),
             timestamp: None,
+            fields: Vec::new(),
+            db_backend: None,
             force: false,
         })
         .unwrap();
@@ -267,6 +413,8 @@ mod tests {
                 format: SeederFormat::Sql,
                 project_dir: PathBuf::from("."),
                 timestamp: None,
+                fields: Vec::new(),
+                db_backend: None,
                 force: false,
             })
             .is_err()

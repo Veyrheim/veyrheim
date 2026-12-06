@@ -6,9 +6,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+use crate::db::DbBackendKind;
+use crate::db::migrations::render_migration_file;
+use crate::db::schema_diff::render_create_table_sql_for_entity_source;
 use crate::makers::field_wizard::{FieldWizardMode, prompt_fields_wizard};
 use crate::makers::plan::FileEditPlan;
 use crate::makers::plan_from_generated;
+use crate::makers::seeder::{MakeSeederOptions, SeederFormat, generate_seeder_files};
+use crate::makers::test_gen::{MakeTestOptions, generate_test_files};
 use crate::makers::updater::parse_existing_struct_fields;
 use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
 use crate::project_index::ProjectIndex;
@@ -118,7 +123,9 @@ impl FieldSpec {
         self.rust_type == "String"
     }
 
-    fn is_option(&self) -> bool {
+    /// Returns `true` if this field's Rust type is `Option<...>`.
+    #[must_use]
+    pub fn is_option(&self) -> bool {
         self.rust_type.starts_with("Option<") && self.rust_type.ends_with('>')
     }
 
@@ -268,6 +275,67 @@ impl Default for ResourcePromptDefaults {
     }
 }
 
+/// Companion artifacts generated alongside a new resource slice in `veyrheim make:resource`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResourceCompanions {
+    /// Generate a dialect-accurate SQL migration under `migrations/`.
+    pub migration: bool,
+    /// Generate a field-aware SQL seeder under `seeds/`.
+    pub seeder: bool,
+    /// Generate an HTTP integration test under `tests/`.
+    pub test: bool,
+}
+
+impl Default for ResourceCompanions {
+    fn default() -> Self {
+        Self {
+            migration: true,
+            seeder: true,
+            test: true,
+        }
+    }
+}
+
+impl ResourceCompanions {
+    /// Returns a [`ResourceCompanions`] with all companion artifacts disabled.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self {
+            migration: false,
+            seeder: false,
+            test: false,
+        }
+    }
+
+    /// Returns `true` if at least one companion artifact is enabled.
+    #[must_use]
+    pub const fn any(self) -> bool {
+        self.migration || self.seeder || self.test
+    }
+
+    /// Returns a human-readable yes/no confirmation label for the enabled companion artifacts.
+    #[must_use]
+    pub fn prompt_label(self) -> String {
+        let mut parts = Vec::new();
+        if self.migration {
+            parts.push("migration");
+        }
+        if self.seeder {
+            parts.push("seeder");
+        }
+        if self.test {
+            parts.push("integration tests");
+        }
+        match parts.as_slice() {
+            [] => "Create companion files?".to_owned(),
+            [a] => format!("Create {a}?"),
+            [a, b] => format!("Create {a} and {b}?"),
+            [a, b, c] => format!("Create {a}, {b}, and {c}?"),
+            _ => unreachable!(),
+        }
+    }
+}
+
 /// Outcome of [`resolve_resource_wizard`]: either scaffold a brand-new resource or add fields
 /// to an existing resource slice.
 #[derive(Debug, Clone)]
@@ -278,6 +346,9 @@ pub enum ResourceResolution {
         opts: MakeResourceOptions,
         /// Optional resource-level `security` expression.
         security: Option<String>,
+        /// Companion artifacts (migration, seeder, integration test) to scaffold alongside the
+        /// resource slice.
+        companions: ResourceCompanions,
     },
     /// Add new fields to an existing resource slice in place.
     Update {
@@ -293,8 +364,8 @@ pub enum ResourceResolution {
 /// Project-aware interactive wizard for `veyrheim make:resource`.
 ///
 /// Detects existing `<dir>/<snake>/mod.rs` when `!force` and enters Update mode to add fields
-/// in place. Otherwise guides through operations, field-by-field wizard, and security expression
-/// with autocomplete from `index`.
+/// in place. Otherwise guides through operations, field-by-field wizard, security expression,
+/// and companion artifact selection with autocomplete from `index`.
 ///
 /// # Errors
 ///
@@ -311,6 +382,7 @@ pub fn resolve_resource_wizard(
     operations: Option<String>,
     fields: Option<String>,
     security: Option<String>,
+    requested_companions: ResourceCompanions,
     force: bool,
 ) -> Result<ResourceResolution> {
     let resource_suggestions = index.resource_names();
@@ -424,6 +496,16 @@ pub fn resolve_resource_wizard(
         None => None,
     };
 
+    let resolved_companions = if requested_companions.any() {
+        if prompter.confirm(&requested_companions.prompt_label(), true)? {
+            requested_companions
+        } else {
+            ResourceCompanions::none()
+        }
+    } else {
+        ResourceCompanions::none()
+    };
+
     Ok(ResourceResolution::Create {
         opts: MakeResourceOptions {
             name: pascal,
@@ -434,6 +516,7 @@ pub fn resolve_resource_wizard(
             force,
         },
         security: resolved_security,
+        companions: resolved_companions,
     })
 }
 
@@ -448,25 +531,132 @@ pub fn plan_new_resource(
     security: Option<&str>,
     no_wire: bool,
 ) -> Result<FileEditPlan> {
+    let project_root = opts
+        .dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    plan_new_resource_with_companions(
+        opts,
+        security,
+        no_wire,
+        ResourceCompanions::none(),
+        project_root,
+        "my_api",
+        DbBackendKind::Sqlite,
+    )
+}
+
+/// Builds a [`FileEditPlan`] for scaffolding a new resource vertical slice, optionally wiring it
+/// into `<opts.dir>/lib.rs`, and staging any enabled companion artifacts (SQL migration, SQL
+/// seeder, and HTTP integration test).
+///
+/// # Errors
+///
+/// Returns an error if the resource name is invalid, entity SQL generation fails, or `lib.rs`
+/// cannot be read for wiring.
+pub fn plan_new_resource_with_companions(
+    opts: &MakeResourceOptions,
+    security: Option<&str>,
+    no_wire: bool,
+    companions: ResourceCompanions,
+    project_root: &Path,
+    crate_name: &str,
+    db_backend: DbBackendKind,
+) -> Result<FileEditPlan> {
     let pascal = to_pascal_case(&opts.name);
     let snake = to_snake_case(&pascal);
+    let plural_snake = pluralize(&snake);
     let files = generate_resource_files_with_security(opts, security)?;
     let wire_item = WireItem::Resource {
-        mod_name: snake,
+        mod_name: snake.clone(),
         struct_name: pascal.clone(),
     };
-    let next_steps = vec![
-        "Run `veyrheim migrations:diff` to generate a SQL migration for the new entity.".to_owned(),
-        format!("Run `veyrheim make:test {pascal}` to scaffold HTTP integration tests."),
-    ];
 
-    plan_from_generated(
+    let effective_fields = if opts.fields.is_empty() {
+        vec![FieldSpec {
+            name: "name".to_owned(),
+            rust_type: "String".to_owned(),
+        }]
+    } else {
+        opts.fields.clone()
+    };
+
+    let mut plan = plan_from_generated(
         format!("Create resource `{pascal}`"),
         &opts.dir,
         &files,
         Some((&opts.dir, &wire_item, no_wire)),
-        &next_steps,
-    )
+        &[],
+    )?;
+
+    if companions.migration
+        && let Some(entity_file) = files
+            .iter()
+            .find(|f| f.relative_path == Path::new(&snake).join("entity/mod.rs"))
+    {
+        let (up_sql, down_sql) =
+            render_create_table_sql_for_entity_source(&entity_file.contents, db_backend)?;
+        let (mig_path, mig_sql) = render_migration_file(
+            &project_root.join("migrations"),
+            &format!("create_{plural_snake}"),
+            Some(&up_sql),
+            Some(&down_sql),
+        )?;
+        plan.add_create(mig_path, mig_sql);
+    }
+
+    if companions.seeder {
+        let seeder_files = generate_seeder_files(&MakeSeederOptions {
+            name: pascal.clone(),
+            table: Some(plural_snake),
+            format: SeederFormat::Sql,
+            project_dir: project_root.to_path_buf(),
+            timestamp: None,
+            fields: effective_fields.clone(),
+            db_backend: Some(db_backend),
+            force: opts.force,
+        })?;
+        plan.add_generated_files(project_root, &seeder_files);
+    }
+
+    if companions.test {
+        let tests_dir = project_root.join("tests");
+        let test_files = generate_test_files(&MakeTestOptions {
+            resource: pascal.clone(),
+            crate_name: crate_name.to_owned(),
+            path: opts.path.clone(),
+            dir: tests_dir.clone(),
+            fields: effective_fields,
+            operations: opts.operations.clone(),
+            security: security.map(ToOwned::to_owned),
+            has_orm_entity: true,
+            force: opts.force,
+        })?;
+        plan.add_generated_files(&tests_dir, &test_files);
+    }
+
+    if companions.migration {
+        plan.add_next_step(
+            "Run `veyrheim migrations:migrate` to apply the generated SQL migration.",
+        );
+    } else {
+        plan.add_next_step(
+            "Run `veyrheim migrations:diff` to generate a SQL migration for the new entity.",
+        );
+    }
+    if companions.seeder {
+        plan.add_next_step("Run `veyrheim db:seed` to load the generated seed data.");
+    }
+    if companions.test {
+        plan.add_next_step("Run `cargo test` to execute the generated HTTP integration tests.");
+    } else {
+        plan.add_next_step(format!(
+            "Run `veyrheim make:test {pascal}` to scaffold HTTP integration tests."
+        ));
+    }
+
+    Ok(plan)
 }
 
 /// Configuration for `veyrheim make:resource`.
@@ -1081,15 +1271,22 @@ mod tests {
             None,
             None,
             None,
+            ResourceCompanions::default(),
             false,
         )
         .unwrap();
-        let ResourceResolution::Create { opts, security } = res else {
+        let ResourceResolution::Create {
+            opts,
+            security,
+            companions,
+        } = res
+        else {
             panic!("expected Create resolution");
         };
         assert_eq!(opts.name, "Note");
         assert_eq!(opts.operations, OperationKind::ALL.to_vec());
         assert!(security.is_none());
+        assert_eq!(companions, ResourceCompanions::default());
     }
 
     #[test]
@@ -1113,8 +1310,9 @@ mod tests {
         let nullable = "n";
         let finish_fields = "";
         let no_security_rule = "";
+        let create_companions = "";
         let create_input = format!(
-            "{resource_name}\n{operations}\n{field_name}\n{field_type}\n{nullable}\n{finish_fields}\n{no_security_rule}\n"
+            "{resource_name}\n{operations}\n{field_name}\n{field_type}\n{nullable}\n{finish_fields}\n{no_security_rule}\n{create_companions}\n"
         );
         let create_in = Cursor::new(create_input);
         let mut out = Vec::new();
@@ -1129,18 +1327,26 @@ mod tests {
             None,
             None,
             None,
+            ResourceCompanions::default(),
             false,
         )
         .unwrap();
 
         let rendered_prompts = String::from_utf8(out).unwrap();
         assert!(!rendered_prompts.contains("Primary identifier type"));
+        assert!(rendered_prompts.contains("Create migration, seeder, and integration tests?"));
 
-        let ResourceResolution::Create { opts, security } = res else {
+        let ResourceResolution::Create {
+            opts,
+            security,
+            companions,
+        } = res
+        else {
             panic!("expected Create resolution");
         };
         assert_eq!(opts.name, "Book");
         assert!(security.is_none());
+        assert_eq!(companions, ResourceCompanions::default());
         assert_eq!(opts.fields.len(), 1);
         assert_eq!(opts.fields[0].name, "title");
 
@@ -1167,6 +1373,7 @@ mod tests {
             None,
             None,
             None,
+            ResourceCompanions::default(),
             false,
         )
         .unwrap();
@@ -1185,6 +1392,46 @@ mod tests {
                 rust_type: "Option<String>".to_owned(),
             }]
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resource_wizard_interactive_companion_opt_out() {
+        let dir = std::env::temp_dir().join(format!(
+            "veyrheim_cli_res_opt_out_{}_{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let index = ProjectIndex::default();
+
+        let opt_out_input = "Author\nget\nname\nstring\nn\n\n\nn\n";
+        let mut opt_out_buf = Vec::new();
+        let mut opt_out_prompter =
+            IoPrompter::new(Cursor::new(opt_out_input), &mut opt_out_buf, true);
+        let opt_out_res = resolve_resource_wizard(
+            &mut opt_out_prompter,
+            &index,
+            Theme::plain(),
+            None,
+            None,
+            dir.clone(),
+            None,
+            None,
+            None,
+            ResourceCompanions::default(),
+            false,
+        )
+        .unwrap();
+        let ResourceResolution::Create {
+            companions: opt_out_companions,
+            ..
+        } = opt_out_res
+        else {
+            panic!("expected Create resolution");
+        };
+        assert_eq!(opt_out_companions, ResourceCompanions::none());
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -207,17 +207,44 @@ fn parse_single_file_sections(content: &str) -> (String, Option<String>) {
     (up_sql, down_sql)
 }
 
-/// Generates a new timestamped `<YYYYMMDDHHMMSS>_<snake_name>.sql` migration file in `dir`.
+fn collect_existing_versions(dir: &Path) -> BTreeSet<String> {
+    let mut versions = BTreeSet::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return versions;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let stem = file_name
+            .strip_suffix(".up.sql")
+            .or_else(|| file_name.strip_suffix(".down.sql"))
+            .or_else(|| file_name.strip_suffix(".sql"));
+        if let Some((version, _)) = stem.and_then(parse_migration_stem) {
+            versions.insert(version);
+        }
+    }
+    versions
+}
+
+/// Renders a timestamped `<YYYYMMDDHHMMSS>_<snake_name>.sql` migration path and SQL contents
+/// without writing to disk.
+///
+/// Checks `dir` for existing migration version prefixes and bumps the numeric version when needed.
 ///
 /// # Errors
 ///
-/// Returns an error if `name` is empty after sanitization or if the file cannot be written.
-pub fn generate_migration(
+/// Returns an error if `name` is empty after sanitization.
+pub fn render_migration_file(
     dir: &Path,
     name: &str,
     up_sql: Option<&str>,
     down_sql: Option<&str>,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, String)> {
     let snake = to_snake_case(name.trim());
     let clean_name: String = snake
         .chars()
@@ -227,16 +254,12 @@ pub fn generate_migration(
         bail!("migration name `{name}` must contain at least one alphanumeric character");
     }
 
-    fs::create_dir_all(dir)
-        .with_context(|| format!("failed to create migrations directory `{}`", dir.display()))?;
-
+    let existing_versions = collect_existing_versions(dir);
     let mut version = Utc::now().format("%Y%m%d%H%M%S").to_string();
     let mut path = dir.join(format!("{version}_{clean_name}.sql"));
-    let mut bump: u64 = 1;
-    while path.exists() {
+    while existing_versions.contains(&version) || path.exists() {
         if let Ok(num) = version.parse::<u64>() {
-            version = format!("{:014}", num + bump);
-            bump += 1;
+            version = format!("{:014}", num + 1);
         } else {
             version.push('1');
         }
@@ -260,6 +283,25 @@ pub fn generate_migration(
          -- migrate:down\n\
          {down_body}\n"
     );
+
+    Ok((path, content))
+}
+
+/// Generates a new timestamped `<YYYYMMDDHHMMSS>_<snake_name>.sql` migration file in `dir`.
+///
+/// # Errors
+///
+/// Returns an error if `name` is empty after sanitization or if the file cannot be written.
+pub fn generate_migration(
+    dir: &Path,
+    name: &str,
+    up_sql: Option<&str>,
+    down_sql: Option<&str>,
+) -> Result<PathBuf> {
+    let (path, content) = render_migration_file(dir, name, up_sql, down_sql)?;
+
+    fs::create_dir_all(dir)
+        .with_context(|| format!("failed to create migrations directory `{}`", dir.display()))?;
 
     fs::write(&path, content)
         .with_context(|| format!("failed to write migration file `{}`", path.display()))?;
@@ -1053,5 +1095,28 @@ mod tests {
         assert!(migrate_fresh(&url, &mig_dir, false, None).await.is_err());
 
         let _ = fs::remove_dir_all(&work_dir);
+    }
+
+    #[test]
+    fn generate_migration_avoids_duplicate_versions_within_same_second() {
+        let dir = std::env::temp_dir().join(format!(
+            "veyrheim_cli_mig_unique_{}_{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let p1 = generate_migration(&dir, "create_books", None, None).unwrap();
+        let p2 = generate_migration(&dir, "create_authors", None, None).unwrap();
+        let p3 = generate_migration(&dir, "create_reviews", None, None).unwrap();
+        assert_ne!(p1, p2);
+        assert_ne!(p2, p3);
+
+        let loaded = load_migrations(&dir).unwrap();
+        assert_eq!(loaded.len(), 3);
+        let versions: BTreeSet<&str> = loaded.iter().map(|m| m.version.as_str()).collect();
+        assert_eq!(versions.len(), 3);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

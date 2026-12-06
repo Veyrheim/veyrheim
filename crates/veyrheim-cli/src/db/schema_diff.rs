@@ -755,6 +755,32 @@ pub fn render_diff_sql(diff: &SchemaDiff, backend: DbBackendKind) -> (String, St
     (up.trim().to_owned(), down.trim().to_owned())
 }
 
+/// Parses a single `SeaORM` entity Rust source string and renders dialect-accurate `(up_sql,
+/// down_sql)` `CREATE TABLE` / `DROP TABLE` statements for `backend`.
+///
+/// # Errors
+///
+/// Returns an error if `entity_source` cannot be parsed as Rust or contains no
+/// `DeriveEntityModel` struct.
+pub fn render_create_table_sql_for_entity_source(
+    entity_source: &str,
+    backend: DbBackendKind,
+) -> Result<(String, String)> {
+    let parsed = syn::parse_file(entity_source).context("failed to parse entity source as Rust")?;
+    let mut tables = Vec::new();
+    extract_entities_from_items(
+        &parsed.items,
+        Path::new("entity/mod.rs"),
+        backend,
+        &mut tables,
+    );
+    if tables.is_empty() {
+        anyhow::bail!("no `DeriveEntityModel` struct found in entity source");
+    }
+    let diff = compute_schema_diff(&tables, &[]);
+    Ok(render_diff_sql(&diff, backend))
+}
+
 fn render_column_def(col: &EntityColumnSpec, backend: DbBackendKind, inline_pk: bool) -> String {
     let ident = quote_ident(&col.name, backend);
     let mut parts = vec![ident, col.sql_type.clone()];
