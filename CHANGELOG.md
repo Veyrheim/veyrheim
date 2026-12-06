@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [v0.4.0] - 2026-12-06
+
 ### Framework
 - Added `#[derive(ApiDto)]` with `DtoProbe` autoref detection so custom operation `input` and `output` DTOs emit typed OpenAPI 3.1 component schemas and run `garde` validation (`422 ConstraintViolation`) without breaking existing non-`ApiDto` structs.
 - Added doc-comment fallback descriptions, property `example` attributes, custom `tag` overrides, and custom `GET`/`DELETE` `output` support without request body parsing in `veyrheim-core` and `veyrheim-macros`.
