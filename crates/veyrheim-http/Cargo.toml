@@ -1,6 +1,8 @@
 [package]
 name = "veyrheim-http"
 description = "HTTP transport layer, request pipelines, content negotiation, and state registry for Veyrheim."
+readme = "README.md"
+documentation = "https://docs.rs/veyrheim-http"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -52,6 +54,10 @@ scalar = ["openapi", "veyrheim-openapi/scalar", "dep:utoipa-scalar"]
 auto-discovery = ["veyrheim-core/auto-discovery", "dep:inventory"]
 # Enables HTTP caching headers (`ETag`, `Cache-Control`, `Vary`, `Cache-Tags`), `304`, and IRI purgers.
 cache = ["dep:veyrheim-cache"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]
 workspace = true

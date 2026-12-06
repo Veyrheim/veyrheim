@@ -10,6 +10,14 @@
   A compile-time <strong>JSON-LD / Hydra</strong> REST API framework for Rust.
 </p>
 
+<p align="center">
+  <a href="https://crates.io/crates/veyrheim"><img alt="crates.io" src="https://img.shields.io/crates/v/veyrheim.svg" /></a>
+  <a href="https://docs.rs/veyrheim"><img alt="docs.rs" src="https://docs.rs/veyrheim/badge.svg" /></a>
+  <a href="https://github.com/Veyrheim/veyrheim/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Veyrheim/veyrheim/actions/workflows/ci.yml/badge.svg" /></a>
+  <img alt="MSRV 1.94" src="https://img.shields.io/badge/MSRV-1.94%2B-orange.svg" />
+  <a href="LICENSE.md"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg" /></a>
+</p>
+
 Declare API resources with `#[derive(ApiResource)]` and pair each operation with an explicit state **provider** or **processor**. Veyrheim generates static metadata, typed DTOs per serialization group, exhaustive `{Resource}Filterable` enums, HTTP request pipelines, Hydra hypermedia responses, OpenAPI 3.1 and JSON Schema Draft 2020-12 documentation, and HTTP caching with zero runtime reflection and zero ORM coupling on your resources.
 
 ## Fixed design pillars
@@ -208,6 +216,12 @@ Pushing a release tag runs the matching GitHub Actions workflow:
 
 - `vX.Y.Z` runs `.github/workflows/release-crates.yml`. The workflow verifies the workspace, publishes the 9 framework crates to crates.io in dependency order, and creates a GitHub Release.
 - `cli-vX.Y.Z` runs `.github/workflows/release-cli.yml`. The workflow builds prebuilt `veyrheim` binaries for Linux, macOS, and Windows and publishes them with `SHA256SUMS.txt` and `install.sh` on a GitHub Release.
+
+## Contributing and security
+
+- Read the [Contributing guide](https://github.com/Veyrheim/.github/blob/main/CONTRIBUTING.md) before opening a pull request.
+- Report security vulnerabilities privately using the [Security policy](https://github.com/Veyrheim/.github/blob/main/SECURITY.md).
+- Participation follows the [Code of Conduct](https://github.com/Veyrheim/.github/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 

@@ -1,6 +1,8 @@
 [package]
 name = "veyrheim-openapi"
 description = "OpenAPI 3.1 and JSON-LD-flavored JSON Schema generation from Veyrheim metadata."
+readme = "README.md"
+documentation = "https://docs.rs/veyrheim-openapi"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +10,8 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-keywords.workspace = true
-categories.workspace = true
+keywords = ["openapi", "json-schema", "json-ld", "hydra", "rest"]
+categories = ["web-programming::http-server", "api-bindings"]
 
 [dependencies]
 serde_json.workspace = true
@@ -28,6 +30,10 @@ swagger-ui = []
 redoc = []
 # Marker feature forwarded for Scalar integration.
 scalar = []
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]
 workspace = true

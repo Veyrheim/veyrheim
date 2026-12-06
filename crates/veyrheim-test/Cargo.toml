@@ -1,6 +1,8 @@
 [package]
 name = "veyrheim-test"
 description = "Test client, JSON-LD/Hydra assertions, and in-memory provider/processor fakes for Veyrheim."
+readme = "README.md"
+documentation = "https://docs.rs/veyrheim-test"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +10,8 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-keywords.workspace = true
-categories.workspace = true
+keywords = ["testing", "rest", "json-ld", "hydra", "http"]
+categories = ["development-tools::testing", "web-programming::http-server"]
 
 [dependencies]
 axum.workspace = true
@@ -27,6 +29,10 @@ garde.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 veyrheim-macros.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]
 workspace = true

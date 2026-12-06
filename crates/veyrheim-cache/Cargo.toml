@@ -1,6 +1,8 @@
 [package]
 name = "veyrheim-cache"
 description = "HTTP caching (ETag, Last-Modified, Cache-Control, Vary) and IRI-based invalidation for Veyrheim."
+readme = "README.md"
+documentation = "https://docs.rs/veyrheim-cache"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +10,8 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-keywords.workspace = true
-categories.workspace = true
+keywords = ["http", "caching", "etag", "varnish", "rest"]
+categories = ["caching", "web-programming::http-server"]
 
 [dependencies]
 chrono.workspace = true
@@ -23,6 +25,10 @@ veyrheim-core.workspace = true
 axum.workspace = true
 tokio.workspace = true
 veyrheim-macros.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]
 workspace = true

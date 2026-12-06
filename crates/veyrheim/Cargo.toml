@@ -1,7 +1,8 @@
 [package]
 name = "veyrheim"
 description = "A compile-time JSON-LD / Hydra REST API framework for Rust."
-readme = "../../README.md"
+readme = "README.md"
+documentation = "https://docs.rs/veyrheim"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -54,6 +55,10 @@ auto-discovery = ["veyrheim-core/auto-discovery", "veyrheim-http?/auto-discovery
 test-utils = ["http", "dep:veyrheim-test"]
 # Enables all framework features (excluding test utilities).
 full = ["http", "openapi", "swagger-ui", "redoc", "scalar", "orm", "cache", "auto-discovery"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]
 workspace = true

@@ -1,6 +1,8 @@
 [package]
 name = "veyrheim-macros"
-description = "Procedural macros (#[derive(ApiResource)], filters, properties, operations) for Veyrheim."
+description = "Procedural macros (#[derive(ApiResource)], #[derive(ApiDto)], #[provider], #[processor]) for Veyrheim."
+readme = "README.md"
+documentation = "https://docs.rs/veyrheim-macros"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +10,8 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-keywords.workspace = true
-categories.workspace = true
+keywords = ["rest", "json-ld", "hydra", "proc-macro", "api"]
+categories = ["development-tools::procedural-macro-helpers", "web-programming::http-server"]
 
 [lib]
 proc-macro = true
@@ -18,6 +20,10 @@ proc-macro = true
 proc-macro2.workspace = true
 quote.workspace = true
 syn.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]
 workspace = true

@@ -130,7 +130,7 @@ for crate in publish_order:
     pkg = packages[crate]
     if pkg.get("publish") is not None:
         errors.append(crate + " must be publishable (publish = None), got " + repr(pkg.get("publish")))
-    for field in ("description", "license", "repository"):
+    for field in ("description", "license", "repository", "documentation", "readme"):
         if not pkg.get(field):
             errors.append(crate + " is missing required metadata field: " + field)
     if pkg.get("version") != workspace_version:
@@ -175,10 +175,20 @@ print("  OK 9 publishable crates verified in topological order")
 print("  OK private crates (veyrheim-cli, bookstore, korsholm-api) have publish = false")
 PY
 
-  echo "==> Checking cargo package file lists for all 9 publishable crates..."
+  echo "==> Checking crate LICENSE.md copies and cargo package file lists for all 9 publishable crates..."
+  for crate_dir in crates/*; do
+    if [[ ! -f "$crate_dir/LICENSE.md" ]] || ! cmp -s LICENSE.md "$crate_dir/LICENSE.md"; then
+      die "$crate_dir/LICENSE.md is missing or differs from root LICENSE.md"
+    fi
+    if [[ ! -f "$crate_dir/README.md" ]]; then
+      die "$crate_dir/README.md is missing"
+    fi
+  done
   for crate in "${PUBLISH_CRATES[@]}"; do
-    cargo package --list -p "$crate" --allow-dirty >/dev/null
-    echo "  OK package list: $crate"
+    pkg_files="$(cargo package --list -p "$crate" --allow-dirty)"
+    grep -qx 'README.md' <<<"$pkg_files" || die "$crate package list is missing README.md"
+    grep -qx 'LICENSE.md' <<<"$pkg_files" || die "$crate package list is missing LICENSE.md"
+    echo "  OK package list (includes README.md & LICENSE.md): $crate"
   done
 
   echo "==> Checking shell script syntax..."

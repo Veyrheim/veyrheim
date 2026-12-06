@@ -1,6 +1,8 @@
 [package]
 name = "veyrheim-core"
 description = "Transport- and persistence-agnostic core types, metadata, and state provider/processor traits for Veyrheim."
+readme = "README.md"
+documentation = "https://docs.rs/veyrheim-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -25,6 +27,10 @@ uuid.workspace = true
 default = []
 # Enables optional resource auto-discovery via the `inventory` crate.
 auto-discovery = ["dep:inventory"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]
 workspace = true
