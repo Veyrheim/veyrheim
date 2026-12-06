@@ -126,11 +126,17 @@ fn extract_entities_from_items(
                     let col_name = field_attrs.column_name.unwrap_or_else(|| ident.to_string());
                     let (inner_type, is_option) = unwrap_option_type(&field.ty);
                     let rust_type = format_type_string(&field.ty);
-                    let sql_type = field_attrs
+                    let mut sql_type = field_attrs
                         .column_type
                         .as_deref()
                         .and_then(|ct| map_column_type_to_sql(ct, backend))
                         .unwrap_or_else(|| map_rust_type_to_sql(inner_type, backend));
+                    if backend == DbBackendKind::Mysql
+                        && (field_attrs.unique || field_attrs.primary_key)
+                        && sql_type == "TEXT"
+                    {
+                        "VARCHAR(255)".clone_into(&mut sql_type);
+                    }
                     let nullable = is_option || field_attrs.nullable;
                     let is_int = is_integer_type(inner_type);
                     let auto_increment = field_attrs
@@ -960,6 +966,20 @@ mod tests {
         assert!(product_cols.contains(&"base_price"));
         assert!(product_cols.contains(&"category_id"));
         assert!(product_cols.contains(&"created_at"));
+
+        let mysql_entities = scan_sea_orm_entities(&example_src, DbBackendKind::Mysql).unwrap();
+        let mysql_diff = compute_schema_diff(&mysql_entities, &[]);
+        let (mysql_up, _) = render_diff_sql(&mysql_diff, DbBackendKind::Mysql);
+        assert!(
+            mysql_up.contains("`slug` VARCHAR(255) NOT NULL UNIQUE"),
+            "MySQL UNIQUE String columns must map to VARCHAR(255):\n{mysql_up}"
+        );
+        assert!(
+            !mysql_up.contains("TEXT NOT NULL UNIQUE")
+                && !mysql_up.contains("TEXT PRIMARY KEY")
+                && !mysql_up.contains("TEXT UNIQUE"),
+            "MySQL must never emit unindexed TEXT keys:\n{mysql_up}"
+        );
     }
 
     #[tokio::test]
