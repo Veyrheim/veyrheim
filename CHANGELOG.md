@@ -8,6 +8,13 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### Framework
+- Added `#[derive(ApiDto)]` with `DtoProbe` autoref detection so custom operation `input` and `output` DTOs emit typed OpenAPI 3.1 component schemas and run `garde` validation (`422 ConstraintViolation`) without breaking existing non-`ApiDto` structs.
+- Added doc-comment fallback descriptions, property `example` attributes, custom `tag` overrides, and custom `GET`/`DELETE` `output` support without request body parsing in `veyrheim-core` and `veyrheim-macros`.
+- Upgraded `veyrheim-openapi` and `veyrheim-http` with `servers`, `tags`, `contact`, `license`, `terms_of_service`, `external_docs`, automatic `SecurityRequirement` emission on protected operations, group-scoped schemas, unused empty Write/Patch/Collection schema pruning, `App::customize_openapi`, `App::scalar_html`, and interactive Swagger UI defaults (`persistAuthorization`, `filter`, `tryItOutEnabled`).
+- Added `OrmResource`, `OrmMutableResource`, `OrmProvider<R>`, `OrmProcessor<R>`, `OrmItemProvider<R>`, `OrmCollectionProvider<R>`, `OrmCreateProcessor<R>`, `OrmUpdateProcessor<R>`, `OrmDeleteProcessor<R>`, `veyrheim::orm::connect()` (normalizing `mariadb://` to `mysql://` and redacting URL credentials on errors), and `DbErr` HTTP `409`/`422` mapping (typed `DbErr::sql_err()` for unique/foreign-key conflicts, text fallback for `NOT NULL`/`CHECK` and SQLite lock conflicts, redacted 500 responses) in `veyrheim-orm`. Note that `OrmResource::base_query` scopes collections only; single-item routes must use operation security, voters, or a custom `ItemProvider`.
+- Added `examples/korsholm-api` as a 14-resource clothing e-commerce workspace example demonstrating `OrmProvider`/`OrmProcessor`, Argon2id + HS256 JWT auth, ownership isolation, transactional checkout/cancellation, and customized OpenAPI 3.1.
+
 ## [cli-v0.3.0] - 2026-12-06
 
 ### CLI
