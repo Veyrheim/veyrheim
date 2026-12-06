@@ -8,6 +8,13 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### CLI
+- Derived `make:entity` field types from the project database backend (`DATABASE_URL`, `Cargo.toml` `sea-orm` driver features, or `--db <sqlite|postgres|mysql>`) and rejected unsupported types per backend.
+- Deduplicated field-wizard autocomplete to one lowercase alias per type and inferred smart defaults from `camelCase` and `snake_case` field names (`createdAt` to `datetime`, `isActive` to `boolean`, `price` to `decimal`, `description` to `text`, `metadata` to `jsonb` or `json`, and existing entity names to `relation`).
+- Added Symfony MakerBundle-style column options (`length` on PostgreSQL and MySQL while skipping length on SQLite, `decimal` precision and scale, `nullable`, `unique`, and automatic `Eq` omission for floats) and full bidirectional relations (`ManyToOne`, `OneToMany`, `OneToOne`, and `ManyToMany` with consolidated inverse entity updates, `impl Related<...>` blocks, and composite-PK pivot entities wired into `src/lib.rs`).
+- Extended `migrations:diff` and `db:schema:validate` to map `#[sea_orm(column_type = "...")]` attributes (`String(StringLen::N(N))`, `Text`, `Decimal(Some((p, s)))`, `JsonBinary`, `Json`), `NaiveTime`, `Vec<String>`, `i16`, and MySQL unsigned integers across SQLite, PostgreSQL, and MySQL.
+- Updated `veyrheim new` project scaffolding to target `veyrheim 0.3` and `veyrheim-test 0.3`.
+
 ## [v0.3.0] - 2026-12-06
 
 ### Framework
