@@ -132,17 +132,18 @@ veyrheim/
 │   ├── veyrheim-core/      # Metadata, provider/processor traits, contexts, Page<R>, Iri<T>/Embedded<T>, security, hooks, filters (no HTTP, no DB)
 │   ├── veyrheim-macros/    # Proc macros (#[derive(ApiResource)], #[provider], #[processor])
 │   ├── veyrheim-http/      # HTTP transport layer, request flows, content negotiation, startup DI registry, decorators, Criterion benchmarks
-│   ├── veyrheim-orm/       # Reusable ORM helpers (filters, order, paginate, paginate_cursor, ensure_iri_exists, error conversion)
+│   ├── veyrheim-orm/       # Reusable ORM helpers (OrmResource, OrmProvider, OrmProcessor, connect, filters, paginate, ensure_iri_exists, typed DbErr mapping)
 │   ├── veyrheim-jsonld/    # JSON-LD/Hydra serializer, @context, collections, views, search, Hydra docs, entrypoint
-│   ├── veyrheim-openapi/   # OpenAPI 3.1 and JSON Schema Draft 2020-12 from compile-time metadata
+│   ├── veyrheim-openapi/   # OpenAPI 3.1 (servers, tags, auto security, ApiDto refs) and JSON Schema Draft 2020-12
 │   ├── veyrheim-cache/     # HTTP caching (SHA-256 ETag, 304, Cache-Control, Vary, Cache-Tags) and IRI cache purging
 │   ├── veyrheim-test/      # In-process TestClient, JSON-LD/Hydra/Schema assertions, InMemoryStore and StaticFixtureProvider fakes
 │   └── veyrheim-cli/       # 41-command CLI console (publish = false, distributed as prebuilt binaries)
 ├── examples/
-│   └── bookstore/          # Multi-driver reference API (.env + SQLite, PostgreSQL, and MySQL tests, non-SQL FeaturedQuote, JWT, HTTP caching)
+│   ├── bookstore/          # Multi-driver reference API (.env + SQLite, PostgreSQL, and MySQL tests, non-SQL FeaturedQuote, JWT, HTTP caching)
+│   └── korsholm-api/       # End-to-end clothing e-commerce API (14 resources, Argon2id + JWT auth, transactional checkout, promo codes, customized OpenAPI 3.1)
 ├── compose.yaml            # Local PostgreSQL 17 and MySQL 8.4 containers for multi-database tests
 └── docs/
-    └── adr/                # Architecture Decision Records (ADRs 0001 to 0007)
+    └── adr/                # Architecture Decision Records (ADRs 0001 to 0008)
 ```
 
 ## Documentation and ADRs
@@ -156,16 +157,17 @@ veyrheim/
   - [ADR 0005: Extensibility and Security Architecture](docs/adr/0005-extensibility-and-security.md)
   - [ADR 0006: HTTP Caching Architecture](docs/adr/0006-http-caching.md)
   - [ADR 0007: CLI console, `AppManifest` introspection, SQL migrations, and interactive makers](docs/adr/0007-cli-console-and-migrations.md)
+  - [ADR 0008: `ApiDto`, OpenAPI 3.1 Customization, Generic ORM Handlers, and 3-File Resource Slices](docs/adr/0008-apidto-openapi-and-orm-handlers.md)
 - [Brand and design system (`Veyrheim/brand`)](https://github.com/Veyrheim/brand)
 
 ## Capabilities
 
-- **Contracts and code generation.** `#[derive(ApiResource)]`, `#[provider]`, and `#[processor]` macros with fail-fast `App::build()` dependency validation, typed read/write/patch DTOs, named serialization groups, name converters (`camelCase` and `snake_case`), zero-config enum resources, custom operations with typed `input` and `output` DTOs, and opt-in resource auto-discovery.
-- **Data layer and querying.** Exhaustive `{Resource}Filterable` enums, `veyrheim-orm` query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`), numbered/partial/cursor pagination, `Iri<T>` and `Embedded<T>` relations with `max_depth`, typed subresources, `PUT` and RFC 7396 `PATCH`, and per-operation validation groups.
-- **Hypermedia and API docs.** Strict `application/ld+json` negotiation, Hydra Entrypoint (`/`), standalone `/contexts/*` documents, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, `hydra:view` and `hydra:search`, operation overrides (`status`, `deprecated`, `sunset`), OpenAPI 3.1, JSON Schema Draft 2020-12 (`/schemas/{ShortName}.json`), and built-in Swagger UI, ReDoc, and Scalar routes.
+- **Contracts and code generation.** `#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider]`, and `#[processor]` macros with fail-fast `App::build()` dependency validation, typed read/write/patch DTOs, named serialization groups, name converters (`camelCase` and `snake_case`), zero-config enum resources, custom operations with validated typed `input` and `output` DTOs, doc-comment descriptions, property `example` attributes, and opt-in resource auto-discovery.
+- **Data layer and querying.** Exhaustive `{Resource}Filterable` enums, generic `OrmProvider<R>` and `OrmProcessor<R>` handlers backed by `OrmResource`/`OrmMutableResource`, `veyrheim::orm::connect()`, typed `DbErr::sql_err()` HTTP `409`/`422` mapping, `veyrheim-orm` query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`), numbered/partial/cursor pagination, `Iri<T>` and `Embedded<T>` relations with `max_depth`, typed subresources, `PUT` and RFC 7396 `PATCH`, and per-operation validation groups.
+- **Hypermedia and API docs.** Strict `application/ld+json` negotiation, Hydra Entrypoint (`/`), standalone `/contexts/*` documents, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, `hydra:view` and `hydra:search`, operation overrides (`status`, `deprecated`, `sunset`, `tag`), customer-ready OpenAPI 3.1 (`servers`, `tags`, `contact`, `license`, auto security requirements, `App::customize_openapi`), JSON Schema Draft 2020-12 (`/schemas/{ShortName}.json`), and built-in Swagger UI, ReDoc, and customizable Scalar routes (`App::scalar_html`).
 - **Security and extensibility.** Compile-time `SecurityExpr` rules, typed guards (`security_fn`, `security_post_denormalize_fn`), property-level field redaction, `SecurityVoter`, pluggable `Authenticator`, `LifecycleHook` stages (`PreRead` to `PostProcess`), `App::decorate_*` provider and processor decoration, and async `messenger` dispatch (`202 Accepted`).
 - **HTTP caching and invalidation.** `veyrheim-cache`, `#[api(cache(...))]`, strong SHA-256 `ETag`, conditional `If-None-Match` returning `304 Not Modified`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`, and IRI-based purging (`CachePurger`, `VarnishBanPurger`, `InMemoryCachePurger`).
-- **Testing, CLI, and benchmarks.** `veyrheim-test` (`TestClient`, JSON-LD, Hydra, and JSON Schema Draft 2020-12 assertions, `InMemoryStore`, `StaticFixtureProvider`), 41-command `veyrheim-cli` console (`new`, `serve`, `make:*`, `route:list`, `migrations:*`, `generate:ts`), reference `bookstore` example, and Criterion HTTP overhead benchmarks (`make bench`).
+- **Testing, CLI, and benchmarks.** `veyrheim-test` (`TestClient`, JSON-LD, Hydra, and JSON Schema Draft 2020-12 assertions, `InMemoryStore`, `StaticFixtureProvider`), 41-command `veyrheim-cli` console (`new`, `serve`, 3-file `make:resource`, `make:*`, `route:list`, `migrations:*`, `generate:ts`), `bookstore` and `korsholm-api` workspace examples, and Criterion HTTP overhead benchmarks (`make bench`).
 
 ## Development
 

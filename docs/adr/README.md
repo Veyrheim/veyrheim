@@ -13,3 +13,4 @@ Every non-obvious architectural decision in **Veyrheim** is recorded here.
 | [0005](0005-extensibility-and-security.md) | Extensibility and Security Architecture | Accepted |
 | [0006](0006-http-caching.md) | HTTP Caching and IRI Cache Invalidation Architecture | Accepted |
 | [0007](0007-cli-console-and-migrations.md) | CLI console, `AppManifest` introspection, SQL migrations, and interactive makers | Accepted |
+| [0008](0008-apidto-openapi-and-orm-handlers.md) | `ApiDto`, Customer-Ready OpenAPI 3.1 Customization, Generic ORM Handlers, and 3-File Resource Slices | Accepted |
