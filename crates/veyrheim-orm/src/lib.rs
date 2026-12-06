@@ -18,15 +18,22 @@
 //! This crate depends only on `veyrheim-core` and the ORM driver; it never pulls in HTTP server or
 //! JSON-LD concerns.
 
+pub mod connect;
 pub mod error;
 pub mod paginate;
 pub mod query;
 pub mod relation;
+pub mod resource;
 
+pub use connect::{connect, connect_from_env, validate_database_url};
 pub use error::{OrmResultExt, db_err_to_api_error};
 pub use paginate::{paginate, paginate_cursor};
 pub use query::OrmQueryExt;
 pub use relation::{ensure_iri_exists, find_by_uri_variables};
+pub use resource::{
+    OrmCollectionProvider, OrmCreateProcessor, OrmDeleteProcessor, OrmItemProvider,
+    OrmMutableResource, OrmProcessor, OrmProvider, OrmResource, OrmUpdateProcessor,
+};
 
 /// The crate version string from `Cargo.toml`.
 ///

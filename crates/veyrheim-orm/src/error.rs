@@ -1,16 +1,19 @@
 //! Conversions from [`sea_orm::DbErr`] into [`veyrheim_core::ApiError`].
 
-use sea_orm::DbErr;
-use veyrheim_core::ApiError;
+use sea_orm::{DbErr, SqlErr};
+use veyrheim_core::{ApiError, StatusCode};
 
 /// Converts a [`sea_orm::DbErr`] into an appropriate [`ApiError`].
 ///
 /// Mapping summary:
 /// - [`DbErr::RecordNotFound`] / [`DbErr::RecordNotUpdated`] → `404 Not Found`
 /// - [`DbErr::RecordNotInserted`] → `409 Conflict`
+/// - Unique or foreign-key SQL constraint violations (typed via [`DbErr::sql_err`] across SQLite,
+///   PostgreSQL, and MySQL) → `409 Conflict`
+/// - `NOT NULL` or `CHECK` SQL constraint violations → `422 Unprocessable Entity`
 /// - [`DbErr::AccessDenied`] → `403 Forbidden`
 /// - [`DbErr::Type`] / [`DbErr::Json`] → `400 Bad Request`
-/// - All other database errors → `500 Internal Server Error`
+/// - All other database errors → `500 Internal Server Error` (without leaking raw SQL text)
 ///
 /// # Examples
 ///
@@ -23,6 +26,18 @@ use veyrheim_core::ApiError;
 /// assert_eq!(err.status(), StatusCode::NOT_FOUND);
 /// ```
 pub fn db_err_to_api_error(err: DbErr) -> ApiError {
+    match err.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(_)) => {
+            return ApiError::conflict("A record with the same unique value already exists.");
+        }
+        Some(SqlErr::ForeignKeyConstraintViolation(_)) => {
+            return ApiError::conflict(
+                "The operation violates a foreign-key reference constraint.",
+            );
+        }
+        _ => {}
+    }
+
     match err {
         DbErr::RecordNotFound(msg) => ApiError::not_found(msg),
         DbErr::RecordNotUpdated => ApiError::not_found("The target record was not found."),
@@ -36,8 +51,45 @@ pub fn db_err_to_api_error(err: DbErr) -> ApiError {
             "Access denied: cannot perform `{permission}` on `{resource}`."
         )),
         DbErr::Type(msg) | DbErr::Json(msg) => ApiError::bad_request(msg),
-        other => ApiError::internal(other.to_string()),
+        DbErr::Exec(runtime_err) | DbErr::Query(runtime_err) => {
+            classify_runtime_error(&runtime_err.to_string())
+        }
+        _ => ApiError::internal("An unexpected database error occurred."),
     }
+}
+
+fn classify_runtime_error(raw: &str) -> ApiError {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("unique constraint failed")
+        || lower.contains("duplicate key value violates unique constraint")
+        || lower.contains("duplicate entry")
+    {
+        return ApiError::conflict("A record with the same unique value already exists.");
+    }
+    if lower.contains("foreign key constraint failed")
+        || lower.contains("violates foreign key constraint")
+        || lower.contains("a foreign key constraint fails")
+    {
+        return ApiError::conflict("The operation violates a foreign-key reference constraint.");
+    }
+    if lower.contains("not null constraint failed")
+        || lower.contains("check constraint failed")
+        || lower.contains("violates not-null constraint")
+        || lower.contains("violates check constraint")
+        || lower.contains("cannot be null")
+        || lower.contains("check constraint '")
+        || lower.contains("is violated")
+    {
+        return ApiError::custom(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Unprocessable Entity",
+            "The submitted data violates a database integrity constraint.",
+        );
+    }
+    if lower.contains("database is locked") || lower.contains("database table is locked") {
+        return ApiError::conflict("The resource is busy due to a concurrent write; please retry.");
+    }
+    ApiError::internal("An unexpected database error occurred.")
 }
 
 /// Extension trait for converting `Result<T, DbErr>` into `Result<T, ApiError>` ergonomically
@@ -97,5 +149,38 @@ mod tests {
             db_err_to_api_error(DbErr::Custom("boom".into())).status(),
             StatusCode::INTERNAL_SERVER_ERROR
         );
+        assert_eq!(
+            db_err_to_api_error(DbErr::Exec(sea_orm::RuntimeErr::Internal(
+                "UNIQUE constraint failed: users.email".to_owned()
+            )))
+            .status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            db_err_to_api_error(DbErr::Exec(sea_orm::RuntimeErr::Internal(
+                "FOREIGN KEY constraint failed".to_owned()
+            )))
+            .status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            db_err_to_api_error(DbErr::Exec(sea_orm::RuntimeErr::Internal(
+                "CHECK constraint failed: price >= 0".to_owned()
+            )))
+            .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            db_err_to_api_error(DbErr::Exec(sea_orm::RuntimeErr::Internal(
+                "Column 'email' cannot be null".to_owned()
+            )))
+            .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let redacted = db_err_to_api_error(DbErr::Query(sea_orm::RuntimeErr::Internal(
+            "syntax error near SELECT secret_table_23505".to_owned(),
+        )));
+        assert_eq!(redacted.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!redacted.detail().contains("secret_table"));
     }
 }

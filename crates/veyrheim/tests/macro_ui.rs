@@ -18,9 +18,11 @@ fn api_resource_macro_ui() {
     t.compile_fail("tests/ui/fail_patch_missing_provider.rs");
     t.compile_fail("tests/ui/fail_patch_missing_processor.rs");
     t.compile_fail("tests/ui/fail_delete_missing_provider.rs");
-    #[cfg(not(feature = "test-utils"))]
+    #[cfg(not(any(feature = "test-utils", feature = "orm")))]
     t.compile_fail("tests/ui/fail_wrong_provider_trait.rs");
-    #[cfg(feature = "test-utils")]
+    #[cfg(all(feature = "orm", not(feature = "test-utils")))]
+    t.compile_fail("tests/ui/fail_wrong_provider_trait_orm.rs");
+    #[cfg(all(feature = "test-utils", feature = "orm"))]
     t.compile_fail("tests/ui/fail_wrong_provider_trait_all_features.rs");
     t.compile_fail("tests/ui/fail_wrong_resource_provider.rs");
     t.compile_fail("tests/ui/fail_unknown_struct_attr.rs");
