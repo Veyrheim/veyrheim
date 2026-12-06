@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [cli-v0.7.0] - 2026-12-06
+
 ### CLI
 - Updated `veyrheim new` templates to target `veyrheim 0.7` and added documentation UI selection via `--docs` (`swagger`, `scalar`, `redoc`, `all`, or `none`) or an interactive multi-select, defaulting to Swagger UI only (`features = ["openapi", "swagger-ui", "orm", "cache"]`).
 - Changed `veyrheim serve` to treat `--host` and `--port` as optional overrides over `BIND_ADDR` from the process environment, `.env.local`, and `.env` (falling back to `127.0.0.1:3000` only when unset) and to reload `.env` on hot-reload restarts. Updated `veyrheim start` to preserve the unset host or port component from `BIND_ADDR`.
