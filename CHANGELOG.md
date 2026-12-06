@@ -8,6 +8,11 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### Framework
+- Added dedicated `README.md`, `LICENSE.md`, `documentation`, `readme`, and `[package.metadata.docs.rs]` (`all-features = true`) metadata to all workspace crates and verified packaging inclusion in `scripts/release.sh check`.
+- Fixed `veyrheim-test`'s `StaticFixtureProvider` to honor partial pagination consistently with `InMemoryStore`.
+- Removed dead code and consolidated duplicated helpers across `veyrheim-core`, `veyrheim-macros`, `veyrheim-http`, `veyrheim-openapi`, `veyrheim-jsonld`, `veyrheim-cache`, `veyrheim-orm`, and `examples/bookstore` (which now delegates database URL validation and connection setup to `veyrheim::orm`), while expanding test coverage across all workspace crates.
+
 ## [cli-v0.4.0] - 2026-12-06
 
 ### CLI
