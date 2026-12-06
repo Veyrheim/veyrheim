@@ -13,7 +13,7 @@
       "name": "MIT",
       "url": "https://opensource.org/licenses/MIT"
     },
-    "version": "0.5.0",
+    "version": "0.6.0",
     "x-logo": {
       "url": "https://raw.githubusercontent.com/Veyrheim/brand/main/svg/veyrheim-logo-light.svg",
       "altText": "Korsholm Atelier API"
@@ -11492,7 +11492,7 @@
           "version": {
             "type": "string",
             "examples": [
-              "0.5.0"
+              "0.6.0"
             ]
           }
         }
