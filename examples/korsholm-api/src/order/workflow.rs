@@ -67,10 +67,185 @@ pub fn is_valid_transition(from: &str, to: &str) -> bool {
     )
 }
 
+struct ReservedLine {
+    variant: product_variant::entity::Model,
+    product_name: String,
+    quantity: i32,
+    line_total: Decimal,
+}
+
+async fn load_and_validate_cart(
+    txn: &sea_orm::DatabaseTransaction,
+    cart_id: Uuid,
+    caller_id: Uuid,
+    admin: bool,
+    addr_id: Uuid,
+) -> Result<
+    (
+        cart::entity::Model,
+        address::entity::Model,
+        Vec<cart_item::entity::Model>,
+    ),
+    ApiError,
+> {
+    let cart_model = cart::entity::Entity::find_by_id(cart_id)
+        .one(txn)
+        .await
+        .into_api_error()?
+        .ok_or_else(|| ApiError::not_found(format!("Cart `{cart_id}` was not found.")))?;
+    if !admin && cart_model.user_id != caller_id {
+        return Err(ApiError::forbidden(
+            "You may only check out your own shopping cart.",
+        ));
+    }
+    if cart_model.status != "open" {
+        return Err(ApiError::conflict(
+            "This shopping cart has already been checked out.",
+        ));
+    }
+
+    let addr_model = address::entity::Entity::find_by_id(addr_id)
+        .one(txn)
+        .await
+        .into_api_error()?
+        .ok_or_else(|| {
+            ApiError::validation(vec![ConstraintViolation::new(
+                "shipping_address",
+                format!("Shipping address `{addr_id}` does not exist."),
+            )])
+        })?;
+    if !admin && addr_model.user_id != cart_model.user_id {
+        return Err(ApiError::forbidden(
+            "Shipping address does not belong to the cart owner.",
+        ));
+    }
+
+    let lines = cart_item::entity::Entity::find()
+        .filter(cart_item::entity::Column::CartId.eq(cart_id))
+        .all(txn)
+        .await
+        .into_api_error()?;
+    if lines.is_empty() {
+        return Err(ApiError::validation(vec![ConstraintViolation::new(
+            "cart",
+            "Cannot check out an empty shopping cart.",
+        )]));
+    }
+
+    Ok((cart_model, addr_model, lines))
+}
+
+async fn reserve_cart_lines(
+    txn: &sea_orm::DatabaseTransaction,
+    lines: &[cart_item::entity::Model],
+) -> Result<(Decimal, Vec<ReservedLine>), ApiError> {
+    let mut subtotal = Decimal::ZERO;
+    let mut snapshots = Vec::with_capacity(lines.len());
+    for line in lines {
+        let variant = product_variant::entity::Entity::find_by_id(line.variant_id)
+            .one(txn)
+            .await
+            .into_api_error()?
+            .ok_or_else(|| {
+                ApiError::validation(vec![ConstraintViolation::new(
+                    "variant",
+                    format!("Variant `{}` is no longer available.", line.variant_id),
+                )])
+            })?;
+        if !variant.is_active {
+            return Err(ApiError::validation(vec![ConstraintViolation::new(
+                "variant",
+                format!("SKU `{}` is no longer active.", variant.sku),
+            )]));
+        }
+        if variant.stock_quantity < line.quantity {
+            return Err(ApiError::validation(vec![ConstraintViolation::new(
+                "quantity",
+                format!(
+                    "Insufficient stock for SKU `{}` (requested {}, available {}).",
+                    variant.sku, line.quantity, variant.stock_quantity
+                ),
+            )]));
+        }
+
+        let prod = product::entity::Entity::find_by_id(variant.product_id)
+            .one(txn)
+            .await
+            .into_api_error()?
+            .ok_or_else(|| ApiError::internal("Variant references missing product."))?;
+
+        let decremented = product_variant::entity::Entity::update_many()
+            .col_expr(
+                product_variant::entity::Column::StockQuantity,
+                Expr::col(product_variant::entity::Column::StockQuantity).sub(line.quantity),
+            )
+            .filter(product_variant::entity::Column::Id.eq(variant.id))
+            .filter(product_variant::entity::Column::StockQuantity.gte(line.quantity))
+            .exec(txn)
+            .await
+            .into_api_error()?;
+        if decremented.rows_affected != 1 {
+            return Err(ApiError::validation(vec![ConstraintViolation::new(
+                "quantity",
+                format!(
+                    "Insufficient stock for SKU `{}` (requested {}).",
+                    variant.sku, line.quantity
+                ),
+            )]));
+        }
+
+        let line_total = (variant.price * Decimal::from(line.quantity)).round_dp(2);
+        subtotal += line_total;
+        snapshots.push(ReservedLine {
+            variant,
+            product_name: prod.name,
+            quantity: line.quantity,
+            line_total,
+        });
+    }
+    Ok((subtotal, snapshots))
+}
+
+async fn apply_promo_if_present(
+    txn: &sea_orm::DatabaseTransaction,
+    requested_promo: Option<String>,
+    subtotal: Decimal,
+) -> Result<(Option<String>, Decimal), ApiError> {
+    let Some(code) = requested_promo else {
+        return Ok((None, Decimal::ZERO));
+    };
+    let (promo_opt, eval) = lookup_and_evaluate_promo(txn, &code, subtotal).await?;
+    let discount = eval.map_err(|reason| {
+        ApiError::validation(vec![ConstraintViolation::new("promo_code", reason)])
+    })?;
+    if let Some(promo_model) = promo_opt {
+        let mut promo_update = promo_code::entity::Entity::update_many()
+            .col_expr(
+                promo_code::entity::Column::UsedCount,
+                Expr::col(promo_code::entity::Column::UsedCount).add(1),
+            )
+            .filter(promo_code::entity::Column::Id.eq(promo_model.id))
+            .filter(promo_code::entity::Column::IsActive.eq(true));
+        if let Some(cap) = promo_model.max_uses {
+            promo_update = promo_update.filter(promo_code::entity::Column::UsedCount.lt(cap));
+        }
+        let redeemed = promo_update.exec(txn).await.into_api_error()?;
+        if redeemed.rows_affected != 1 {
+            return Err(ApiError::validation(vec![ConstraintViolation::new(
+                "promo_code",
+                format!(
+                    "Promo code `{}` has reached its redemption limit.",
+                    promo_model.code
+                ),
+            )]));
+        }
+    }
+    Ok((Some(code), discount))
+}
+
 /// Executes an ACID checkout transaction converting an open [`cart::Cart`] into an [`Order`].
 #[processor(db: DatabaseConnection)]
 impl Processor<Order, CheckoutInput, Order> for CheckoutCartProcessor {
-    #[allow(clippy::too_many_lines)]
     async fn process(
         &self,
         input: CheckoutInput,
@@ -83,150 +258,23 @@ impl Processor<Order, CheckoutInput, Order> for CheckoutCartProcessor {
             .ok_or_else(|| ApiError::bad_request("Missing `{id}` cart path segment."))?;
 
         let txn = self.db.begin().await.into_api_error()?;
-
-        let cart_model = cart::entity::Entity::find_by_id(cart_id)
-            .one(&txn)
-            .await
-            .into_api_error()?
-            .ok_or_else(|| ApiError::not_found(format!("Cart `{cart_id}` was not found.")))?;
-        if !admin && cart_model.user_id != caller_id {
-            return Err(ApiError::forbidden(
-                "You may only check out your own shopping cart.",
-            ));
-        }
-        if cart_model.status != "open" {
-            return Err(ApiError::conflict(
-                "This shopping cart has already been checked out.",
-            ));
-        }
-
-        let addr_id = input.shipping_address.into_id();
-        let addr_model = address::entity::Entity::find_by_id(addr_id)
-            .one(&txn)
-            .await
-            .into_api_error()?
-            .ok_or_else(|| {
-                ApiError::validation(vec![ConstraintViolation::new(
-                    "shipping_address",
-                    format!("Shipping address `{addr_id}` does not exist."),
-                )])
-            })?;
-        if !admin && addr_model.user_id != cart_model.user_id {
-            return Err(ApiError::forbidden(
-                "Shipping address does not belong to the cart owner.",
-            ));
-        }
-
-        let lines = cart_item::entity::Entity::find()
-            .filter(cart_item::entity::Column::CartId.eq(cart_id))
-            .all(&txn)
-            .await
-            .into_api_error()?;
-        if lines.is_empty() {
-            return Err(ApiError::validation(vec![ConstraintViolation::new(
-                "cart",
-                "Cannot check out an empty shopping cart.",
-            )]));
-        }
-
-        let mut subtotal = Decimal::ZERO;
-        let mut snapshots = Vec::with_capacity(lines.len());
-        for line in &lines {
-            let variant = product_variant::entity::Entity::find_by_id(line.variant_id)
-                .one(&txn)
-                .await
-                .into_api_error()?
-                .ok_or_else(|| {
-                    ApiError::validation(vec![ConstraintViolation::new(
-                        "variant",
-                        format!("Variant `{}` is no longer available.", line.variant_id),
-                    )])
-                })?;
-            if !variant.is_active {
-                return Err(ApiError::validation(vec![ConstraintViolation::new(
-                    "variant",
-                    format!("SKU `{}` is no longer active.", variant.sku),
-                )]));
-            }
-            if variant.stock_quantity < line.quantity {
-                return Err(ApiError::validation(vec![ConstraintViolation::new(
-                    "quantity",
-                    format!(
-                        "Insufficient stock for SKU `{}` (requested {}, available {}).",
-                        variant.sku, line.quantity, variant.stock_quantity
-                    ),
-                )]));
-            }
-
-            let prod = product::entity::Entity::find_by_id(variant.product_id)
-                .one(&txn)
-                .await
-                .into_api_error()?
-                .ok_or_else(|| ApiError::internal("Variant references missing product."))?;
-
-            let decremented = product_variant::entity::Entity::update_many()
-                .col_expr(
-                    product_variant::entity::Column::StockQuantity,
-                    Expr::col(product_variant::entity::Column::StockQuantity).sub(line.quantity),
-                )
-                .filter(product_variant::entity::Column::Id.eq(variant.id))
-                .filter(product_variant::entity::Column::StockQuantity.gte(line.quantity))
-                .exec(&txn)
-                .await
-                .into_api_error()?;
-            if decremented.rows_affected != 1 {
-                return Err(ApiError::validation(vec![ConstraintViolation::new(
-                    "quantity",
-                    format!(
-                        "Insufficient stock for SKU `{}` (requested {}).",
-                        variant.sku, line.quantity
-                    ),
-                )]));
-            }
-
-            let line_total = (variant.price * Decimal::from(line.quantity)).round_dp(2);
-            subtotal += line_total;
-            snapshots.push((variant, prod.name, line.quantity, line_total));
-        }
+        let (cart_model, addr_model, lines) = load_and_validate_cart(
+            &txn,
+            cart_id,
+            caller_id,
+            admin,
+            input.shipping_address.into_id(),
+        )
+        .await?;
+        let (subtotal, snapshots) = reserve_cart_lines(&txn, &lines).await?;
 
         let requested_promo = input
             .promo_code
             .or(cart_model.promo_code.clone())
             .map(|c| c.trim().to_ascii_uppercase())
             .filter(|c| !c.is_empty());
-
-        let (applied_promo_code, discount_amount) = if let Some(code) = requested_promo {
-            let (promo_opt, eval) = lookup_and_evaluate_promo(&txn, &code, subtotal).await?;
-            let discount = eval.map_err(|reason| {
-                ApiError::validation(vec![ConstraintViolation::new("promo_code", reason)])
-            })?;
-            if let Some(promo_model) = promo_opt {
-                let mut promo_update = promo_code::entity::Entity::update_many()
-                    .col_expr(
-                        promo_code::entity::Column::UsedCount,
-                        Expr::col(promo_code::entity::Column::UsedCount).add(1),
-                    )
-                    .filter(promo_code::entity::Column::Id.eq(promo_model.id))
-                    .filter(promo_code::entity::Column::IsActive.eq(true));
-                if let Some(cap) = promo_model.max_uses {
-                    promo_update =
-                        promo_update.filter(promo_code::entity::Column::UsedCount.lt(cap));
-                }
-                let redeemed = promo_update.exec(&txn).await.into_api_error()?;
-                if redeemed.rows_affected != 1 {
-                    return Err(ApiError::validation(vec![ConstraintViolation::new(
-                        "promo_code",
-                        format!(
-                            "Promo code `{}` has reached its redemption limit.",
-                            promo_model.code
-                        ),
-                    )]));
-                }
-            }
-            (Some(code), discount)
-        } else {
-            (None, Decimal::ZERO)
-        };
+        let (applied_promo_code, discount_amount) =
+            apply_promo_if_present(&txn, requested_promo, subtotal).await?;
 
         let now = Utc::now();
         let cart_claimed = cart::entity::Entity::update_many()
@@ -269,18 +317,18 @@ impl Processor<Order, CheckoutInput, Order> for CheckoutCartProcessor {
         .await
         .into_api_error()?;
 
-        for (variant, product_name, quantity, line_total) in snapshots {
+        for line in snapshots {
             order_item::entity::ActiveModel {
                 id: Set(Uuid::now_v7()),
                 order_id: Set(order_id),
-                variant_id: Set(variant.id),
-                product_name: Set(product_name),
-                sku: Set(variant.sku),
-                size: Set(variant.size),
-                color: Set(variant.color),
-                quantity: Set(quantity),
-                unit_price: Set(variant.price),
-                line_total: Set(line_total),
+                variant_id: Set(line.variant.id),
+                product_name: Set(line.product_name),
+                sku: Set(line.variant.sku),
+                size: Set(line.variant.size),
+                color: Set(line.variant.color),
+                quantity: Set(line.quantity),
+                unit_price: Set(line.variant.price),
+                line_total: Set(line.line_total),
             }
             .insert(&txn)
             .await

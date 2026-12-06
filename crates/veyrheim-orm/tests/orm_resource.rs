@@ -9,7 +9,10 @@ use veyrheim_core::{
     PaginationInput, ProcessContext, Processor, ResourceMetadata, SingleId, StateRegistry,
     StatusCode, ValidateResource,
 };
-use veyrheim_orm::{OrmMutableResource, OrmProcessor, OrmProvider, OrmResource, connect};
+use veyrheim_orm::{
+    OrmCollectionProvider, OrmCreateProcessor, OrmDeleteProcessor, OrmItemProvider,
+    OrmMutableResource, OrmProcessor, OrmProvider, OrmResource, OrmUpdateProcessor, connect,
+};
 
 mod tag_entity {
     use sea_orm::entity::prelude::*;
@@ -256,6 +259,125 @@ async fn orm_provider_and_processor_crud_and_unique_conflict_on_sqlite() {
             .unwrap()
             .is_none()
     );
+
+    let get_proc_ctx = ProcessContext::<TagResource>::new(None, None, &GET_OP, None);
+    let unsupported_err = processor
+        .process(tag(Uuid::nil(), "ignored"), &get_proc_ctx)
+        .await
+        .expect_err("GET is unsupported on OrmProcessor");
+    assert_eq!(unsupported_err.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    drop(db);
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn single_operation_orm_providers_and_processors_work_via_registry() {
+    let db_path =
+        std::env::temp_dir().join(format!("veyrheim_orm_single_{}.sqlite", Uuid::now_v7()));
+    let url = format!("sqlite://{}", db_path.display());
+    let db = connect(&url).await.expect("connect sqlite");
+    let schema = Schema::new(db.get_database_backend());
+    db.execute(&schema.create_table_from_entity(tag_entity::Entity))
+        .await
+        .expect("create table");
+
+    let mut registry = StateRegistry::new();
+    registry.insert_state(db.clone());
+
+    let item_provider = OrmItemProvider::<TagResource>::from_registry(&registry)
+        .unwrap()
+        .unwrap();
+    let col_provider = OrmCollectionProvider::<TagResource>::from_registry(&registry)
+        .unwrap()
+        .unwrap();
+    let create_proc = OrmCreateProcessor::<TagResource>::from_registry(&registry)
+        .unwrap()
+        .unwrap();
+    let update_proc = OrmUpdateProcessor::<TagResource>::from_registry(&registry)
+        .unwrap()
+        .unwrap();
+    let delete_proc = OrmDeleteProcessor::<TagResource>::from_registry(&registry)
+        .unwrap()
+        .unwrap();
+
+    let post_ctx = ProcessContext::<TagResource>::new(None, None, &POST_OP, None);
+    let created = create_proc
+        .process(
+            TagResource {
+                id: Uuid::nil(),
+                slug: "linen".to_owned(),
+            },
+            &post_ctx,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(created.slug, "linen");
+
+    let item_ctx = ItemContext::<TagResource>::new(SingleId::new(created.id), &GET_OP, None);
+    let fetched = item_provider.provide(&item_ctx).await.unwrap().unwrap();
+    assert_eq!(fetched.slug, "linen");
+
+    let col_ctx = CollectionContext::<TagResource>::new(
+        (),
+        PaginationInput::from_query_params(
+            &veyrheim_core::QueryParams::default(),
+            PaginationConfig::DEFAULT,
+        )
+        .unwrap(),
+        &LIST_OP,
+        None,
+    );
+    let page = col_provider.provide(&col_ctx).await.unwrap();
+    assert_eq!(page.items.len(), 1);
+
+    let patch_ctx_no_prev =
+        ProcessContext::<TagResource>::new(Some(SingleId::new(created.id)), None, &PATCH_OP, None);
+    let updated = update_proc
+        .process(
+            TagResource {
+                id: created.id,
+                slug: "flax-linen".to_owned(),
+            },
+            &patch_ctx_no_prev,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated.slug, "flax-linen");
+
+    let combined_proc = OrmProcessor::<TagResource>::from_registry(&registry)
+        .unwrap()
+        .unwrap();
+    let updated_again = combined_proc
+        .process(
+            TagResource {
+                id: created.id,
+                slug: "organic-linen".to_owned(),
+            },
+            &patch_ctx_no_prev,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated_again.slug, "organic-linen");
+
+    let del_ctx = ProcessContext::<TagResource>::new(
+        Some(SingleId::new(created.id)),
+        Some(updated_again.clone()),
+        &DEL_OP,
+        None,
+    );
+    assert!(
+        delete_proc
+            .process(updated_again, &del_ctx)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(item_provider.provide(&item_ctx).await.unwrap().is_none());
 
     drop(db);
     let _ = std::fs::remove_file(&db_path);

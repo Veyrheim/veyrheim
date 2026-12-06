@@ -146,6 +146,31 @@ mod tests {
             StatusCode::BAD_REQUEST
         );
         assert_eq!(
+            db_err_to_api_error(DbErr::Json("bad json".into())).status(),
+            StatusCode::BAD_REQUEST
+        );
+        let denied = db_err_to_api_error(DbErr::AccessDenied {
+            permission: "DELETE".to_owned(),
+            resource: "orders".to_owned(),
+        });
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        assert!(denied.detail().contains("DELETE"));
+        assert!(denied.detail().contains("orders"));
+        assert_eq!(
+            db_err_to_api_error(DbErr::Exec(sea_orm::RuntimeErr::Internal(
+                "database is locked".to_owned()
+            )))
+            .status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            db_err_to_api_error(DbErr::Query(sea_orm::RuntimeErr::Internal(
+                "database table is locked".to_owned()
+            )))
+            .status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
             db_err_to_api_error(DbErr::Custom("boom".into())).status(),
             StatusCode::INTERNAL_SERVER_ERROR
         );

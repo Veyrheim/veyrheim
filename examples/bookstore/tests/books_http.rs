@@ -633,3 +633,139 @@ backend_tests!(
     landing_page_serves_html_and_links_to_live_api_sections_mysql,
     run_landing_page_serves_html_and_links_to_live_api_sections
 );
+
+#[allow(clippy::too_many_lines)]
+async fn run_author_and_review_crud_and_error_paths(db: DatabaseConnection) {
+    let (base, _server) = spawn_bookstore(&db).await;
+    let client = Client::new();
+
+    let (author_id, author_iri) = create_author(&client, &base, "Ursula K. Le Guin").await;
+
+    let list_resp = client
+        .get(format!("{base}/api/authors"))
+        .header(ACCEPT, "application/ld+json")
+        .send()
+        .await
+        .expect("list authors");
+    assert_eq!(list_resp.status(), StatusCode::OK);
+    let list_body: Value = list_resp.json().await.expect("json");
+    assert_eq!(list_body["hydra:totalItems"], 1);
+    assert_eq!(list_body["hydra:member"][0]["name"], "Ursula K. Le Guin");
+
+    let item_resp = client
+        .get(format!("{base}{author_iri}"))
+        .header(ACCEPT, "application/ld+json")
+        .send()
+        .await
+        .expect("get author");
+    assert_eq!(item_resp.status(), StatusCode::OK);
+    let item_body: Value = item_resp.json().await.expect("json");
+    assert_eq!(item_body["id"], author_id.to_string());
+
+    let patch_resp = client
+        .patch(format!("{base}{author_iri}"))
+        .header(ACCEPT, "application/ld+json")
+        .header(CONTENT_TYPE, "application/merge-patch+json")
+        .body(json!({ "bio": "Author of Earthsea and The Dispossessed." }).to_string())
+        .send()
+        .await
+        .expect("patch author");
+    assert_eq!(patch_resp.status(), StatusCode::OK);
+    let patched: Value = patch_resp.json().await.expect("json");
+    assert_eq!(patched["bio"], "Author of Earthsea and The Dispossessed.");
+
+    let book_resp = post_jsonld(
+        &client,
+        &format!("{base}/api/books"),
+        json!({
+            "title": "A Wizard of Earthsea",
+            "price": "14.50",
+            "published_year": 1968,
+            "author": author_iri
+        }),
+    )
+    .await;
+    assert_eq!(book_resp.status(), StatusCode::CREATED);
+    let book_body: Value = book_resp.json().await.expect("json");
+    let book_iri = book_body["@id"].as_str().expect("book iri").to_owned();
+
+    let rev_resp = post_jsonld(
+        &client,
+        &format!("{base}/api/reviews"),
+        json!({
+            "book": book_iri,
+            "reviewerName": "Ged",
+            "rating": 5,
+            "comment": "Timeless fantasy."
+        }),
+    )
+    .await;
+    assert_eq!(rev_resp.status(), StatusCode::CREATED);
+    let rev_body: Value = rev_resp.json().await.expect("json");
+    let rev_id = assert_uuid_v7(rev_body["id"].as_str().expect("review uuid"));
+    let rev_iri = format!("/api/reviews/{rev_id}");
+
+    let revs_list = client
+        .get(format!("{base}/api/reviews"))
+        .header(ACCEPT, "application/ld+json")
+        .send()
+        .await
+        .expect("list reviews");
+    assert_eq!(revs_list.status(), StatusCode::OK);
+    let revs_json: Value = revs_list.json().await.expect("json");
+    assert_eq!(revs_json["hydra:totalItems"], 1);
+
+    let rev_get = client
+        .get(format!("{base}{rev_iri}"))
+        .header(ACCEPT, "application/ld+json")
+        .send()
+        .await
+        .expect("get review");
+    assert_eq!(rev_get.status(), StatusCode::OK);
+    let rev_item: Value = rev_get.json().await.expect("json");
+    assert_eq!(rev_item["reviewerName"], "Ged");
+
+    let rev_del = client
+        .delete(format!("{base}{rev_iri}"))
+        .send()
+        .await
+        .expect("delete review");
+    assert_eq!(rev_del.status(), StatusCode::NO_CONTENT);
+
+    let rev_missing = client
+        .get(format!("{base}{rev_iri}"))
+        .header(ACCEPT, "application/ld+json")
+        .send()
+        .await
+        .expect("get deleted review");
+    assert_eq!(rev_missing.status(), StatusCode::NOT_FOUND);
+
+    let book_del = client
+        .delete(format!("{base}{book_iri}"))
+        .send()
+        .await
+        .expect("delete book");
+    assert_eq!(book_del.status(), StatusCode::NO_CONTENT);
+
+    let author_del = client
+        .delete(format!("{base}{author_iri}"))
+        .send()
+        .await
+        .expect("delete author");
+    assert_eq!(author_del.status(), StatusCode::NO_CONTENT);
+
+    let missing_author = client
+        .get(format!("{base}/api/authors/{}", Uuid::now_v7()))
+        .header(ACCEPT, "application/ld+json")
+        .send()
+        .await
+        .expect("get missing author");
+    assert_eq!(missing_author.status(), StatusCode::NOT_FOUND);
+}
+
+backend_tests!(
+    author_and_review_crud_and_error_paths_over_real_http,
+    author_and_review_crud_and_error_paths_over_real_http_postgres,
+    author_and_review_crud_and_error_paths_over_real_http_mysql,
+    run_author_and_review_crud_and_error_paths
+);

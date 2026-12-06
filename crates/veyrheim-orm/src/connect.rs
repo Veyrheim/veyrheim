@@ -136,7 +136,11 @@ pub async fn connect(database_url: &str) -> Result<DatabaseConnection, DbErr> {
 ///
 /// Returns [`DbErr`] if `DATABASE_URL` is unset, invalid, or unreachable.
 pub async fn connect_from_env() -> Result<DatabaseConnection, DbErr> {
-    let url = std::env::var("DATABASE_URL").map_err(|_| {
+    connect_from_env_var("DATABASE_URL").await
+}
+
+async fn connect_from_env_var(var_name: &str) -> Result<DatabaseConnection, DbErr> {
+    let url = std::env::var(var_name).map_err(|_| {
         DbErr::Custom(
             "DATABASE_URL is not set. Configure a file-backed sqlite://, postgres://, or mysql:// URL in `.env` or your environment."
                 .to_owned(),
@@ -154,6 +158,10 @@ mod tests {
         assert_eq!(
             validate_database_url("sqlite://app.sqlite").unwrap(),
             "sqlite://app.sqlite?mode=rwc"
+        );
+        assert_eq!(
+            validate_database_url("sqlite://app.sqlite?cache=shared").unwrap(),
+            "sqlite://app.sqlite?cache=shared&mode=rwc"
         );
         assert_eq!(
             validate_database_url("sqlite:///tmp/app.sqlite?mode=rwc").unwrap(),
@@ -187,5 +195,32 @@ mod tests {
             .to_string();
         assert!(bad_err.contains("postgress"));
         assert!(!bad_err.contains("topsecret"));
+    }
+
+    #[tokio::test]
+    async fn connect_creates_nested_sqlite_parent_directories() {
+        let base_dir =
+            std::env::temp_dir().join(format!("veyrheim_orm_nested_{}", uuid::Uuid::now_v7()));
+        let db_path = base_dir.join("deep").join("nested").join("app.sqlite");
+        assert!(!base_dir.exists());
+
+        let url = format!("sqlite://{}", db_path.display());
+        let db = connect(&url)
+            .await
+            .expect("connect should create nested parent directories");
+        assert!(db_path.exists());
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&base_dir);
+    }
+
+    #[tokio::test]
+    async fn connect_from_env_errors_when_var_is_missing() {
+        let missing_var = format!("VEYRHEIM_ORM_MISSING_URL_{}", uuid::Uuid::now_v7().simple());
+        let err = connect_from_env_var(&missing_var)
+            .await
+            .expect_err("missing env var must fail")
+            .to_string();
+        assert!(err.contains("DATABASE_URL is not set"));
     }
 }

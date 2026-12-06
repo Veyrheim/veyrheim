@@ -67,6 +67,84 @@ pub trait OrmMutableResource: OrmResource {
     ) -> Result<<Self::Entity as EntityTrait>::ActiveModel, ApiError>;
 }
 
+async fn provide_item<R>(
+    db: &DatabaseConnection,
+    ctx: &ItemContext<R, SingleId<R::Id>>,
+) -> Result<Option<R>, ApiError>
+where
+    R: OrmResource,
+    R::Id: Into<<<R::Entity as EntityTrait>::PrimaryKey as PrimaryKeyTrait>::ValueType>,
+{
+    let row = R::Entity::find_by_id(ctx.id().clone().into())
+        .one(db)
+        .await
+        .into_api_error()?;
+    Ok(row.map(R::from_model))
+}
+
+async fn provide_collection<R>(
+    db: &DatabaseConnection,
+    ctx: &CollectionContext<R, ()>,
+) -> Result<Page<R>, ApiError>
+where
+    R: OrmResource,
+    <R::Entity as EntityTrait>::Model: Sync,
+{
+    let query = R::base_query(ctx)
+        .apply_filters(ctx.filters(), R::column)
+        .apply_order(ctx.order(), R::column);
+    paginate(query, ctx.pagination(), db, R::from_model).await
+}
+
+async fn process_create<R>(db: &DatabaseConnection, data: R) -> Result<Option<R>, ApiError>
+where
+    R: OrmMutableResource,
+    <R::Entity as EntityTrait>::ActiveModel:
+        ActiveModelTrait<Entity = R::Entity> + ActiveModelBehavior + Send,
+    <R::Entity as EntityTrait>::Model: IntoActiveModel<<R::Entity as EntityTrait>::ActiveModel>,
+{
+    let saved = data
+        .into_create_model()?
+        .insert(db)
+        .await
+        .into_api_error()?;
+    Ok(Some(R::from_model(saved)))
+}
+
+async fn process_update<R>(
+    db: &DatabaseConnection,
+    data: R,
+    ctx: &ProcessContext<R, R::UriVariables>,
+) -> Result<Option<R>, ApiError>
+where
+    R: OrmMutableResource,
+    <R::Entity as EntityTrait>::ActiveModel:
+        ActiveModelTrait<Entity = R::Entity> + ActiveModelBehavior + Send,
+    <R::Entity as EntityTrait>::Model: IntoActiveModel<<R::Entity as EntityTrait>::ActiveModel>,
+{
+    let id = ctx
+        .previous_data()
+        .map_or_else(|| data.id().clone(), |prev| prev.id().clone());
+    let updated = data
+        .into_update_model(id)?
+        .update(db)
+        .await
+        .into_api_error()?;
+    Ok(Some(R::from_model(updated)))
+}
+
+async fn process_delete<R>(db: &DatabaseConnection, data: &R) -> Result<Option<R>, ApiError>
+where
+    R: OrmResource,
+    R::Id: Into<<<R::Entity as EntityTrait>::PrimaryKey as PrimaryKeyTrait>::ValueType>,
+{
+    R::Entity::delete_by_id(data.id().clone().into())
+        .exec(db)
+        .await
+        .into_api_error()?;
+    Ok(None)
+}
+
 /// Explicit `SeaORM` single-item [`ItemProvider`] for any [`OrmResource`].
 ///
 /// Automatically resolves `DatabaseConnection` from `App::state(db)` at startup.
@@ -97,11 +175,7 @@ where
     }
 
     async fn provide(&self, ctx: &ItemContext<R, SingleId<R::Id>>) -> Result<Option<R>, ApiError> {
-        let row = R::Entity::find_by_id(ctx.id().clone().into())
-            .one(&self.db)
-            .await
-            .into_api_error()?;
-        Ok(row.map(R::from_model))
+        provide_item(&self.db, ctx).await
     }
 }
 
@@ -136,10 +210,7 @@ where
     }
 
     async fn provide(&self, ctx: &CollectionContext<R, ()>) -> Result<Page<R>, ApiError> {
-        let query = R::base_query(ctx)
-            .apply_filters(ctx.filters(), R::column)
-            .apply_order(ctx.order(), R::column);
-        paginate(query, ctx.pagination(), &self.db, R::from_model).await
+        provide_collection(&self.db, ctx).await
     }
 }
 
@@ -174,11 +245,7 @@ where
     }
 
     async fn provide(&self, ctx: &ItemContext<R, SingleId<R::Id>>) -> Result<Option<R>, ApiError> {
-        let row = R::Entity::find_by_id(ctx.id().clone().into())
-            .one(&self.db)
-            .await
-            .into_api_error()?;
-        Ok(row.map(R::from_model))
+        provide_item(&self.db, ctx).await
     }
 }
 
@@ -194,10 +261,7 @@ where
     }
 
     async fn provide(&self, ctx: &CollectionContext<R, ()>) -> Result<Page<R>, ApiError> {
-        let query = R::base_query(ctx)
-            .apply_filters(ctx.filters(), R::column)
-            .apply_order(ctx.order(), R::column);
-        paginate(query, ctx.pagination(), &self.db, R::from_model).await
+        provide_collection(&self.db, ctx).await
     }
 }
 
@@ -235,12 +299,7 @@ where
         data: R,
         _ctx: &ProcessContext<R, R::UriVariables>,
     ) -> Result<Option<R>, ApiError> {
-        let saved = data
-            .into_create_model()?
-            .insert(&self.db)
-            .await
-            .into_api_error()?;
-        Ok(Some(R::from_model(saved)))
+        process_create(&self.db, data).await
     }
 }
 
@@ -278,15 +337,7 @@ where
         data: R,
         ctx: &ProcessContext<R, R::UriVariables>,
     ) -> Result<Option<R>, ApiError> {
-        let id = ctx
-            .previous_data()
-            .map_or_else(|| data.id().clone(), |prev| prev.id().clone());
-        let updated = data
-            .into_update_model(id)?
-            .update(&self.db)
-            .await
-            .into_api_error()?;
-        Ok(Some(R::from_model(updated)))
+        process_update(&self.db, data, ctx).await
     }
 }
 
@@ -322,11 +373,7 @@ where
         data: R,
         _ctx: &ProcessContext<R, R::UriVariables>,
     ) -> Result<Option<R>, ApiError> {
-        R::Entity::delete_by_id(data.id().clone().into())
-            .exec(&self.db)
-            .await
-            .into_api_error()?;
-        Ok(None)
+        process_delete(&self.db, &data).await
     }
 }
 
@@ -370,32 +417,9 @@ where
         ctx: &ProcessContext<R, R::UriVariables>,
     ) -> Result<Option<R>, ApiError> {
         match ctx.operation().kind {
-            OperationKind::Post => {
-                let saved = data
-                    .into_create_model()?
-                    .insert(&self.db)
-                    .await
-                    .into_api_error()?;
-                Ok(Some(R::from_model(saved)))
-            }
-            OperationKind::Put | OperationKind::Patch => {
-                let id = ctx
-                    .previous_data()
-                    .map_or_else(|| data.id().clone(), |prev| prev.id().clone());
-                let updated = data
-                    .into_update_model(id)?
-                    .update(&self.db)
-                    .await
-                    .into_api_error()?;
-                Ok(Some(R::from_model(updated)))
-            }
-            OperationKind::Delete => {
-                R::Entity::delete_by_id(data.id().clone().into())
-                    .exec(&self.db)
-                    .await
-                    .into_api_error()?;
-                Ok(None)
-            }
+            OperationKind::Post => process_create(&self.db, data).await,
+            OperationKind::Put | OperationKind::Patch => process_update(&self.db, data, ctx).await,
+            OperationKind::Delete => process_delete(&self.db, &data).await,
             _ => Err(ApiError::internal(
                 "OrmProcessor only handles POST, PUT, PATCH, and DELETE operations.",
             )),

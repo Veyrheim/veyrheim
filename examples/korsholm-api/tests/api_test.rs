@@ -1018,3 +1018,365 @@ async fn back_to_back_checkouts_unique_order_numbers_promo_cap_and_currency_lock
     let order2_num = order2.json()["order_number"].as_str().unwrap().to_owned();
     assert_ne!(order1_num, order2_num);
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn address_crud_default_toggle_ownership_and_order_item_access() {
+    let (_guard, app) = boot_seeded_env().await;
+    let anon = TestClient::from_app(app);
+    let claire = anon
+        .clone()
+        .with_bearer_token(login_token(&anon, CUSTOMER_EMAIL, CUSTOMER_PASS).await);
+
+    let other_reg = anon
+        .post(
+            "/api/auth/register",
+            &json!({
+                "email": "mads.addr@example.com",
+                "password": "MadsPassword2026!",
+                "full_name": "Mads Nielsen"
+            }),
+        )
+        .await;
+    other_reg.assert_created();
+    let other_jwt = other_reg.json()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other = anon.clone().with_bearer_token(other_jwt);
+
+    let created = claire
+        .post(
+            "/api/addresses",
+            &json!({
+                "label": "Studio",
+                "recipient_name": "Claire Lindqvist",
+                "line1": "Bredgade 45",
+                "city": "Copenhagen",
+                "postal_code": "1260",
+                "country_code": "DK",
+                "is_default": true
+            }),
+        )
+        .await;
+    created
+        .assert_created()
+        .assert_json_contains(&json!({ "label": "Studio", "is_default": true }));
+    let addr_id = created.json()["id"].as_str().unwrap().to_owned();
+
+    let list = claire.get("/api/addresses").await;
+    list.assert_ok();
+    assert!(list.json()["hydra:totalItems"].as_u64().unwrap() >= 2);
+
+    claire
+        .get(&format!("/api/addresses/{addr_id}"))
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({ "city": "Copenhagen" }));
+
+    other
+        .get(&format!("/api/addresses/{addr_id}"))
+        .await
+        .assert_hydra_error(403);
+    other
+        .patch(
+            &format!("/api/addresses/{addr_id}"),
+            &json!({ "city": "Malmo" }),
+        )
+        .await
+        .assert_hydra_error(403);
+    other
+        .delete(&format!("/api/addresses/{addr_id}"))
+        .await
+        .assert_hydra_error(403);
+
+    claire
+        .patch(
+            &format!("/api/addresses/{addr_id}"),
+            &json!({ "label": "Atelier HQ", "is_default": true }),
+        )
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({ "label": "Atelier HQ", "is_default": true }));
+
+    claire
+        .delete(&format!("/api/addresses/{addr_id}"))
+        .await
+        .assert_no_content();
+    claire
+        .get(&format!("/api/addresses/{addr_id}"))
+        .await
+        .assert_hydra_error(404);
+
+    let cart_id = claire.get("/api/cart").await.json()["cart_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    claire
+        .post(
+            "/api/cart-items",
+            &json!({
+                "variant": format!("/api/variants/{VAR_SCARF_OS_ID}"),
+                "quantity": 1
+            }),
+        )
+        .await
+        .assert_created();
+    let order = claire
+        .post(
+            &format!("/api/carts/{cart_id}/checkout"),
+            &json!({
+                "shipping_address": format!("/api/addresses/{ADDR_CLAIRE_HOME_ID}")
+            }),
+        )
+        .await;
+    order.assert_created();
+    let order_id = order.json()["id"].as_str().unwrap().to_owned();
+
+    let items = claire.get(&format!("/api/orders/{order_id}/items")).await;
+    items.assert_ok();
+    let item_id = items.json()["hydra:member"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    claire
+        .get(&format!("/api/order-items/{item_id}"))
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({ "quantity": 1 }));
+    other
+        .get(&format!("/api/order-items/{item_id}"))
+        .await
+        .assert_hydra_error(403);
+    claire
+        .get(&format!("/api/order-items/{}", Uuid::now_v7()))
+        .await
+        .assert_hydra_error(404);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn catalog_admin_crud_and_handler_error_paths() {
+    let (_guard, app) = boot_seeded_env().await;
+    let anon = TestClient::from_app(app);
+    let claire = anon
+        .clone()
+        .with_bearer_token(login_token(&anon, CUSTOMER_EMAIL, CUSTOMER_PASS).await);
+    let admin = anon
+        .clone()
+        .with_bearer_token(login_token(&anon, ADMIN_EMAIL, ADMIN_PASS).await);
+
+    anon.post(
+        "/api/auth/register",
+        &json!({
+            "email": CUSTOMER_EMAIL,
+            "password": "AnotherPassword2026!",
+            "full_name": "Dup User"
+        }),
+    )
+    .await
+    .assert_hydra_error(409);
+
+    let cat = admin
+        .post(
+            "/api/categories",
+            &json!({ "name": "Leather Goods", "slug": "leather-goods", "sort_order": 99 }),
+        )
+        .await;
+    cat.assert_created();
+    let category_id = cat.json()["id"].as_str().unwrap().to_owned();
+    admin
+        .patch(
+            &format!("/api/categories/{category_id}"),
+            &json!({ "name": "Small Leather Goods" }),
+        )
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({ "name": "Small Leather Goods" }));
+
+    let col = admin
+        .post(
+            "/api/collections",
+            &json!({
+                "name": "Resort 2027",
+                "slug": "resort-2027",
+                "season": "SS27",
+                "is_active": true
+            }),
+        )
+        .await;
+    col.assert_created();
+    let col_id = col.json()["id"].as_str().unwrap().to_owned();
+    admin
+        .patch(
+            &format!("/api/collections/{col_id}"),
+            &json!({ "name": "Resort 2027 Capsule" }),
+        )
+        .await
+        .assert_ok();
+
+    let prod = admin
+        .post(
+            "/api/products",
+            &json!({
+                "name": "Cardholder",
+                "slug": "calfskin-cardholder",
+                "description": "Vegetable-tanned calfskin cardholder.",
+                "base_price": "95.00",
+                "currency": "EUR",
+                "composition": "100% Calfskin",
+                "fit": "regular",
+                "gender": "unisex",
+                "is_featured": false,
+                "is_active": true,
+                "category": format!("/api/categories/{category_id}"),
+                "collection": format!("/api/collections/{col_id}")
+            }),
+        )
+        .await;
+    prod.assert_created();
+    let prod_id = prod.json()["id"].as_str().unwrap().to_owned();
+    admin
+        .patch(
+            &format!("/api/products/{prod_id}"),
+            &json!({ "name": "Calfskin Cardholder" }),
+        )
+        .await
+        .assert_ok();
+
+    let var = admin
+        .post(
+            "/api/variants",
+            &json!({
+                "product": format!("/api/products/{prod_id}"),
+                "sku": "KH-CH-BLK-OS",
+                "size": "OS",
+                "color": "Black",
+                "color_hex": "#111111",
+                "price": "95.00",
+                "stock_quantity": 2,
+                "is_active": true
+            }),
+        )
+        .await;
+    var.assert_created();
+    let var_id = var.json()["id"].as_str().unwrap().to_owned();
+    admin
+        .patch(
+            &format!("/api/variants/{var_id}"),
+            &json!({ "stock_quantity": 1 }),
+        )
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({ "stock_quantity": 1 }));
+
+    let promo = admin
+        .post(
+            "/api/promo-codes",
+            &json!({
+                "code": "CAP10",
+                "description": "10 EUR off",
+                "discount_type": "fixed",
+                "discount_value": "10.00",
+                "min_order_amount": "0.00",
+                "is_active": true
+            }),
+        )
+        .await;
+    promo.assert_created();
+    let promo_id = promo.json()["id"].as_str().unwrap().to_owned();
+    admin
+        .patch(
+            &format!("/api/promo-codes/{promo_id}"),
+            &json!({ "is_active": false }),
+        )
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({ "is_active": false }));
+
+    claire
+        .patch(
+            &format!("/api/reviews/{REVIEW_CLAIRE_ID}"),
+            &json!({ "title": "Updated review title", "rating": 5 }),
+        )
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({ "title": "Updated review title" }));
+
+    let cart_id = claire.get("/api/cart").await.json()["cart_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    claire
+        .post(
+            "/api/cart-items",
+            &json!({
+                "variant": format!("/api/variants/{var_id}"),
+                "quantity": 5
+            }),
+        )
+        .await
+        .assert_status(reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+
+    let missing_item_id = Uuid::now_v7();
+    claire
+        .patch(
+            &format!("/api/cart-items/{missing_item_id}"),
+            &json!({ "quantity": 2 }),
+        )
+        .await
+        .assert_hydra_error(404);
+    claire
+        .delete(&format!("/api/cart-items/{missing_item_id}"))
+        .await
+        .assert_hydra_error(404);
+
+    let cart_item = claire
+        .post(
+            "/api/cart-items",
+            &json!({
+                "variant": format!("/api/variants/{var_id}"),
+                "quantity": 1
+            }),
+        )
+        .await;
+    cart_item.assert_created();
+    let cart_item_id = cart_item.json()["id"].as_str().unwrap().to_owned();
+    claire
+        .post(
+            &format!("/api/carts/{cart_id}/checkout"),
+            &json!({
+                "shipping_address": format!("/api/addresses/{ADDR_CLAIRE_HOME_ID}"),
+                "promo_code": "DOESNOTEXIST"
+            }),
+        )
+        .await
+        .assert_status(reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+
+    claire
+        .delete(&format!("/api/cart-items/{cart_item_id}"))
+        .await
+        .assert_no_content();
+    admin
+        .delete(&format!("/api/promo-codes/{promo_id}"))
+        .await
+        .assert_no_content();
+    admin
+        .delete(&format!("/api/variants/{var_id}"))
+        .await
+        .assert_no_content();
+    admin
+        .delete(&format!("/api/products/{prod_id}"))
+        .await
+        .assert_no_content();
+    admin
+        .delete(&format!("/api/collections/{col_id}"))
+        .await
+        .assert_no_content();
+    admin
+        .delete(&format!("/api/categories/{category_id}"))
+        .await
+        .assert_no_content();
+}

@@ -20,8 +20,8 @@ use chrono::Utc;
 use rust_decimal::Decimal;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DbErr,
-    EntityTrait, PaginatorTrait, Schema,
+    ActiveModelTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr, EntityTrait,
+    PaginatorTrait, Schema,
 };
 use uuid::Uuid;
 use veyrheim::cache::{CachePurger, InMemoryCachePurger};
@@ -76,63 +76,7 @@ pub fn load_env() {
 /// Returns [`DbErr::Custom`] if `database_url` is empty, uses `:memory:` SQLite, or uses an
 /// unsupported scheme.
 pub fn validate_database_url(database_url: &str) -> Result<String, DbErr> {
-    let trimmed = database_url.trim();
-    if trimmed.is_empty() {
-        return Err(DbErr::Custom(
-            "DATABASE_URL must not be empty. Configure a file-backed sqlite://, postgres://, or mysql:// URL."
-                .to_owned(),
-        ));
-    }
-
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("sqlite:") {
-        let rest = trimmed
-            .get(7..)
-            .unwrap_or_default()
-            .strip_prefix("//")
-            .unwrap_or_else(|| trimmed.get(7..).unwrap_or_default());
-        let (path_part, query_part) = match rest.split_once('?') {
-            Some((path, query)) => (path, Some(query)),
-            None => (rest, None),
-        };
-
-        let is_memory_query = query_part.is_some_and(|query| {
-            query
-                .split('&')
-                .any(|pair| pair.eq_ignore_ascii_case("mode=memory"))
-        });
-
-        if path_part.is_empty() || path_part.eq_ignore_ascii_case(":memory:") || is_memory_query {
-            return Err(DbErr::Custom(
-                "In-memory SQLite (:memory:) is not supported. Configure a file-backed sqlite:// URL (for example sqlite://bookstore.sqlite?mode=rwc), postgres://, or mysql://."
-                    .to_owned(),
-            ));
-        }
-
-        let has_mode = query_part.is_some_and(|query| {
-            query
-                .split('&')
-                .any(|pair| pair.to_ascii_lowercase().starts_with("mode="))
-        });
-
-        if has_mode {
-            return Ok(trimmed.to_owned());
-        }
-        let separator = if query_part.is_some() { '&' } else { '?' };
-        return Ok(format!("{trimmed}{separator}mode=rwc"));
-    }
-
-    if lower.starts_with("postgres://")
-        || lower.starts_with("postgresql://")
-        || lower.starts_with("mysql://")
-        || lower.starts_with("mariadb://")
-    {
-        return Ok(trimmed.to_owned());
-    }
-
-    Err(DbErr::Custom(format!(
-        "Unsupported DATABASE_URL `{trimmed}`. Supported backends: file-backed sqlite://, postgres://, postgresql://, mysql://, or mariadb://."
-    )))
+    veyrheim::orm::validate_database_url(database_url)
 }
 
 /// Reads and validates `DATABASE_URL` from the current process environment.
@@ -150,16 +94,6 @@ pub fn resolve_database_url() -> Result<String, DbErr> {
     validate_database_url(&raw)
 }
 
-fn sqlite_file_path(normalized_url: &str) -> Option<&str> {
-    if !normalized_url.to_ascii_lowercase().starts_with("sqlite:") {
-        return None;
-    }
-    let rest = normalized_url.get(7..)?;
-    let rest = rest.strip_prefix("//").unwrap_or(rest);
-    let path = rest.split('?').next()?;
-    if path.is_empty() { None } else { Some(path) }
-}
-
 /// Connects to `database_url` (file-backed SQLite, PostgreSQL, or MySQL) and creates the
 /// `authors`, `books`, and `reviews` tables if they do not already exist.
 ///
@@ -168,21 +102,7 @@ fn sqlite_file_path(normalized_url: &str) -> Option<&str> {
 /// Returns [`DbErr`] if `database_url` is invalid (including `:memory:` SQLite), if creating a
 /// SQLite parent directory fails, or if connecting or running DDL fails.
 pub async fn setup_database(database_url: &str) -> Result<DatabaseConnection, DbErr> {
-    let normalized_url = validate_database_url(database_url)?;
-
-    if let Some(path) = sqlite_file_path(&normalized_url)
-        && let Some(parent) = Path::new(path).parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent).map_err(|err| {
-            DbErr::Custom(format!(
-                "Failed to create parent directory `{}` for SQLite database: {err}",
-                parent.display()
-            ))
-        })?;
-    }
-
-    let db = Database::connect(&normalized_url).await?;
+    let db = veyrheim::orm::connect(database_url).await?;
     let backend = db.get_database_backend();
     if backend == DatabaseBackend::Sqlite {
         db.execute_unprepared("PRAGMA foreign_keys = ON").await?;

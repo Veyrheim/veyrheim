@@ -49,6 +49,7 @@ mod product_entity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ProductFilterable {
+    Id,
     Name,
     Price,
     Rating,
@@ -137,6 +138,7 @@ impl ApiResource for ProductResource {
 
 fn product_column(p: ProductFilterable) -> product_entity::Column {
     match p {
+        ProductFilterable::Id => product_entity::Column::Id,
         ProductFilterable::Name => product_entity::Column::Name,
         ProductFilterable::Price => product_entity::Column::Price,
         ProductFilterable::Rating => product_entity::Column::Rating,
@@ -211,6 +213,7 @@ async fn seed_products(db: &DatabaseConnection) -> Vec<Uuid> {
     ids
 }
 
+#[allow(clippy::too_many_lines)]
 async fn assert_search_filters(db: &DatabaseConnection) {
     let filters = ProductFilters {
         entries: vec![
@@ -308,8 +311,67 @@ async fn assert_search_filters(db: &DatabaseConnection) {
         .await
         .expect("non-matching escaped wildcard search");
     assert_eq!(page.items, Vec::<String>::new());
+
+    let exact_cs = ProductFilters {
+        entries: vec![(
+            ProductFilterable::Name,
+            FilterCondition::Search(SearchFilter {
+                strategy: SearchStrategy::Exact,
+                case_insensitive: false,
+                values: vec!["Dune Chronicles".to_owned()],
+            }),
+        )],
+    };
+    let page = paginate(
+        product_entity::Entity::find().apply_filters(&exact_cs, product_column),
+        &PaginationInput::new(1, 10).unwrap(),
+        db,
+        |m| m.name,
+    )
+    .await
+    .expect("exact case-sensitive search");
+    assert_eq!(page.items, vec!["Dune Chronicles"]);
+
+    let empty_search = ProductFilters {
+        entries: vec![(
+            ProductFilterable::Name,
+            FilterCondition::Search(SearchFilter {
+                strategy: SearchStrategy::Partial,
+                case_insensitive: true,
+                values: vec![],
+            }),
+        )],
+    };
+    let page = paginate(
+        product_entity::Entity::find().apply_filters(&empty_search, product_column),
+        &PaginationInput::new(1, 10).unwrap(),
+        db,
+        |m| m.name,
+    )
+    .await
+    .expect("empty search");
+    assert_eq!(page.items.len(), 5);
+
+    let exists_false = ProductFilters {
+        entries: vec![(ProductFilterable::Notes, FilterCondition::Exists(false))],
+    };
+    let page = paginate(
+        product_entity::Entity::find()
+            .apply_filters(&exists_false, product_column)
+            .apply_order(
+                &OrderSpec::new(vec![(ProductFilterable::Name, SortDirection::Desc)]),
+                product_column,
+            ),
+        &PaginationInput::new(1, 10).unwrap(),
+        db,
+        |m| m.name,
+    )
+    .await
+    .expect("exists false");
+    assert_eq!(page.items, vec!["Foundation Edge"]);
 }
 
+#[allow(clippy::too_many_lines)]
 async fn assert_range_numeric_and_date_filters(db: &DatabaseConnection) {
     let filters = ProductFilters {
         entries: vec![
@@ -381,6 +443,154 @@ async fn assert_range_numeric_and_date_filters(db: &DatabaseConnection) {
         .await
         .expect("date");
     assert_eq!(page.items, vec!["Dune Chronicles", "Hyperion Cantos"]);
+
+    let between_filters = ProductFilters {
+        entries: vec![(
+            ProductFilterable::Rating,
+            FilterCondition::Range(RangeFilter {
+                gt: None,
+                gte: None,
+                lt: None,
+                lte: None,
+                between: Some((FilterScalar::Float(3.0), FilterScalar::Float(4.0))),
+            }),
+        )],
+    };
+    let page = paginate(
+        product_entity::Entity::find()
+            .apply_filters(&between_filters, product_column)
+            .apply_order(
+                &OrderSpec::new(vec![(ProductFilterable::Rating, SortDirection::Desc)]),
+                product_column,
+            ),
+        &PaginationInput::new(1, 10).unwrap(),
+        db,
+        |m| m.name,
+    )
+    .await
+    .expect("between float range");
+    assert_eq!(page.items, vec!["Foundation Edge", "The Dune Messiah"]);
+
+    let exact_str = ProductFilters {
+        entries: vec![
+            (
+                ProductFilterable::Name,
+                FilterCondition::ExactScalars(vec![FilterScalar::String(
+                    "Foundation Edge".to_owned(),
+                )]),
+            ),
+            (
+                ProductFilterable::Rating,
+                FilterCondition::ExactScalars(vec![]),
+            ),
+        ],
+    };
+    let page = paginate(
+        product_entity::Entity::find().apply_filters(&exact_str, product_column),
+        &PaginationInput::new(1, 10).unwrap(),
+        db,
+        |m| m.id,
+    )
+    .await
+    .expect("exact string + empty scalars");
+    assert_eq!(page.items.len(), 1);
+    let foundation_id = page.items[0];
+
+    let exact_uuid = ProductFilters {
+        entries: vec![(
+            ProductFilterable::Id,
+            FilterCondition::ExactScalars(vec![FilterScalar::Uuid(foundation_id)]),
+        )],
+    };
+    let page = paginate(
+        product_entity::Entity::find().apply_filters(&exact_uuid, product_column),
+        &PaginationInput::new(1, 10).unwrap(),
+        db,
+        |m| m.name,
+    )
+    .await
+    .expect("exact uuid scalar");
+    assert_eq!(page.items, vec!["Foundation Edge"]);
+
+    let dt_2024 = Utc.with_ymd_and_hms(2024, 6, 1, 0, 0, 0).unwrap();
+    let strictly_before_excl = ProductFilters {
+        entries: vec![(
+            ProductFilterable::ReleasedAt,
+            FilterCondition::Date(DateFilter {
+                before: None,
+                strictly_before: Some(dt_2024),
+                after: None,
+                strictly_after: None,
+                null_management: DateNullManagement::ExcludeNull,
+            }),
+        )],
+    };
+    let page = paginate(
+        product_entity::Entity::find().apply_filters(&strictly_before_excl, product_column),
+        &PaginationInput::new(1, 10).unwrap(),
+        db,
+        |m| m.name,
+    )
+    .await
+    .expect("strictly_before ExcludeNull");
+    assert_eq!(page.items, vec!["Dune Chronicles"]);
+
+    let after_incl_null = ProductFilters {
+        entries: vec![(
+            ProductFilterable::ReleasedAt,
+            FilterCondition::Date(DateFilter {
+                before: None,
+                strictly_before: None,
+                after: Some(dt_2024),
+                strictly_after: None,
+                null_management: DateNullManagement::IncludeNullAfter,
+            }),
+        )],
+    };
+    let page = paginate(
+        product_entity::Entity::find()
+            .apply_filters(&after_incl_null, product_column)
+            .apply_order(
+                &OrderSpec::new(vec![(ProductFilterable::Name, SortDirection::Asc)]),
+                product_column,
+            ),
+        &PaginationInput::new(1, 10).unwrap(),
+        db,
+        |m| m.name,
+    )
+    .await
+    .expect("after IncludeNullAfter");
+    assert_eq!(
+        page.items,
+        vec![
+            "100% Pure_Rust! Guide",
+            "Foundation Edge",
+            "Hyperion Cantos",
+            "The Dune Messiah",
+        ]
+    );
+
+    let strictly_after_excl = ProductFilters {
+        entries: vec![(
+            ProductFilterable::ReleasedAt,
+            FilterCondition::Date(DateFilter {
+                before: None,
+                strictly_before: None,
+                after: None,
+                strictly_after: Some(dt_2024),
+                null_management: DateNullManagement::ExcludeNull,
+            }),
+        )],
+    };
+    let page = paginate(
+        product_entity::Entity::find().apply_filters(&strictly_after_excl, product_column),
+        &PaginationInput::new(1, 10).unwrap(),
+        db,
+        |m| m.name,
+    )
+    .await
+    .expect("strictly_after ExcludeNull");
+    assert_eq!(page.items, vec!["100% Pure_Rust! Guide"]);
 }
 
 async fn assert_relation_helpers(db: &DatabaseConnection, first_id: Uuid) {
@@ -480,6 +690,20 @@ async fn assert_partial_and_cursor_pagination(backend: TestBackend) {
         else {
             panic!("expected end of cursor pagination on page 2");
         };
+
+        let bad_cursor_err = paginate_cursor(
+            product_entity::Entity::find(),
+            product_entity::Column::Id,
+            &PaginationInput::new(1, 2)
+                .unwrap()
+                .with_cursor(Some("not-a-valid-uuid".to_owned())),
+            &db,
+            |m| m.id,
+            |m| m.name,
+        )
+        .await
+        .expect_err("malformed cursor must return 400");
+        assert_eq!(bad_cursor_err.status(), StatusCode::BAD_REQUEST);
     })
     .await;
 }
