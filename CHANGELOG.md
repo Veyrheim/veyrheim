@@ -8,6 +8,15 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### CLI
+- Updated `veyrheim new` templates to target `veyrheim 0.7` and added documentation UI selection via `--docs` (`swagger`, `scalar`, `redoc`, `all`, or `none`) or an interactive multi-select, defaulting to Swagger UI only (`features = ["openapi", "swagger-ui", "orm", "cache"]`).
+- Changed `veyrheim serve` to treat `--host` and `--port` as optional overrides over `BIND_ADDR` from the process environment, `.env.local`, and `.env` (falling back to `127.0.0.1:3000` only when unset) and to reload `.env` on hot-reload restarts. Updated `veyrheim start` to preserve the unset host or port component from `BIND_ADDR`.
+- Updated `veyrheim new` post-creation output and generated `README.md` to keep `Next steps` focused on startup commands (`cd`, optional `docker compose up -d --wait`, `cargo test`, `veyrheim serve`) and place generator commands (`make:resource`, `make:authenticator`, `make:voter`, `make:hook`, `list`) in a separate `Build your API` section without `veyrheim make:resource Product`.
+- Added single-prompt companion file generation to `veyrheim make:resource` (Create mode). One yes/no prompt (default `Y`) stages a dialect-accurate SQL migration (`migrations/<ts>_create_<plural>.sql`), a field-aware SQL seeder (`seeds/<ts>_<snake>.sql`), and an HTTP integration test (`tests/<snake>_http.rs`) into the same `FileEditPlan`. Opt out individually via `--no-migration`, `--no-seeder`, and `--no-test`. Update mode and `make:entity` keep interactive follow-up prompts.
+- Fixed `render_migration_file` and `generate_migration` to avoid duplicate migration version prefixes when multiple migrations are generated within the same second.
+- Fixed workspace manifest inheritance (`default-features = false` on `[workspace.dependencies].veyrheim`) for MSRV Cargo 1.94 compatibility.
+- Fixed `migrations:diff` on MySQL to map `UNIQUE` and `PRIMARY KEY` `String` columns without explicit `column_type` to `VARCHAR(255)` instead of `TEXT` (avoiding MySQL error 1170).
+
 ## [v0.7.0] - 2026-12-06
 
 ### Framework
