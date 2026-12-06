@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [v0.6.0] - 2026-12-06
+
 ### Framework
 - Consolidated the workspace from 10 crates to 3 (`veyrheim-macros`, `veyrheim`, and private `veyrheim-cli`), reducing crates.io publishes from 9 to 2 while keeping every `veyrheim::{core, jsonld, schema, http, openapi, cache, orm, test, macros}` module path intact (ADR 0009).
 - Extracted JSON Schema Draft 2020-12 generation into an always-on `veyrheim::schema` module with zero `utoipa` dependency (re-exported from `veyrheim::openapi`), removing `utoipa` from `test-utils` and enabling `/schemas/*.json` without `openapi`.
