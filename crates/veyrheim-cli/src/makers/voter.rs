@@ -144,12 +144,10 @@ pub fn generate_voter_files(opts: &MakeVoterOptions) -> Result<Vec<GeneratedFile
 use std::any::Any;
 use std::future::Future;
 
-use veyrheim::{{Principal, SecurityVoter, Vote}};
+use veyrheim::{{Principal, SecurityVoter, Vote, voter}};
 
 /// Evaluates `is_granted('{attr}')` authorization decisions.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct {pascal};
-
+#[voter]
 impl SecurityVoter for {pascal} {{
     fn supports(&self, attribute: &str, resource_type: &'static str) -> bool {{
         let _ = resource_type;

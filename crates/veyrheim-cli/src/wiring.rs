@@ -54,10 +54,21 @@ pub fn apply_wiring_to_source(source: &str, item: &WireItem) -> (String, Vec<Str
         | WireItem::Authenticator { mod_name, .. } => mod_name.as_str(),
     };
 
-    let mod_decl = format!("pub mod {mod_name};");
-    if !contains_line(&updated, &mod_decl) {
-        updated = insert_pub_mod(&updated, &mod_decl);
-        changes.push(format!("added `{mod_decl}`"));
+    let uses_discover_modules = updated.contains("discover_modules!");
+    let uses_auto_discover = updated.contains("App::auto")
+        || updated.contains("App::from_config")
+        || updated.contains(".discover()");
+
+    if !uses_discover_modules {
+        let mod_decl = format!("pub mod {mod_name};");
+        if !contains_line(&updated, &mod_decl) {
+            updated = insert_pub_mod(&updated, &mod_decl);
+            changes.push(format!("added `{mod_decl}`"));
+        }
+    }
+
+    if uses_auto_discover && !matches!(item, WireItem::Module { .. }) {
+        return (updated, changes, manual_hints);
     }
 
     match item {

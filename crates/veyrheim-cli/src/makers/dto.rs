@@ -172,19 +172,11 @@ pub fn generate_dto_files(opts: &MakeDtoOptions) -> Result<Vec<GeneratedFile>> {
         opts.fields.clone()
     };
 
-    let mut s = format!("//! Typed DTOs for `{pascal}`.\n\n");
-    match opts.kind {
-        DtoKind::Input => s.push_str("use serde::Deserialize;\nuse veyrheim::ApiDto;\n\n"),
-        DtoKind::Output => s.push_str("use serde::Serialize;\nuse veyrheim::ApiDto;\n\n"),
-        DtoKind::Both => {
-            s.push_str("use serde::{Deserialize, Serialize};\nuse veyrheim::ApiDto;\n\n");
-        }
-    }
+    let mut s = format!("//! Typed DTOs for `{pascal}`.\n\nuse veyrheim::api_dto;\n\n");
 
     if matches!(opts.kind, DtoKind::Input | DtoKind::Both) {
         let _ = writeln!(s, "/// Validated input DTO for `{pascal}`.");
-        s.push_str("#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]\n");
-        s.push_str("#[garde(allow_unvalidated)]\n");
+        s.push_str("#[api_dto(input)]\n");
         let _ = writeln!(s, "pub struct {pascal}Input {{");
         for field in &fields {
             let _ = writeln!(s, "    /// `{}` field.", field.name);
@@ -202,7 +194,7 @@ pub fn generate_dto_files(opts: &MakeDtoOptions) -> Result<Vec<GeneratedFile>> {
 
     if matches!(opts.kind, DtoKind::Output | DtoKind::Both) {
         let _ = writeln!(s, "/// Serialized output DTO for `{pascal}`.");
-        s.push_str("#[derive(Debug, Clone, Serialize, ApiDto)]\n");
+        s.push_str("#[api_dto(output)]\n");
         let _ = writeln!(s, "pub struct {pascal}Output {{");
         for field in &fields {
             let _ = writeln!(s, "    /// `{}` field.", field.name);
@@ -242,15 +234,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(files[0].relative_path, Path::new("book/dto/discount.rs"));
+        assert!(files[0].contents.contains("#[api_dto(input)]"));
         assert!(files[0].contents.contains("pub struct DiscountInput"));
-        assert!(files[0].contents.contains("garde::Validate"));
+        assert!(files[0].contents.contains("#[api_dto(output)]"));
         assert!(files[0].contents.contains("pub struct DiscountOutput"));
-        assert!(
-            files[0].contents.contains("serde::Serialize")
-                || files[0]
-                    .contents
-                    .contains("use serde::{Deserialize, Serialize};")
-        );
     }
 
     #[test]

@@ -5,11 +5,12 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-use crate::naming::{is_valid_rust_ident, pluralize, to_kebab_case, to_pascal_case, to_snake_case};
+use crate::naming::{is_valid_rust_ident, to_kebab_case, to_pascal_case, to_snake_case};
 use crate::prompt::{Prompter, TextPrompt};
-use crate::scaffold_resource::{
-    FieldSpec, GeneratedFile, MakeResourceOptions, OperationKind, generate_resource_files,
-    write_generated_files,
+use crate::scaffold_resource::{GeneratedFile, write_generated_files};
+use crate::scaffold_starter::{
+    StarterResource, generate_config_files, generate_starter_crud_slice,
+    generate_starter_services_and_enum, primary_docs_ui,
 };
 
 /// OpenAPI documentation UI options for `veyrheim new`.
@@ -27,8 +28,8 @@ impl DocsUi {
     /// All supported documentation UIs in canonical order.
     pub const ALL: [Self; 3] = [Self::Swagger, Self::Scalar, Self::Redoc];
 
-    /// Default documentation UI selection (Swagger UI only).
-    pub const DEFAULT: [Self; 1] = [Self::Swagger];
+    /// Default documentation UI selection (Swagger UI + Scalar).
+    pub const DEFAULT: [Self; 2] = [Self::Swagger, Self::Scalar];
 
     /// Parses a comma-separated list of documentation UIs (`swagger`, `scalar`, `redoc`, `all`,
     /// or `none`).
@@ -209,25 +210,20 @@ pub struct ProjectScaffoldSpec {
     pub name: String,
     /// Directory where the project folder will be created.
     pub destination: PathBuf,
-    /// Optional starter resource name (when `None`, scaffolds an empty API project).
+    /// Optional starter resource name (defaults to `Item` unless `minimal` is `true`).
     pub resource: Option<String>,
+    /// When `true`, scaffolds a minimal empty project without starter resources or services.
+    pub minimal: bool,
     /// Database backend (`sqlite`, `postgres`, or `mysql`).
     pub db: DbKind,
-    /// Default HTTP listening port in `src/main.rs`.
+    /// Default HTTP listening port in `config/veyrheim.toml`.
     pub port: u16,
-    /// OpenAPI documentation UIs to include (defaults to Swagger UI only).
+    /// OpenAPI documentation UIs to include (defaults to Swagger UI + Scalar).
     pub docs: Vec<DocsUi>,
     /// Optional local path to a `veyrheim/crates` directory (for unreleased local testing).
     pub veyrheim_path: Option<PathBuf>,
     /// Overwrite existing files if present.
     pub force: bool,
-}
-
-#[derive(Debug, Clone)]
-struct StarterResource {
-    pascal: String,
-    snake: String,
-    plural_snake: String,
 }
 
 /// Resolves a [`ProjectScaffoldSpec`] interactively when `prompter.is_interactive()` is `true`
@@ -242,6 +238,7 @@ pub fn resolve_new_project_interactive(
     name: Option<String>,
     destination: Option<PathBuf>,
     resource: Option<String>,
+    minimal: bool,
     db: Option<String>,
     port: Option<u16>,
     docs: Option<String>,
@@ -294,7 +291,7 @@ pub fn resolve_new_project_interactive(
         Some(raw) => DocsUi::parse_csv(&raw)?,
         None if prompter.is_interactive() => {
             let choices = ["swagger", "scalar", "redoc"];
-            let selected = prompter.multi_select("Documentation UIs", &choices, &[0])?;
+            let selected = prompter.multi_select("Documentation UIs", &choices, &[0, 1])?;
             DocsUi::ALL
                 .into_iter()
                 .enumerate()
@@ -308,6 +305,7 @@ pub fn resolve_new_project_interactive(
         name: resolved_name,
         destination: resolved_destination,
         resource: resolved_resource,
+        minimal,
         db: resolved_db,
         port: resolved_port,
         docs: resolved_docs,
@@ -328,21 +326,15 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
         bail!("invalid project name `{}`", spec.name);
     }
 
-    let starter = match spec.resource.as_deref() {
-        Some(raw_resource) => {
-            let pascal = to_pascal_case(raw_resource);
-            if pascal.is_empty() || !is_valid_rust_ident(&pascal) {
-                bail!("invalid starter resource name `{raw_resource}`");
-            }
-            let snake = to_snake_case(&pascal);
-            let plural_snake = pluralize(&snake);
-            Some(StarterResource {
-                pascal,
-                snake,
-                plural_snake,
-            })
+    let starter = if spec.minimal {
+        None
+    } else {
+        let raw_resource = spec.resource.as_deref().unwrap_or("Item");
+        let pascal = to_pascal_case(raw_resource);
+        if pascal.is_empty() || !is_valid_rust_ident(&pascal) {
+            bail!("invalid starter resource name `{raw_resource}`");
         }
-        None => None,
+        Some(StarterResource::new(pascal))
     };
 
     let env_contents = render_env_file(&pkg_name, &crate_ident, spec.port, spec.db);
@@ -370,26 +362,37 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
             contents: "/target\n*.sqlite\n*.sqlite-*\n.env\n.env.local\n".to_owned(),
         },
         GeneratedFile {
+            relative_path: PathBuf::from("build.rs"),
+            contents: "fn main() {\n    println!(\"cargo:rerun-if-changed=src\");\n}\n".to_owned(),
+        },
+        GeneratedFile {
             relative_path: PathBuf::from("README.md"),
             contents: render_readme(&pkg_name, starter.as_ref(), spec.port, spec.db, &spec.docs),
         },
         GeneratedFile {
             relative_path: PathBuf::from("src/lib.rs"),
-            contents: render_lib_rs(&pkg_name, starter.as_ref(), &spec.docs),
+            contents: render_lib_rs(&pkg_name, starter.as_ref()),
         },
         GeneratedFile {
             relative_path: PathBuf::from("src/main.rs"),
-            contents: render_main_rs(&crate_ident, spec.port, &spec.docs),
+            contents: render_main_rs(&crate_ident, &spec.docs),
         },
         GeneratedFile {
             relative_path: PathBuf::from("tests/api_test.rs"),
-            contents: render_integration_test(&crate_ident, starter.as_ref(), spec.db),
+            contents: render_integration_test(&crate_ident, starter.as_ref(), spec.db, &spec.docs),
         },
         GeneratedFile {
             relative_path: PathBuf::from("seeds/.gitkeep"),
             contents: String::new(),
         },
     ];
+
+    files.extend(generate_config_files(
+        &pkg_name,
+        spec.port,
+        &spec.docs,
+        starter.as_ref(),
+    ));
 
     if let Some(compose_contents) = render_compose_yaml(&pkg_name, spec.db) {
         files.push(GeneratedFile {
@@ -399,54 +402,12 @@ pub fn generate_project_files_for_spec(spec: &ProjectScaffoldSpec) -> Result<Vec
     }
 
     if let Some(starter) = starter {
-        files.extend(generate_starter_resource_files(
-            &starter, spec.db, spec.force,
-        )?);
+        files.extend(generate_starter_services_and_enum());
+        files.extend(generate_starter_crud_slice(&starter, spec.db));
     } else {
         files.push(GeneratedFile {
             relative_path: PathBuf::from("migrations/.gitkeep"),
             contents: String::new(),
-        });
-    }
-
-    Ok(files)
-}
-
-fn generate_starter_resource_files(
-    starter: &StarterResource,
-    db: DbKind,
-    force: bool,
-) -> Result<Vec<GeneratedFile>> {
-    let mut files = vec![GeneratedFile {
-        relative_path: PathBuf::from(format!(
-            "migrations/0001_create_{}.sql",
-            starter.plural_snake
-        )),
-        contents: render_initial_migration(&starter.plural_snake, db),
-    }];
-
-    let resource_files = generate_resource_files(&MakeResourceOptions {
-        name: starter.pascal.clone(),
-        path: None,
-        dir: PathBuf::from("src"),
-        operations: OperationKind::ALL.to_vec(),
-        fields: vec![
-            FieldSpec {
-                name: "name".to_owned(),
-                rust_type: "String".to_owned(),
-            },
-            FieldSpec {
-                name: "description".to_owned(),
-                rust_type: "Option<String>".to_owned(),
-            },
-        ],
-        force,
-    })?;
-
-    for rf in resource_files {
-        files.push(GeneratedFile {
-            relative_path: PathBuf::from("src").join(rf.relative_path),
-            contents: rf.contents,
         });
     }
 
@@ -506,13 +467,11 @@ edition = "2024"
 rust-version = "1.94"
 
 [dependencies]
-axum = "0.8"
 chrono = {{ version = "0.4", features = ["serde"] }}
 dotenvy = "0.15"
 garde = {{ version = "0.23", features = ["derive", "email", "url", "rust_decimal"] }}
 rust_decimal = {{ version = "1", features = ["serde"] }}
 sea-orm = {{ version = "2.0", features = ["{driver}", "runtime-tokio-rustls", "macros", "with-chrono", "with-rust_decimal", "with-uuid"] }}
-serde = {{ version = "1", features = ["derive"] }}
 tokio = {{ version = "1", features = ["macros", "rt-multi-thread", "net"] }}
 tracing = "0.1"
 tracing-subscriber = {{ version = "0.3", features = ["env-filter"] }}
@@ -584,26 +543,6 @@ volumes:
     }
 }
 
-fn render_initial_migration(table_name: &str, db: DbKind) -> String {
-    let id_col = match db {
-        DbKind::Sqlite => "TEXT PRIMARY KEY",
-        DbKind::Postgres => "UUID PRIMARY KEY",
-        DbKind::Mysql => "BINARY(16) PRIMARY KEY",
-    };
-    format!(
-        r"-- migrate:up
-CREATE TABLE IF NOT EXISTS {table_name} (
-    id {id_col},
-    name TEXT NOT NULL,
-    description TEXT
-);
-
--- migrate:down
-DROP TABLE IF EXISTS {table_name};
-"
-    )
-}
-
 fn render_readme(
     pkg_name: &str,
     starter: Option<&StarterResource>,
@@ -623,15 +562,16 @@ fn render_readme(
     );
 
     let mut endpoints = format!(
-        "- Hydra Entrypoint: `http://127.0.0.1:{port}/`\n\
-         - Hydra API Documentation: `http://127.0.0.1:{port}/docs.jsonld`\n\
-         - OpenAPI 3.1 JSON: `http://127.0.0.1:{port}/docs.json`"
+        "- Hydra Entrypoint: `http://127.0.0.1:{port}/api`\n\
+         - Hydra API Documentation: `http://127.0.0.1:{port}/api/docs.jsonld`\n\
+         - OpenAPI 3.1 JSON: `http://127.0.0.1:{port}/api/docs.json`\n\
+         - Health Check: `http://127.0.0.1:{port}/health`"
     );
     for ui in DocsUi::ALL {
         if docs.contains(&ui) {
             let _ = write!(
                 endpoints,
-                "\n- {}: `http://127.0.0.1:{port}{}`",
+                "\n- {}: `http://127.0.0.1:{port}/api{}`",
                 ui.display_name(),
                 ui.route_path()
             );
@@ -640,8 +580,21 @@ fn render_readme(
 
     let resource_section = match starter {
         Some(res) => format!(
-            "## Starter Resource\n\nInspect `{}` in `src/` and run `cargo test` to exercise the full JSON-LD\npipeline via `veyrheim::test::TestClient`.\n",
-            res.pascal
+            "## Starter Features\n\n\
+            - `config/` — declarative TOML configuration (`veyrheim.toml`, `openapi.toml`, `api_description.md`)\n\
+            - `src/{}/` — `{}` CRUD resource (`#[api_resource(..., orm)]`, `#[api_dto]`, `garde` validation, HTTP caching, and protected `POST {}/{{id}}/rename`)\n\
+            - `src/status.rs` — zero-DB read-only enum resource (`/api/statuses`)\n\
+            - `src/audit_hook.rs`, `src/authenticator.rs`, `src/access_voter.rs` — auto-discovered `#[hook]`, `#[authenticator]`, and `#[voter]` services\n\n\
+            Run `cargo test` to exercise the full JSON-LD pipeline via `veyrheim::test::TestClient`.\n\n\
+            ## Build Your API\n\n\
+            - `veyrheim make:resource` — scaffold a new API resource slice\n\
+            - `veyrheim make:authenticator` — add JWT, API key, or bearer authentication\n\
+            - `veyrheim make:voter` — add fine-grained authorization rules\n\
+            - `veyrheim make:hook` — add request lifecycle hooks\n\
+            - `veyrheim list` — browse all CLI generators and database commands\n",
+            res.snake,
+            res.pascal,
+            res.api_path()
         ),
         None => "## Build Your API\n\n\
             - `veyrheim make:resource` — scaffold a new API resource slice\n\
@@ -682,18 +635,12 @@ Endpoints:
     )
 }
 
-fn render_lib_rs(pkg_name: &str, starter: Option<&StarterResource>, docs: &[DocsUi]) -> String {
-    let mod_section = starter
-        .map(|res| format!("\npub mod {};\n", res.snake))
-        .unwrap_or_default();
+fn render_lib_rs(pkg_name: &str, starter: Option<&StarterResource>) -> String {
     let sea_orm_imports = if starter.is_some() {
         "ConnectionTrait, DatabaseConnection, DbErr, Schema"
     } else {
         "DatabaseConnection, DbErr"
     };
-    let resource_use = starter
-        .map(|res| format!("\nuse crate::{}::{};\n", res.snake, res.pascal))
-        .unwrap_or_default();
     let init_db_doc = if starter.is_some() {
         "/// Connects to `database_url` and creates tables if missing."
     } else {
@@ -710,53 +657,39 @@ fn render_lib_rs(pkg_name: &str, starter: Option<&StarterResource>, docs: &[Docs
         ),
         None => String::new(),
     };
-    let resource_registration = starter
-        .map(|res| format!("\n        .resource::<{}>()", res.pascal))
-        .unwrap_or_default();
-
-    let mut extra_docs_routes = String::new();
-    if docs.contains(&DocsUi::Redoc) {
-        extra_docs_routes.push_str("\n        .redoc(\"/redoc\")");
-    }
-    if docs.contains(&DocsUi::Scalar) {
-        extra_docs_routes.push_str("\n        .scalar(\"/scalar\")");
-    }
 
     format!(
-        r#"//! `{pkg_name}` Veyrheim API application.
-{mod_section}
+        r"//! `{pkg_name}` Veyrheim API application.
+
+veyrheim::discover_modules!();
+
 use sea_orm::{{{sea_orm_imports}}};
-use veyrheim::openapi::OpenApiInfo;
-use veyrheim::{{App, BuildError, BuiltApp}};
-{resource_use}
+use veyrheim::{{App, BuiltApp}};
+
 {init_db_doc}
 pub async fn init_db(database_url: &str) -> Result<DatabaseConnection, DbErr> {{
     let db = veyrheim::orm::connect(database_url).await?;
 {init_db_tail}    Ok(db)
 }}
 
-/// Builds the complete Veyrheim [`BuiltApp`] router.
-pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, BuildError> {{
-    App::new()
-        .openapi_info(OpenApiInfo::new("{pkg_name}", "0.1.0"))
-        .docs("/docs"){extra_docs_routes}
-        .state(db){resource_registration}
-        .build()
+/// Builds the complete Veyrheim [`BuiltApp`] from `config/` with full resource and service
+/// auto-discovery.
+pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, Box<dyn std::error::Error>> {{
+    Ok(App::auto()?.state(db).build()?)
 }}
-"#
+"
     )
 }
 
-fn render_main_rs(crate_ident: &str, port: u16, docs: &[DocsUi]) -> String {
-    let docs_hint = if let Some(first_ui) = docs.first() {
-        format!("(docs: http://{{addr}}{})", first_ui.route_path())
+fn render_main_rs(crate_ident: &str, docs: &[DocsUi]) -> String {
+    let docs_hint = if let Some(primary) = primary_docs_ui(docs) {
+        format!("(docs: http://{{addr}}/api{})", primary.route_path())
     } else {
-        "(openapi: http://{addr}/docs.json)".to_owned()
+        "(openapi: http://{addr}/api/docs.json)".to_owned()
     };
     format!(
         r#"//! Binary entry point for `{crate_ident}`.
 
-use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -768,20 +701,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {{
         .unwrap_or_else(|_| EnvFilter::new("{crate_ident}=info,tower_http=info,warn"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
-    let addr = std::env::var("BIND_ADDR")
-        .unwrap_or_else(|_| "127.0.0.1:{port}".to_owned());
     let database_url = std::env::var("DATABASE_URL")
         .map_err(|_| "DATABASE_URL is not set; configure it in `.env` or your environment")?;
     let db = {crate_ident}::init_db(&database_url).await?;
     let app = {crate_ident}::build_app(db)?;
+    let addr = app.bind_addr().to_owned();
 
-    if app.handle_cli_hook().await? {{
-        return Ok(());
-    }}
-
-    let listener = TcpListener::bind(&addr).await?;
     tracing::info!("Listening on http://{{addr}} {docs_hint}");
-    axum::serve(listener, app.into_router()).await?;
+    app.serve().await?;
     Ok(())
 }}
 "#
@@ -827,29 +754,86 @@ fn render_test_db_setup(crate_ident: &str, db: DbKind) -> (String, String) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn render_integration_test(
     crate_ident: &str,
     starter: Option<&StarterResource>,
     db: DbKind,
+    docs: &[DocsUi],
 ) -> String {
     let (setup_lines, cleanup_lines) = render_test_db_setup(crate_ident, db);
+    let redirect_check = primary_docs_ui(docs).map_or_else(String::new, |ui| {
+        format!(
+            r#"
+    let root = client.get("/").await;
+    assert_eq!(root.status(), 307);
+    assert_eq!(root.header("location"), Some("/api{}"));
+"#,
+            ui.route_path()
+        )
+    });
 
     if let Some(res) = starter {
         let resource_pascal = &res.pascal;
         let resource_snake = &res.snake;
-        let path = format!("/{}", pluralize(&to_kebab_case(resource_pascal)));
+        let path = res.api_path();
         format!(
-            r#"//! End-to-end JSON-LD / Hydra API smoke tests.
+            r#"//! End-to-end JSON-LD / Hydra API smoke tests covering CRUD, validation, typed DTO
+//! actions, auth/voters, enum resources, HTTP caching, OpenAPI 3.1, and `/health`.
 
 use serde_json::json;
 use veyrheim::test::TestClient;
 use {crate_ident}::{resource_snake}::{resource_pascal};
 
 #[tokio::test]
-async fn crud_round_trip() {{
+async fn starter_features_round_trip() {{
 {setup_lines}
+    let manifest = app.manifest();
+    assert!(manifest.security.authenticator.is_some());
+    assert_eq!(manifest.security.voters.len(), 1);
+    assert_eq!(manifest.container.hooks.len(), 1);
+
     let client = TestClient::from_app(app);
 
+    // Built-in /health, OpenAPI 3.1, and Hydra discovery
+    client
+        .get_with_headers("/health", &[("accept", "application/json")])
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({{ "status": "ok" }}));
+{redirect_check}
+    client
+        .get("/api")
+        .await
+        .assert_ok()
+        .assert_jsonld_content_type()
+        .assert_json_contains(&json!({{ "@type": "Entrypoint" }}));
+
+    client
+        .get_with_headers("/api/docs.json", &[("accept", "application/json")])
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({{ "openapi": "3.1.0" }}));
+
+    // Zero-DB enum resource with HTTP ETag caching
+    let statuses = client.get("/api/statuses").await;
+    statuses
+        .assert_ok()
+        .assert_jsonld_content_type()
+        .assert_hydra_collection(Some(3), 3);
+    let etag = statuses.header("etag").expect("ETag header").to_owned();
+    let not_modified = client
+        .get_with_headers("/api/statuses", &[("if-none-match", &etag)])
+        .await;
+    assert_eq!(not_modified.status(), 304);
+
+    // Validation failure returns 422 ConstraintViolation
+    client
+        .post("{path}", &json!({{ "name": "" }}))
+        .await
+        .assert_constraint_violation("name");
+
+    // Full CRUD + protected custom typed DTO action
     let created = client
         .post("{path}", &json!({{ "name": "First {resource_pascal}", "description": "Starter item" }}))
         .await;
@@ -860,6 +844,26 @@ async fn crud_round_trip() {{
         .assert_json_contains(&json!({{ "name": "First {resource_pascal}" }}));
 
     let iri = created.json()["@id"].as_str().unwrap().to_owned();
+
+    // Protected custom action enforces BearerAuthenticator + AccessVoter
+    client
+        .post(&format!("{{iri}}/rename"), &json!({{ "name": "Renamed" }}))
+        .await
+        .assert_hydra_error(401);
+    client
+        .with_bearer_token("regular-user")
+        .post(&format!("{{iri}}/rename"), &json!({{ "name": "Renamed" }}))
+        .await
+        .assert_hydra_error(403);
+    client
+        .with_bearer_token("dev-admin")
+        .post(&format!("{{iri}}/rename"), &json!({{ "name": "Renamed {resource_pascal}" }}))
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({{
+            "previous_name": "First {resource_pascal}",
+            "name": "Renamed {resource_pascal}"
+        }}));
 
     client
         .get("{path}")
@@ -892,21 +896,27 @@ async fn entrypoint_and_docs_smoke() {{
     let client = TestClient::from_app(app);
 
     client
-        .get("/")
+        .get_with_headers("/health", &[("accept", "application/json")])
+        .await
+        .assert_ok()
+        .assert_json_contains(&json!({{ "status": "ok" }}));
+{redirect_check}
+    client
+        .get("/api")
         .await
         .assert_ok()
         .assert_jsonld_content_type()
         .assert_json_contains(&json!({{ "@type": "Entrypoint" }}));
 
     client
-        .get("/docs.jsonld")
+        .get("/api/docs.jsonld")
         .await
         .assert_ok()
         .assert_jsonld_content_type()
         .assert_json_contains(&json!({{ "@type": "hydra:ApiDocumentation" }}));
 
     client
-        .get_with_headers("/docs.json", &[("accept", "application/json")])
+        .get_with_headers("/api/docs.json", &[("accept", "application/json")])
         .await
         .assert_ok()
         .assert_json_contains(&json!({{ "openapi": "3.1.0" }}));{cleanup_lines}
@@ -990,6 +1000,7 @@ mod tests {
                 name: "demo-api".to_owned(),
                 destination: PathBuf::from("demo-api"),
                 resource: None,
+                minimal: true,
                 db,
                 port: 8080,
                 docs: DocsUi::DEFAULT.to_vec(),
@@ -1048,7 +1059,7 @@ mod tests {
             assert!(empty_readme.contains("veyrheim make:resource"));
             assert!(!empty_readme.contains("veyrheim make:resource Product"));
             assert!(empty_readme.contains("Swagger UI"));
-            assert!(!empty_readme.contains("Scalar"));
+            assert!(empty_readme.contains("Scalar"));
             assert!(!empty_readme.contains("ReDoc"));
             if db == DbKind::Sqlite {
                 assert!(!empty_readme.contains("docker compose up -d --wait"));
@@ -1082,6 +1093,7 @@ mod tests {
                 name: "demo-api".to_owned(),
                 destination: PathBuf::from("demo-api"),
                 resource: Some("Article".to_owned()),
+                minimal: false,
                 db,
                 port: 8080,
                 docs: DocsUi::DEFAULT.to_vec(),
@@ -1112,16 +1124,62 @@ mod tests {
                 .contents;
             assert!(main_rs.contains("dotenvy::from_filename(\".env.local\")"));
             assert!(main_rs.contains("dotenvy::dotenv()"));
-            assert!(main_rs.contains("if app.handle_cli_hook().await?"));
+            assert!(main_rs.contains("app.serve().await?"));
 
             let lib_rs = &files
                 .iter()
                 .find(|f| f.relative_path == Path::new("src/lib.rs"))
                 .unwrap()
                 .contents;
+            assert!(lib_rs.contains("veyrheim::discover_modules!();"));
             assert!(lib_rs.contains("veyrheim::orm::connect(database_url)"));
-            assert!(lib_rs.contains("pub mod article;"));
-            assert!(lib_rs.contains(".resource::<Article>()"));
+            assert!(lib_rs.contains("App::auto()?.state(db).build()"));
+
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("config/veyrheim.toml"))
+            );
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("config/openapi.toml"))
+            );
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("config/api_description.md"))
+            );
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("build.rs"))
+            );
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("src/audit_hook.rs"))
+            );
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("src/authenticator.rs"))
+            );
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("src/access_voter.rs"))
+            );
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("src/status.rs"))
+            );
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.relative_path == Path::new("src/article/actions.rs"))
+            );
 
             let env_example = &files
                 .iter()
@@ -1209,6 +1267,7 @@ mod tests {
             None,
             None,
             None,
+            false,
             None,
             None,
             None,
@@ -1218,6 +1277,7 @@ mod tests {
 
         assert_eq!(spec.name, "shop-api");
         assert!(spec.resource.is_none());
+        assert!(!spec.minimal);
         assert_eq!(spec.db, DbKind::Postgres);
         assert_eq!(spec.port, 4000);
         assert_eq!(spec.docs, vec![DocsUi::Scalar, DocsUi::Redoc]);
@@ -1234,6 +1294,7 @@ mod tests {
                 Some("shop-api".to_owned()),
                 None,
                 None,
+                false,
                 None,
                 Some(0),
                 None,

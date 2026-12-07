@@ -76,12 +76,10 @@ pub fn generate_hook_files(opts: &MakeHookOptions) -> Result<Vec<GeneratedFile>>
 
 use std::future::Future;
 
-use veyrheim::{{ApiError, HookEvent, LifecycleHook, Principal}};
+use veyrheim::{{ApiError, HookEvent, LifecycleHook, Principal, hook}};
 
 /// Observes or guards Veyrheim request lifecycle stages.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct {pascal};
-
+#[hook]
 impl LifecycleHook for {pascal} {{
     fn on_event(&self, event: &HookEvent<'_>) -> impl Future<Output = Result<(), ApiError>> + Send {{
         tracing::debug!(

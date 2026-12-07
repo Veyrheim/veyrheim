@@ -108,10 +108,10 @@ fn make_resource_generates_clean_orm_slice() {
     );
 
     let contract = &files[0].contents;
-    assert!(contract.contains("short_name = \"BlogPost\""));
+    assert!(contract.contains("#[api_resource("));
+    assert!(contract.contains("pub struct BlogPost"));
     assert!(contract.contains("path = \"/blog-posts\""));
-    assert!(contract.contains("provider = OrmProvider<BlogPost>"));
-    assert!(contract.contains("processor = OrmProcessor<BlogPost>"));
+    assert!(contract.contains("orm,"));
     assert!(contract.contains("pub id: Uuid,"));
     assert!(
         !contract.contains("sea_orm"),
@@ -163,12 +163,13 @@ fn make_resource_generates_orm_slice_with_entity_and_mapper() {
 fn new_project_scaffolds_complete_project_tree() {
     let tmp = unique_temp_dir("new-proj");
 
-    // 1. Default empty project (no starter resource)
+    // 1. Minimal empty project (`--minimal`)
     let empty_dir = tmp.join("acme-empty");
     let empty_written = create_project_for_spec(&ProjectScaffoldSpec {
         name: "AcmeEmpty".to_owned(),
         destination: empty_dir.clone(),
         resource: None,
+        minimal: true,
         db: DbKind::Sqlite,
         port: 4000,
         docs: DocsUi::DEFAULT.to_vec(),
@@ -177,8 +178,12 @@ fn new_project_scaffolds_complete_project_tree() {
     })
     .expect("create empty project");
 
-    assert_eq!(empty_written.len(), 10);
+    assert_eq!(empty_written.len(), 14);
     assert!(empty_dir.join("Cargo.toml").exists());
+    assert!(empty_dir.join("build.rs").exists());
+    assert!(empty_dir.join("config/veyrheim.toml").exists());
+    assert!(empty_dir.join("config/openapi.toml").exists());
+    assert!(empty_dir.join("config/api_description.md").exists());
     assert!(empty_dir.join(".env").exists());
     assert!(empty_dir.join(".env.example").exists());
     assert!(empty_dir.join("src/lib.rs").exists());
@@ -195,12 +200,13 @@ fn new_project_scaffolds_complete_project_tree() {
     assert!(empty_test.contains("\"@type\": \"hydra:ApiDocumentation\""));
     assert!(empty_test.contains("\"openapi\": \"3.1.0\""));
 
-    // 2. Project with explicit starter resource (`--resource Widget`)
+    // 2. Full starter project with explicit resource (`--resource Widget`)
     let project_dir = tmp.join("acme-api");
     let written = create_project_for_spec(&ProjectScaffoldSpec {
         name: "AcmeApi".to_owned(),
         destination: project_dir.clone(),
         resource: Some("Widget".to_owned()),
+        minimal: false,
         db: DbKind::Sqlite,
         port: 4000,
         docs: DocsUi::DEFAULT.to_vec(),
@@ -209,14 +215,20 @@ fn new_project_scaffolds_complete_project_tree() {
     })
     .expect("create project");
 
-    assert_eq!(written.len(), 13);
+    assert_eq!(written.len(), 22);
     assert!(project_dir.join("Cargo.toml").exists());
     assert!(project_dir.join(".env").exists());
     assert!(project_dir.join(".env.example").exists());
     assert!(project_dir.join("src/lib.rs").exists());
     assert!(project_dir.join("src/main.rs").exists());
+    assert!(project_dir.join("src/audit_hook.rs").exists());
+    assert!(project_dir.join("src/authenticator.rs").exists());
+    assert!(project_dir.join("src/access_voter.rs").exists());
+    assert!(project_dir.join("src/status.rs").exists());
     assert!(project_dir.join("src/widget/mod.rs").exists());
+    assert!(project_dir.join("src/widget/actions.rs").exists());
     assert!(project_dir.join("src/widget/entity/mod.rs").exists());
+    assert!(project_dir.join("src/widget/mapper/mod.rs").exists());
     assert!(
         project_dir
             .join("migrations/0001_create_widgets.sql")
@@ -231,8 +243,12 @@ fn new_project_scaffolds_complete_project_tree() {
     assert!(cargo_toml.contains("dotenvy = \"0.15\""));
     assert!(cargo_toml.contains("\"orm\""));
 
+    let veyrheim_toml = fs::read_to_string(project_dir.join("config/veyrheim.toml"))
+        .expect("read config/veyrheim.toml");
+    assert!(veyrheim_toml.contains("127.0.0.1:4000"));
+
     let main_rs = fs::read_to_string(project_dir.join("src/main.rs")).expect("read main.rs");
-    assert!(main_rs.contains("127.0.0.1:4000"));
+    assert!(main_rs.contains("app.serve().await?"));
     assert!(main_rs.contains("dotenvy::dotenv()"));
 
     let api_test =
@@ -520,9 +536,17 @@ async fn cli_execute_all_makers_in_temp_project() {
     let migrations_dir = proj_dir.join("migrations");
     let migrations_str = migrations_dir.to_str().unwrap();
 
-    let new_out = run_cli(&["new", "shop-api", "--dir", proj_str, "--db", "sqlite"])
-        .await
-        .expect("new project");
+    let new_out = run_cli(&[
+        "new",
+        "shop-api",
+        "--dir",
+        proj_str,
+        "--db",
+        "sqlite",
+        "--minimal",
+    ])
+    .await
+    .expect("new project");
     assert!(new_out.contains("Created Veyrheim project"));
 
     run_cli(&[
@@ -679,8 +703,10 @@ async fn cli_execute_all_makers_in_temp_project() {
 
     let lib_rs = fs::read_to_string(src_dir.join("lib.rs")).expect("read lib.rs");
     assert!(!src_dir.join("item").exists());
-    assert!(lib_rs.contains("pub mod product;"));
-    assert!(lib_rs.contains(".resource::<Product>()"));
+    assert!(lib_rs.contains("veyrheim::discover_modules!();"));
+    assert!(lib_rs.contains("App::auto()"));
+    assert!(!lib_rs.contains("pub mod product;"));
+    assert!(!lib_rs.contains(".resource::<Product>()"));
     syn::parse_file(&lib_rs)
         .unwrap_or_else(|e| panic!("wired src/lib.rs must parse as valid Rust: {e}\n{lib_rs}"));
 
@@ -1281,6 +1307,7 @@ async fn make_entity_supports_db_flag_and_belongs_to_with_related_impl() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn cli_new_rejects_none_db_and_scaffolds_sqlite_postgres_mysql() {
     let tmp = unique_temp_dir("new-db-modes");
 
@@ -1306,13 +1333,20 @@ async fn cli_new_rejects_none_db_and_scaffolds_sqlite_postgres_mysql() {
         .await
         .expect("default new project");
     assert!(!default_out.contains("veyrheim make:resource Product"));
+    assert!(default_out.contains("What's included"));
     assert!(default_out.contains("Build your API"));
     assert!(default_out.contains("veyrheim make:resource"));
     assert!(default_out.contains("veyrheim serve"));
     assert!(!default_out.contains("docker compose up -d --wait"));
-    assert!(!default_dir.join("src/item").exists());
+    assert!(default_dir.join("src/item/mod.rs").exists());
+    assert!(default_dir.join("src/status.rs").exists());
+    assert!(default_dir.join("src/audit_hook.rs").exists());
+    assert!(
+        default_dir
+            .join("migrations/0001_create_items.sql")
+            .exists()
+    );
     assert!(!default_dir.join("compose.yaml").exists());
-    assert!(default_dir.join("migrations/.gitkeep").exists());
     let default_cargo =
         fs::read_to_string(default_dir.join("Cargo.toml")).expect("read default Cargo.toml");
     assert!(default_cargo.contains("sqlx-sqlite"));
@@ -1331,6 +1365,7 @@ async fn cli_new_rejects_none_db_and_scaffolds_sqlite_postgres_mysql() {
             proj_dir.to_str().unwrap(),
             "--db",
             db_arg,
+            "--minimal",
         ])
         .await
         .unwrap_or_else(|e| panic!("new --db {db_arg} failed: {e}"));
@@ -1873,17 +1908,32 @@ async fn cli_new_docs_ui_selection_and_next_steps() {
     assert!(default_out.contains("veyrheim list"));
 
     let default_cargo = fs::read_to_string(default_dir.join("Cargo.toml")).expect("Cargo.toml");
-    assert!(default_cargo.contains(r#"features = ["openapi", "swagger-ui", "orm", "cache"]"#));
+    assert!(
+        default_cargo.contains(r#"features = ["openapi", "swagger-ui", "scalar", "orm", "cache"]"#)
+    );
+    let default_cfg =
+        fs::read_to_string(default_dir.join("config/veyrheim.toml")).expect("config/veyrheim.toml");
+    assert!(default_cfg.contains(r#"prefix = "/api""#));
+    assert!(default_cfg.contains(r#"root_redirect = "/api/scalar""#));
+    assert!(default_cfg.contains(r#"swagger = "/docs""#));
+    assert!(default_cfg.contains(r#"scalar = "/scalar""#));
+    assert!(!default_cfg.contains(r#"redoc = "/redoc""#));
+    assert!(default_dir.join("src/item/mod.rs").exists());
+    assert!(default_dir.join("src/item/actions.rs").exists());
+    assert!(default_dir.join("src/status.rs").exists());
+    assert!(default_dir.join("src/audit_hook.rs").exists());
+    assert!(default_dir.join("src/authenticator.rs").exists());
+    assert!(default_dir.join("src/access_voter.rs").exists());
     let default_lib = fs::read_to_string(default_dir.join("src/lib.rs")).expect("src/lib.rs");
-    assert!(default_lib.contains(r#".docs("/docs")"#));
-    assert!(!default_lib.contains(r#".scalar("/scalar")"#));
-    assert!(!default_lib.contains(r#".redoc("/redoc")"#));
+    assert!(default_lib.contains("veyrheim::discover_modules!();"));
+    assert!(default_lib.contains("App::auto()"));
     let default_main = fs::read_to_string(default_dir.join("src/main.rs")).expect("src/main.rs");
-    assert!(default_main.contains("(docs: http://{addr}/docs)"));
+    assert!(default_main.contains("(docs: http://{addr}/api/scalar)"));
     let default_readme = fs::read_to_string(default_dir.join("README.md")).expect("README.md");
     assert!(default_readme.contains("Swagger UI"));
-    assert!(!default_readme.contains("Scalar"));
+    assert!(default_readme.contains("Scalar"));
     assert!(!default_readme.contains("ReDoc"));
+    assert!(default_readme.contains("## Starter Features"));
     assert!(default_readme.contains("## Build Your API"));
     assert!(!default_readme.contains("veyrheim make:resource Product"));
 
@@ -1901,12 +1951,13 @@ async fn cli_new_docs_ui_selection_and_next_steps() {
     let custom_cargo = fs::read_to_string(custom_dir.join("Cargo.toml")).expect("Cargo.toml");
     assert!(custom_cargo.contains(r#"features = ["openapi", "scalar", "redoc", "orm", "cache"]"#));
     assert!(!custom_cargo.contains("swagger-ui"));
-    let custom_lib = fs::read_to_string(custom_dir.join("src/lib.rs")).expect("src/lib.rs");
-    assert!(custom_lib.contains(r#".docs("/docs")"#));
-    assert!(custom_lib.contains(r#".scalar("/scalar")"#));
-    assert!(custom_lib.contains(r#".redoc("/redoc")"#));
+    let custom_cfg =
+        fs::read_to_string(custom_dir.join("config/veyrheim.toml")).expect("config/veyrheim.toml");
+    assert!(custom_cfg.contains(r#"swagger = "/docs""#));
+    assert!(custom_cfg.contains(r#"scalar = "/scalar""#));
+    assert!(custom_cfg.contains(r#"redoc = "/redoc""#));
     let custom_main = fs::read_to_string(custom_dir.join("src/main.rs")).expect("src/main.rs");
-    assert!(custom_main.contains("(docs: http://{addr}/scalar)"));
+    assert!(custom_main.contains("(docs: http://{addr}/api/scalar)"));
     let custom_readme = fs::read_to_string(custom_dir.join("README.md")).expect("README.md");
     assert!(!custom_readme.contains("Swagger UI"));
     assert!(custom_readme.contains("Scalar"));
@@ -1925,12 +1976,14 @@ async fn cli_new_docs_ui_selection_and_next_steps() {
     .expect("none docs new");
     let none_cargo = fs::read_to_string(none_dir.join("Cargo.toml")).expect("Cargo.toml");
     assert!(none_cargo.contains(r#"features = ["openapi", "orm", "cache"]"#));
-    let none_lib = fs::read_to_string(none_dir.join("src/lib.rs")).expect("src/lib.rs");
-    assert!(none_lib.contains(r#".docs("/docs")"#));
-    assert!(!none_lib.contains(r#".scalar("/scalar")"#));
-    assert!(!none_lib.contains(r#".redoc("/redoc")"#));
+    let none_cfg =
+        fs::read_to_string(none_dir.join("config/veyrheim.toml")).expect("config/veyrheim.toml");
+    assert!(none_cfg.contains(r#"swagger = "/docs""#));
+    assert!(!none_cfg.contains("root_redirect"));
+    assert!(!none_cfg.contains(r#"scalar = "/scalar""#));
+    assert!(!none_cfg.contains(r#"redoc = "/redoc""#));
     let none_main = fs::read_to_string(none_dir.join("src/main.rs")).expect("src/main.rs");
-    assert!(none_main.contains("(openapi: http://{addr}/docs.json)"));
+    assert!(none_main.contains("(openapi: http://{addr}/api/docs.json)"));
     let none_readme = fs::read_to_string(none_dir.join("README.md")).expect("README.md");
     assert!(none_readme.contains("OpenAPI 3.1 JSON"));
     assert!(!none_readme.contains("Swagger UI"));

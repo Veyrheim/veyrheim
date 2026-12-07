@@ -211,7 +211,7 @@ fn scan_sources(
                 continue;
             };
 
-            if has_derive(&item_struct.attrs, "ApiResource") {
+            if is_api_resource(&item_struct.attrs) {
                 let (res, routes) = parse_indexed_resource(item_struct, path);
                 for route in routes {
                     route_set.insert(route);
@@ -282,6 +282,19 @@ fn collect_migrations(dir: &Path) -> Vec<String> {
     names
 }
 
+pub(crate) fn is_api_resource(attrs: &[Attribute]) -> bool {
+    has_derive(attrs, "ApiResource") || has_attr_ident(attrs, "api_resource")
+}
+
+pub(crate) fn has_attr_ident(attrs: &[Attribute], target: &str) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path()
+            .segments
+            .last()
+            .is_some_and(|seg| seg.ident == target)
+    })
+}
+
 pub(crate) fn has_derive(attrs: &[Attribute], target: &str) -> bool {
     for attr in attrs {
         if !attr.path().is_ident("derive") {
@@ -314,7 +327,13 @@ fn parse_indexed_resource(item: &ItemStruct, file_path: &Path) -> (IndexedResour
     let mut routes = Vec::new();
 
     for attr in &item.attrs {
-        if !attr.path().is_ident("api") {
+        let is_resource_attr = attr.path().is_ident("api")
+            || attr
+                .path()
+                .segments
+                .last()
+                .is_some_and(|seg| seg.ident == "api_resource");
+        if !is_resource_attr {
             continue;
         }
         let _ = attr.parse_nested_meta(|meta| {
@@ -423,6 +442,13 @@ fn parse_resource_fields(fields: &Fields) -> (Vec<IndexedField>, Option<String>)
                 is_nullable,
             });
         }
+    }
+
+    if id_type.is_none()
+        && let Some(id_field) = parsed.iter_mut().find(|f| f.name == "id")
+    {
+        id_field.is_identifier = true;
+        id_type = Some(id_field.rust_type.clone());
     }
 
     (parsed, id_type)

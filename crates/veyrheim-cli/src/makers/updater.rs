@@ -702,7 +702,9 @@ pub fn plan_entity_changes(
 fn find_struct_with_derive<'a>(items: &'a [Item], derive_name: &str) -> Option<&'a ItemStruct> {
     items.iter().find_map(|item| {
         if let Item::Struct(item_struct) = item
-            && has_derive(&item_struct.attrs, derive_name)
+            && (has_derive(&item_struct.attrs, derive_name)
+                || (derive_name == "ApiResource"
+                    && crate::project_index::is_api_resource(&item_struct.attrs)))
         {
             Some(item_struct)
         } else {
@@ -1046,7 +1048,7 @@ mod tests {
 
         let mod_rs = fs::read_to_string(src_dir.join("book/mod.rs")).unwrap();
         assert!(mod_rs.contains("use chrono::{DateTime, Utc};"));
-        assert!(mod_rs.contains("use veyrheim::{ApiResource, Iri};"));
+        assert!(mod_rs.contains("use veyrheim::{Iri, api_resource};"));
         assert!(mod_rs.contains("pub isbn: String,"));
         assert!(mod_rs.contains("pub author: Iri<Author>,"));
         assert!(mod_rs.contains("pub published_at: Option<DateTime<Utc>>,"));

@@ -16,9 +16,7 @@ use veyrheim::core::{
 };
 
 use crate::project::ProjectContext;
-use crate::project_index::{
-    consume_unknown_meta, has_derive, parse_lit_str, type_to_compact_string,
-};
+use crate::project_index::{consume_unknown_meta, parse_lit_str, type_to_compact_string};
 
 /// Options controlling how [`inspect_project`] obtains an [`AppManifest`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -517,7 +515,7 @@ pub fn inspect_static(project: &ProjectContext) -> Result<AppManifest> {
 
         for item in file.items {
             if let Item::Struct(item_struct) = item
-                && has_derive(&item_struct.attrs, "ApiResource")
+                && crate::project_index::is_api_resource(&item_struct.attrs)
             {
                 let (res, res_routes) = parse_resource_struct(&item_struct);
                 resources.push(res);
@@ -582,7 +580,13 @@ fn parse_resource_struct(item: &ItemStruct) -> (ResourceManifest, Vec<RouteManif
     let mut filters = Vec::new();
 
     for attr in &item.attrs {
-        if !attr.path().is_ident("api") {
+        let is_resource_attr = attr.path().is_ident("api")
+            || attr
+                .path()
+                .segments
+                .last()
+                .is_some_and(|seg| seg.ident == "api_resource");
+        if !is_resource_attr {
             continue;
         }
         let _ = attr.parse_nested_meta(|meta| {

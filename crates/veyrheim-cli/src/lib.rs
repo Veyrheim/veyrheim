@@ -34,6 +34,7 @@ pub mod prompt;
 pub mod resolver;
 pub mod scaffold_project;
 pub mod scaffold_resource;
+mod scaffold_starter;
 pub mod theme;
 pub mod ts_codegen;
 pub mod wiring;

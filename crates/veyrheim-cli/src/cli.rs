@@ -377,13 +377,16 @@ pub enum LifecycleCommand {
         /// Target project directory (defaults to `./<kebab-name>`).
         #[arg(long)]
         dir: Option<PathBuf>,
-        /// Optional starter resource name (omit to scaffold an empty API project).
+        /// Starter resource name (defaults to `Item`; ignored when `--minimal` is passed).
         #[arg(long)]
         resource: Option<String>,
+        /// Scaffold a minimal empty project without starter resources or example services.
+        #[arg(long)]
+        minimal: bool,
         /// Database backend (`sqlite`, `postgres`, or `mysql`).
         #[arg(long, add = ArgValueCompleter::new(complete_db_kinds))]
         db: Option<String>,
-        /// Default HTTP listening port in `src/main.rs`.
+        /// Default HTTP listening port in `config/veyrheim.toml`.
         #[arg(long)]
         port: Option<u16>,
         /// Comma-separated OpenAPI documentation UIs (`swagger`, `scalar`, `redoc`, `all`, or `none`).
@@ -1417,6 +1420,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
             name,
             dir,
             resource,
+            minimal,
             db,
             port,
             docs,
@@ -1429,6 +1433,7 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
                 name,
                 dir,
                 resource,
+                minimal,
                 db,
                 port,
                 docs,
@@ -1469,8 +1474,30 @@ async fn dispatch_lifecycle(cmd: LifecycleCommand, ctx: ExecContext) -> Result<S
                 out,
                 "  {} {}",
                 ctx.theme.accent("▸"),
-                ctx.theme.command("veyrheim serve")
+                ctx.theme.command("veyrheim serve --open")
             );
+            out.push('\n');
+            out.push_str(&console.render_section("What's included"));
+            let _ = writeln!(
+                out,
+                "  {} {} — prefix, docs UIs, health check, OpenAPI metadata, and caching",
+                ctx.theme.accent("▸"),
+                ctx.theme.path("config/")
+            );
+            if !spec.minimal {
+                let res_name = spec.resource.as_deref().unwrap_or("Item");
+                let _ = writeln!(
+                    out,
+                    "  {} {} starter resource (`#[api_resource]`, `#[api_dto]`, ORM CRUD, validation, caching)",
+                    ctx.theme.accent("▸"),
+                    ctx.theme.path(&format!("src/{}/", to_snake_case(res_name)))
+                );
+                let _ = writeln!(
+                    out,
+                    "  {} auto-discovered services (`src/audit_hook.rs`, `src/authenticator.rs`, `src/access_voter.rs`, `src/status.rs`)",
+                    ctx.theme.accent("▸")
+                );
+            }
             out.push('\n');
             out.push_str(&console.render_section("Build your API"));
             for (cmd, desc) in [

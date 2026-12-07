@@ -136,12 +136,10 @@ pub fn generate_authenticator_files(opts: &MakeAuthenticatorOptions) -> Result<V
 
 use std::future::Future;
 
-use veyrheim::{{ApiError, AuthRequest, Authenticator, Principal}};
+use veyrheim::{{ApiError, AuthRequest, Authenticator, Principal, authenticator}};
 
 /// Verifies `Authorization: Bearer <jwt>` headers and produces a [`Principal`].
-#[derive(Debug, Default, Clone, Copy)]
-pub struct {pascal};
-
+#[authenticator]
 impl Authenticator for {pascal} {{
     fn authenticate(
         &self,
@@ -167,12 +165,10 @@ impl Authenticator for {pascal} {{
 
 use std::future::Future;
 
-use veyrheim::{{ApiError, AuthRequest, Authenticator, Principal}};
+use veyrheim::{{ApiError, AuthRequest, Authenticator, Principal, authenticator}};
 
 /// Authenticates requests carrying an `X-API-Key` header.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct {pascal};
-
+#[authenticator]
 impl Authenticator for {pascal} {{
     fn authenticate(
         &self,
@@ -196,12 +192,10 @@ impl Authenticator for {pascal} {{
 
 use std::future::Future;
 
-use veyrheim::{{ApiError, AuthRequest, Authenticator, Principal}};
+use veyrheim::{{ApiError, AuthRequest, Authenticator, Principal, authenticator}};
 
 /// Authenticates requests carrying an `Authorization: Bearer <token>` header.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct {pascal};
-
+#[authenticator]
 impl Authenticator for {pascal} {{
     fn authenticate(
         &self,

@@ -506,10 +506,19 @@ pub fn resolve_resource_wizard(
         ResourceCompanions::none()
     };
 
+    let resolved_path = path.or_else(|| {
+        detect_config_api_prefix(index.project_root.as_deref().or_else(|| dir.parent())).map(
+            |prefix| {
+                let plural_kebab = pluralize(&to_kebab_case(&pascal));
+                format!("{}/{plural_kebab}", prefix.trim_end_matches('/'))
+            },
+        )
+    });
+
     Ok(ResourceResolution::Create {
         opts: MakeResourceOptions {
             name: pascal,
-            path,
+            path: resolved_path,
             dir,
             operations: resolved_ops,
             fields: resolved_fields,
@@ -518,6 +527,25 @@ pub fn resolve_resource_wizard(
         security: resolved_security,
         companions: resolved_companions,
     })
+}
+
+fn detect_config_api_prefix(project_root: Option<&Path>) -> Option<String> {
+    let root = project_root?;
+    let raw = fs::read_to_string(root.join("config/veyrheim.toml")).ok()?;
+    let table: toml::Table = toml::from_str(&raw).ok()?;
+    let prefix = table
+        .get("app")?
+        .as_table()?
+        .get("prefix")?
+        .as_str()?
+        .trim();
+    if prefix.is_empty() || prefix == "/" {
+        None
+    } else if prefix.starts_with('/') {
+        Some(prefix.to_owned())
+    } else {
+        Some(format!("/{prefix}"))
+    }
 }
 
 /// Builds a [`FileEditPlan`] for scaffolding a new resource vertical slice and optionally
@@ -857,15 +885,17 @@ fn render_resource_mod(
     );
 
     let _ = writeln!(s, "/// Public API contract for `{pascal}`.");
-    s.push_str("#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]\n");
-    s.push_str("#[garde(allow_unvalidated)]\n#[api(\n");
-    let _ = writeln!(s, "    short_name = \"{pascal}\",");
+    s.push_str("#[api_resource(\n");
     let _ = writeln!(s, "    path = \"{base_path}\",");
     let _ = writeln!(s, "    description = \"{pascal} API resource.\",");
-    if want_provider {
-        let _ = writeln!(s, "    provider = OrmProvider<{pascal}>,");
-    }
-    if want_mutable {
+    if want_provider && want_mutable {
+        s.push_str("    orm,\n");
+    } else if want_provider && want_delete_only {
+        s.push_str("    orm = \"read\",\n");
+        let _ = writeln!(s, "    processor = OrmDeleteProcessor<{pascal}>,");
+    } else if want_provider {
+        s.push_str("    orm = \"read\",\n");
+    } else if want_mutable {
         let _ = writeln!(s, "    processor = OrmProcessor<{pascal}>,");
     } else if want_delete_only {
         let _ = writeln!(s, "    processor = OrmDeleteProcessor<{pascal}>,");
@@ -874,7 +904,7 @@ fn render_resource_mod(
         let escaped = rule.replace('\\', "\\\\").replace('"', "\\\"");
         let _ = writeln!(s, "    security = \"{escaped}\",");
     }
-    s.push_str("    validate,\n    operations(\n");
+    s.push_str("    operations(\n");
     for op in &opts.operations {
         let line = match op {
             OperationKind::Get => "get",
@@ -890,7 +920,7 @@ fn render_resource_mod(
     let _ = writeln!(s, "pub struct {pascal} {{");
     let _ = writeln!(
         s,
-        "    /// Canonical UUID v7 `{snake}` identifier.\n    #[api(read, identifier)]\n    pub id: Uuid,"
+        "    /// Canonical UUID v7 `{snake}` identifier.\n    pub id: Uuid,"
     );
     for field in fields {
         s.push('\n');
@@ -925,11 +955,8 @@ fn append_resource_imports(
     if want_delete_only {
         orm_imports.push("OrmDeleteProcessor");
     }
-    if want_mutable {
+    if want_mutable && !want_provider {
         orm_imports.push("OrmProcessor");
-    }
-    if want_provider {
-        orm_imports.push("OrmProvider");
     }
     if orm_imports.len() == 1 {
         let _ = writeln!(s, "use veyrheim::orm::{};", orm_imports[0]);
@@ -937,15 +964,16 @@ fn append_resource_imports(
         let _ = writeln!(s, "use veyrheim::orm::{{{}}};", orm_imports.join(", "));
     }
 
-    let mut veyrheim_imports = vec!["ApiResource"];
+    let mut veyrheim_imports = Vec::new();
     if fields.iter().any(FieldSpec::is_embedded) {
         veyrheim_imports.push("Embedded");
     }
     if fields.iter().any(|f| f.any_iri_target().is_some()) {
         veyrheim_imports.push("Iri");
     }
+    veyrheim_imports.push("api_resource");
     if veyrheim_imports.len() == 1 {
-        s.push_str("use veyrheim::ApiResource;\n\n");
+        s.push_str("use veyrheim::api_resource;\n\n");
     } else {
         let _ = writeln!(s, "use veyrheim::{{{}}};\n", veyrheim_imports.join(", "));
     }
@@ -1210,7 +1238,7 @@ mod tests {
         assert!(mod_rs.contains("use rust_decimal::Decimal;"));
         assert!(mod_rs.contains("use uuid::Uuid;"));
         assert!(mod_rs.contains("pub id: Uuid,"));
-        assert!(mod_rs.contains("use veyrheim::{ApiResource, Embedded, Iri};"));
+        assert!(mod_rs.contains("use veyrheim::{Embedded, Iri, api_resource};"));
         assert!(mod_rs.contains("security = \"is_granted('ROLE_USER')\","));
         assert!(
             mod_rs.contains("#[api(read, write, filter(exact))]\n    pub author: Iri<Author>,")
