@@ -9,18 +9,56 @@
 //!   generate the backing struct, `const fn new(...)`, and startup `from_registry` dependency
 //!   injection from `App::state(...)`.
 
+mod attr_helpers;
 mod codegen;
 mod codegen_dtos;
 mod codegen_filters;
+mod discover_modules;
+mod dto_attr;
 mod dto_codegen;
 mod enum_codegen;
 mod handler;
 mod parse;
+mod resource_attr;
 mod security_expr;
 mod validate;
 
 use proc_macro::TokenStream;
 use syn::{DeriveInput, parse_macro_input};
+
+/// Declares a Veyrheim API resource with implied `Debug`, `Clone`, `Default` (or `Copy`,
+/// `PartialEq`, `Eq` for unit-variant enums), automatic `garde::Validate` + `allow_unvalidated`
+/// wiring when `#[garde(...)]` rules are present, optional `orm` / `orm = "read"` shorthands, and
+/// automatic `id` identifier inference.
+#[proc_macro_attribute]
+pub fn api_resource(args: TokenStream, input: TokenStream) -> TokenStream {
+    match resource_attr::expand_api_resource_attr(args.into(), input.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Declares a custom Veyrheim operation DTO with implied `Debug`, `Clone`, `ApiDto`, Serde
+/// derives (`input`, `output`, or both by default), and automatic `garde::Validate` +
+/// `allow_unvalidated` wiring when `#[garde(...)]` rules are present.
+#[proc_macro_attribute]
+pub fn api_dto(args: TokenStream, input: TokenStream) -> TokenStream {
+    match dto_attr::expand_api_dto_attr(args.into(), input.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Scans `src/` (or a specified subdirectory) at compile time and emits sorted `pub mod <name>;`
+/// declarations so newly added resource and service files compile and auto-register without editing
+/// `src/lib.rs`.
+#[proc_macro]
+pub fn discover_modules(input: TokenStream) -> TokenStream {
+    match discover_modules::expand_discover_modules(input.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
 
 /// Derives `ApiResource`, `ValidateResource`, and `ResolveOperations` for a pure API contract
 /// struct.
@@ -46,18 +84,6 @@ pub fn derive_api_dto(input: TokenStream) -> TokenStream {
 
 /// Generates a provider struct, `const fn new(...)`, and `from_registry` startup dependency
 /// injection directly from an `ItemProvider` or `CollectionProvider` `impl` block.
-///
-/// # Examples
-///
-/// ```rust,ignore
-/// #[veyrheim::provider(db: DatabaseConnection)]
-/// impl ItemProvider<Book> for BookItemProvider {
-///     async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
-///         // `&self.db` is injected automatically from `App::state(db)` at startup.
-///         ...
-///     }
-/// }
-/// ```
 #[proc_macro_attribute]
 pub fn provider(args: TokenStream, input: TokenStream) -> TokenStream {
     match handler::expand_handler(handler::HandlerKind::Provider, args.into(), input.into()) {
@@ -68,21 +94,44 @@ pub fn provider(args: TokenStream, input: TokenStream) -> TokenStream {
 
 /// Generates a processor struct, `const fn new(...)`, and `from_registry` startup dependency
 /// injection directly from a `Processor` `impl` block.
-///
-/// # Examples
-///
-/// ```rust,ignore
-/// #[veyrheim::processor(db: DatabaseConnection)]
-/// impl Processor<Book> for CreateBookProcessor {
-///     async fn process(&self, book: Book, ctx: &ProcessContext<Book>) -> Result<Option<Book>, ApiError> {
-///         // `&self.db` is injected automatically from `App::state(db)` at startup.
-///         ...
-///     }
-/// }
-/// ```
 #[proc_macro_attribute]
 pub fn processor(args: TokenStream, input: TokenStream) -> TokenStream {
     match handler::expand_handler(handler::HandlerKind::Processor, args.into(), input.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Generates an authenticator struct, `const fn new(...)`, `from_registry` state injection, and
+/// automatic interface-tagged discovery for an `impl Authenticator` block.
+#[proc_macro_attribute]
+pub fn authenticator(args: TokenStream, input: TokenStream) -> TokenStream {
+    match handler::expand_handler(
+        handler::HandlerKind::Authenticator,
+        args.into(),
+        input.into(),
+    ) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Generates a security voter struct, `const fn new(...)`, `from_registry` state injection, and
+/// automatic interface-tagged discovery for an `impl SecurityVoter` block.
+#[proc_macro_attribute]
+pub fn voter(args: TokenStream, input: TokenStream) -> TokenStream {
+    match handler::expand_handler(handler::HandlerKind::Voter, args.into(), input.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Generates a lifecycle hook struct, `const fn new(...)`, `from_registry` state injection, and
+/// automatic interface-tagged discovery (with optional `priority = <i32>`) for an
+/// `impl LifecycleHook` block.
+#[proc_macro_attribute]
+pub fn hook(args: TokenStream, input: TokenStream) -> TokenStream {
+    match handler::expand_handler(handler::HandlerKind::Hook, args.into(), input.into()) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }
