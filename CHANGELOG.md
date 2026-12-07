@@ -8,6 +8,8 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-12-07
+
 ### Framework
 - Added `#[api_resource(...)]` and `#[api_dto(...)]` attribute macros that automatically derive `Debug`, `Clone`, `Default` (or `Copy`, `PartialEq`, `Eq` on enums), Serde traits on DTOs, and `garde::Validate` + `#[garde(allow_unvalidated)]` when `#[garde(...)]` rules are present, while supporting `orm` / `orm = "read"` shorthands, automatic `id` identifier inference, and default kebab-case plural paths (ADR 0010).
 - Added interface-tagged service macros `#[authenticator(...)]`, `#[voter(...)]`, and `#[hook(...)]` (with optional `priority = <i32>`) with automatic `App::state(...)` dependency injection and `inventory`-based discovery, enabled `auto-discovery` by default, and added `App::discover()` with fail-fast `BuildError::MissingServiceState` and `BuildError::MultipleAuthenticators` diagnostics.

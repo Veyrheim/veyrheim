@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
@@ -31,8 +31,8 @@ must_use_candidate = "allow"
 
 # External crate dependencies shared across workspace crates.
 [workspace.dependencies]
-veyrheim = { path = "crates/veyrheim", version = "0.7.0", default-features = false }
-veyrheim-macros = { path = "crates/veyrheim-macros", version = "0.7.0" }
+veyrheim = { path = "crates/veyrheim", version = "0.8.0", default-features = false }
+veyrheim-macros = { path = "crates/veyrheim-macros", version = "0.8.0" }
 
 # Runtime & HTTP
 axum = "0.8.9"
