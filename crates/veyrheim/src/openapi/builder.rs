@@ -13,6 +13,7 @@ use crate::jsonld::{
     join_prefix, normalize_prefix,
 };
 use serde_json::{Value, json};
+use utoipa::openapi::extensions::ExtensionsBuilder;
 use utoipa::openapi::external_docs::ExternalDocsBuilder;
 use utoipa::openapi::header::HeaderBuilder;
 use utoipa::openapi::info::{Contact, ContactBuilder, License, LicenseBuilder};
@@ -34,6 +35,24 @@ use utoipa::openapi::{
     Content, Deprecated, ExternalDocs, InfoBuilder, OpenApi, OpenApiBuilder, OpenApiVersion, Ref,
     RefOr, Required, Schema,
 };
+
+/// Brand logo metadata serialized as OpenAPI `info.x-logo` (rendered by ReDoc and Scalar).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenApiLogo {
+    /// Absolute URL to the logo image.
+    pub url: String,
+    /// Optional accessible alternative text.
+    pub alt_text: Option<String>,
+}
+
+/// Sidebar tag group serialized as top-level OpenAPI `x-tagGroups` (rendered by ReDoc and Scalar).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenApiTagGroup {
+    /// Group heading displayed in documentation sidebars.
+    pub name: String,
+    /// Ordered OpenAPI tag names belonging to this group.
+    pub tags: Vec<String>,
+}
 
 /// Metadata placed in the top-level OpenAPI `info` object, together with optional security scheme
 /// definitions registered in `components.securitySchemes`.
@@ -80,6 +99,10 @@ pub struct OpenApiInfo {
     pub entrypoint_tag: String,
     /// Whether to document the Hydra Entrypoint operation in OpenAPI (defaults to `false`).
     pub include_entrypoint: bool,
+    /// Optional brand logo emitted as `info.x-logo`.
+    pub logo: Option<OpenApiLogo>,
+    /// Optional tag groups emitted as top-level `x-tagGroups`.
+    pub tag_groups: Vec<OpenApiTagGroup>,
 }
 
 impl fmt::Debug for OpenApiInfo {
@@ -104,6 +127,8 @@ impl fmt::Debug for OpenApiInfo {
             .field("entrypoint_tag", &self.entrypoint_tag)
             .field("include_entrypoint", &self.include_entrypoint)
             .field("security_schemes", &scheme_names)
+            .field("logo", &self.logo)
+            .field("tag_groups", &self.tag_groups)
             .finish()
     }
 }
@@ -126,6 +151,8 @@ impl OpenApiInfo {
             entrypoint_path: "/".to_owned(),
             entrypoint_tag: "Entrypoint".to_owned(),
             include_entrypoint: false,
+            logo: None,
+            tag_groups: Vec::new(),
         }
     }
 
@@ -292,6 +319,34 @@ impl OpenApiInfo {
         let scheme = SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::new(header_name)));
         self.with_security_scheme(name, scheme)
     }
+
+    /// Sets the `info.x-logo` vendor extension rendered in ReDoc and Scalar.
+    #[must_use]
+    pub fn with_logo(
+        mut self,
+        url: impl Into<String>,
+        alt_text: Option<impl Into<String>>,
+    ) -> Self {
+        self.logo = Some(OpenApiLogo {
+            url: url.into(),
+            alt_text: alt_text.map(Into::into),
+        });
+        self
+    }
+
+    /// Appends a sidebar tag group emitted under top-level `x-tagGroups`.
+    #[must_use]
+    pub fn with_tag_group(
+        mut self,
+        name: impl Into<String>,
+        tags: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.tag_groups.push(OpenApiTagGroup {
+            name: name.into(),
+            tags: tags.into_iter().map(Into::into).collect(),
+        });
+        self
+    }
 }
 
 impl Default for OpenApiInfo {
@@ -380,7 +435,103 @@ pub fn build_openapi_with_schemas(
         doc = doc.external_docs(Some(ext.clone()));
     }
 
-    doc.build()
+    let mut built = doc.build();
+    if let Some(logo) = &info.logo {
+        let mut logo_obj = serde_json::Map::new();
+        logo_obj.insert("url".to_owned(), Value::String(logo.url.clone()));
+        if let Some(alt) = &logo.alt_text {
+            logo_obj.insert("altText".to_owned(), Value::String(alt.clone()));
+        }
+        built.info.extensions = Some(
+            ExtensionsBuilder::new()
+                .add("x-logo", Value::Object(logo_obj))
+                .build(),
+        );
+    }
+    if !info.tag_groups.is_empty() {
+        let groups: Vec<Value> = info
+            .tag_groups
+            .iter()
+            .map(|g| json!({ "name": g.name, "tags": g.tags }))
+            .collect();
+        built.extensions = Some(
+            ExtensionsBuilder::new()
+                .add("x-tagGroups", Value::Array(groups))
+                .build(),
+        );
+    }
+
+    built
+}
+
+/// Registers a standard `GET <path>` readiness endpoint and `HealthStatus` component schema on
+/// `doc`.
+pub fn register_health_endpoint(
+    doc: &mut OpenApi,
+    path: &str,
+    service: &str,
+    version: &str,
+    tag: &str,
+) {
+    let health_schema = Schema::Object(
+        ObjectBuilder::new()
+            .description(Some("Service health status payload."))
+            .property(
+                "status",
+                ObjectBuilder::new()
+                    .schema_type(SchemaType::Type(Type::String))
+                    .examples(["ok"]),
+            )
+            .property(
+                "service",
+                ObjectBuilder::new()
+                    .schema_type(SchemaType::Type(Type::String))
+                    .examples([service]),
+            )
+            .property(
+                "version",
+                ObjectBuilder::new()
+                    .schema_type(SchemaType::Type(Type::String))
+                    .examples([version]),
+            )
+            .required("status")
+            .required("service")
+            .required("version")
+            .build(),
+    );
+
+    if let Some(components) = doc.components.as_mut() {
+        components
+            .schemas
+            .insert("HealthStatus".to_owned(), health_schema.into());
+    }
+
+    let health_op = OperationBuilder::new()
+        .operation_id(Some("get_health"))
+        .summary(Some("Check API service health"))
+        .description(Some(
+            "Returns `200 OK` when the HTTP server is ready to accept traffic.",
+        ))
+        .tag(tag)
+        .responses(
+            ResponsesBuilder::new()
+                .response(
+                    "200",
+                    ResponseBuilder::new()
+                        .description("Service is healthy")
+                        .content(
+                            "application/json",
+                            Content::new(Some(Ref::from_schema_name("HealthStatus"))),
+                        )
+                        .build(),
+                )
+                .build(),
+        )
+        .build();
+
+    doc.paths
+        .paths
+        .insert(path.to_owned(), PathItem::new(UtoipaMethod::Get, health_op));
 }
 
 fn build_info_object(info: &OpenApiInfo) -> utoipa::openapi::Info {

@@ -131,7 +131,9 @@ fn build_fails_fast_when_required_shared_state_is_missing() {
         .err()
         .expect("build must fail when shared state is missing");
 
-    let BuildError::MissingBindings(ref missing) = err;
+    let BuildError::MissingBindings(ref missing) = err else {
+        panic!("expected MissingBindings, got {err}");
+    };
     assert_eq!(missing.len(), 3);
     assert!(missing.iter().all(|b| b.missing_state.is_some()));
     let msg = err.to_string();

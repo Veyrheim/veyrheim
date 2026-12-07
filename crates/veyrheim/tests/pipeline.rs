@@ -159,7 +159,9 @@ fn build_fails_fast_listing_all_missing_providers_and_processors() {
         .err()
         .expect("build must fail when providers/processors are unregistered");
 
-    let BuildError::MissingBindings(ref missing) = err;
+    let BuildError::MissingBindings(ref missing) = err else {
+        panic!("expected MissingBindings, got {err}");
+    };
     // Note declares 5 ops with 7 total bindings (get, get_collection, post, patch(2), delete(2)).
     assert_eq!(missing.len(), 7);
     let msg = err.to_string();

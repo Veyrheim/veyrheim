@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use axum::Router;
-use axum::routing::MethodRouter;
+use axum::response::Redirect;
+use axum::routing::{MethodRouter, get};
+use axum::{Json, Router};
 use http::HeaderValue;
-use serde_json::Value;
+use serde_json::{Value, json};
 use thiserror::Error;
 
 #[cfg(feature = "openapi")]
@@ -17,6 +18,8 @@ use crate::core::{
     ErasedItemProvider, ErasedProcessor, HookRegistry, LifecycleHook, MissingBinding,
     ResolveOperations, ResourceMetadata, SecurityEvaluator, SecurityVoter, StateRegistry,
 };
+#[cfg(feature = "auto-discovery")]
+use crate::core::{ErasedLifecycleHook, ErasedSecurityVoter};
 use crate::http::cli_hook::AppIntrospection;
 use crate::http::decorate::DecoratorRegistry;
 use crate::http::docs::{mount_hydra_routes, mount_json_schema_routes};
@@ -40,12 +43,50 @@ type ResourceBinder = Box<
 #[cfg(feature = "openapi")]
 type OpenApiCustomizer = Box<dyn FnOnce(&mut crate::openapi::utoipa::openapi::OpenApi)>;
 
+/// Configuration for the built-in JSON health-check endpoint (`GET /health`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthRouteConfig {
+    /// HTTP route path (defaults to `"/health"`).
+    pub path: String,
+    /// Service name returned in the JSON payload.
+    pub service: String,
+    /// Service version returned in the JSON payload.
+    pub version: String,
+    /// OpenAPI tag assigned to the documented health endpoint.
+    pub tag: String,
+}
+
+impl HealthRouteConfig {
+    /// Creates a [`HealthRouteConfig`] serving `GET /health` with `service` and `version`.
+    pub fn new(service: impl Into<String>, version: impl Into<String>) -> Self {
+        Self {
+            path: "/health".to_owned(),
+            service: service.into(),
+            version: version.into(),
+            tag: "Operations".to_owned(),
+        }
+    }
+}
+
 /// Error returned by [`App::build`] when startup validation fails.
 #[derive(Debug, Error)]
 pub enum BuildError {
     /// One or more declared resource operations reference providers or processors that were not
     /// registered on [`App`].
     MissingBindings(Vec<MissingBinding>),
+    /// An auto-discovered authenticator, security voter, or lifecycle hook requires shared state
+    /// that was not registered via [`App::state`].
+    MissingServiceState {
+        /// Service role (`"Authenticator"`, `"SecurityVoter"`, or `"LifecycleHook"`).
+        role: &'static str,
+        /// Concrete Rust type name of the discovered service.
+        type_name: &'static str,
+        /// Missing shared state type name.
+        missing_state: &'static str,
+    },
+    /// Multiple `#[authenticator]` implementations were discovered with no explicit
+    /// [`App::authenticator`] override.
+    MultipleAuthenticators(Vec<&'static str>),
 }
 
 impl fmt::Display for BuildError {
@@ -62,6 +103,19 @@ impl fmt::Display for BuildError {
                 }
                 Ok(())
             }
+            Self::MissingServiceState {
+                role,
+                type_name,
+                missing_state,
+            } => write!(
+                f,
+                "Veyrheim App::build() failed: auto-discovered {role} `{type_name}` requires shared state `{missing_state}` — register it with `.state(...)`"
+            ),
+            Self::MultipleAuthenticators(types) => write!(
+                f,
+                "Veyrheim App::build() failed: multiple auto-discovered authenticators found ({}); register the intended one explicitly with `.authenticator(...)`",
+                types.join(", ")
+            ),
         }
     }
 }
@@ -123,6 +177,11 @@ pub struct App {
     openapi_info: crate::openapi::OpenApiInfo,
     #[cfg(feature = "openapi")]
     openapi_customizers: Vec<OpenApiCustomizer>,
+    health_route: Option<HealthRouteConfig>,
+    root_redirect: Option<String>,
+    bind_addr: String,
+    #[cfg(feature = "auto-discovery")]
+    auto_discover: bool,
 }
 
 impl Default for App {
@@ -167,6 +226,11 @@ impl App {
             openapi_info: crate::openapi::OpenApiInfo::default(),
             #[cfg(feature = "openapi")]
             openapi_customizers: Vec::new(),
+            health_route: None,
+            root_redirect: None,
+            bind_addr: "127.0.0.1:3000".to_owned(),
+            #[cfg(feature = "auto-discovery")]
+            auto_discover: false,
         }
     }
 
@@ -290,6 +354,44 @@ impl App {
                 mount_resource_operations(resolved, runtime, routes);
                 Ok(())
             }));
+        self
+    }
+
+    /// Enables full compile-time auto-discovery of all linked `#[api_resource]` /
+    /// `#[derive(ApiResource)]` resources and all `#[authenticator]`, `#[voter]`, and `#[hook]`
+    /// services at [`App::build`] time.
+    ///
+    /// Resolution runs inside [`App::build`] after all `.state(...)` calls, so builder call order
+    /// does not matter. Explicit `.resource::<R>()`, `.authenticator(...)`, `.voter(...)`, and
+    /// `.hook(...)` registrations remain compatible and are deduplicated automatically.
+    #[cfg(feature = "auto-discovery")]
+    #[must_use]
+    pub const fn discover(mut self) -> Self {
+        self.auto_discover = true;
+        self
+    }
+
+    /// Configures a built-in JSON health-check endpoint (for example `GET /health`) and documents
+    /// it automatically in OpenAPI 3.1 when OpenAPI is enabled.
+    #[must_use]
+    pub fn health(mut self, config: HealthRouteConfig) -> Self {
+        self.health_route = Some(config);
+        self
+    }
+
+    /// Mounts a temporary redirect (`307 Temporary Redirect`) on `GET /` pointing to `target`
+    /// (for example `"/api/scalar"`), unless `"/"` is already occupied by a resource or entrypoint.
+    #[must_use]
+    pub fn root_redirect(mut self, target: impl Into<String>) -> Self {
+        self.root_redirect = Some(target.into());
+        self
+    }
+
+    /// Configures the TCP bind address used by [`BuiltApp::serve`] (defaults to
+    /// `"127.0.0.1:3000"`).
+    #[must_use]
+    pub fn bind_addr(mut self, addr: impl Into<String>) -> Self {
+        self.bind_addr = addr.into();
         self
     }
 
@@ -460,8 +562,15 @@ impl App {
     /// # Errors
     ///
     /// Returns [`BuildError::MissingBindings`] listing **every** unregistered provider or
-    /// processor referenced by any operation.
+    /// processor referenced by any operation, [`BuildError::MissingServiceState`] when an
+    /// auto-discovered service requires unregistered state, or [`BuildError::MultipleAuthenticators`]
+    /// when more than one `#[authenticator]` is discovered without an explicit override.
     pub fn build(mut self) -> Result<BuiltApp, BuildError> {
+        #[cfg(feature = "auto-discovery")]
+        if self.auto_discover {
+            self = self.apply_auto_discovery()?;
+        }
+
         let resolved_entrypoint = self.resolve_entrypoint_path();
         let hydra_docs_path = self.resolve_hydra_docs_path();
         let hydra_doc_info =
@@ -486,7 +595,13 @@ impl App {
         let hydra_docs = build_api_documentation(&hydra_doc_info, &self.resources);
 
         let mut router = Router::new();
-        let occupied_paths: Vec<String> = route_table.keys().cloned().collect();
+        let mut occupied_paths: Vec<String> = route_table.keys().cloned().collect();
+        let mounted_entrypoint = resolved_entrypoint
+            .as_ref()
+            .filter(|entry| !occupied_paths.iter().any(|p| p == *entry))
+            .cloned();
+        let hydra_docs_mounted = !occupied_paths.iter().any(|p| p == &hydra_docs_path);
+
         for (path, method_router) in route_table {
             router = router.route(&path, method_router);
         }
@@ -499,7 +614,12 @@ impl App {
             &occupied_paths,
             &runtime,
         );
+        if let Some(entry) = &mounted_entrypoint {
+            occupied_paths.push(entry.clone());
+        }
         router = mount_json_schema_routes(router, &self.resources, &self.api_prefix, &runtime);
+
+        router = self.mount_builtin_routes(router, &mut occupied_paths);
 
         #[cfg(feature = "openapi")]
         let openapi = {
@@ -510,9 +630,6 @@ impl App {
         };
 
         let docs_paths = self.resolve_docs_paths();
-        let mounted_entrypoint =
-            resolved_entrypoint.filter(|entry| !occupied_paths.iter().any(|p| p == entry));
-        let hydra_docs_mounted = !occupied_paths.iter().any(|p| p == &hydra_docs_path);
         let introspection = self.build_introspection(
             &hydra_doc_info,
             mounted_entrypoint,
@@ -530,7 +647,119 @@ impl App {
             #[cfg(feature = "cache")]
             cache_purger: self.decorators.cache_purger().cloned(),
             introspection,
+            bind_addr: self.bind_addr,
         })
+    }
+
+    fn mount_builtin_routes(&self, mut router: Router, occupied_paths: &mut Vec<String>) -> Router {
+        if let Some(health) = &self.health_route
+            && !occupied_paths.iter().any(|p| p == &health.path)
+        {
+            let service = health.service.clone();
+            let version = health.version.clone();
+            router = router.route(
+                &health.path,
+                get(move || {
+                    let service = service.clone();
+                    let version = version.clone();
+                    async move {
+                        Json(json!({
+                            "status": "ok",
+                            "service": service,
+                            "version": version,
+                        }))
+                    }
+                }),
+            );
+            occupied_paths.push(health.path.clone());
+        }
+
+        if let Some(target) = &self.root_redirect
+            && !occupied_paths.iter().any(|p| p == "/")
+        {
+            let target = target.clone();
+            router = router.route(
+                "/",
+                get(move || {
+                    let target = target.clone();
+                    async move { Redirect::temporary(&target) }
+                }),
+            );
+        }
+
+        router
+    }
+
+    #[cfg(feature = "auto-discovery")]
+    fn apply_auto_discovery(mut self) -> Result<Self, BuildError> {
+        self = self.discover_resources();
+
+        if self.authenticator.is_none() {
+            let mut auths: Vec<&'static DiscoveredAuthenticator> =
+                inventory::iter::<DiscoveredAuthenticator>().collect();
+            auths.sort_by_key(|a| (a.type_name)());
+            match auths.as_slice() {
+                [] => {}
+                [single] => {
+                    let type_name = (single.type_name)();
+                    let built = (single.build)(&self.registry).map_err(|missing_state| {
+                        BuildError::MissingServiceState {
+                            role: "Authenticator",
+                            type_name,
+                            missing_state,
+                        }
+                    })?;
+                    self.authenticator = Some(built);
+                    self.authenticator_type = Some(type_name);
+                }
+                many => {
+                    return Err(BuildError::MultipleAuthenticators(
+                        many.iter().map(|a| (a.type_name)()).collect(),
+                    ));
+                }
+            }
+        }
+
+        let mut voters: Vec<&'static DiscoveredVoter> =
+            inventory::iter::<DiscoveredVoter>().collect();
+        voters.sort_by_key(|v| (v.type_name)());
+        for voter in voters {
+            let type_name = (voter.type_name)();
+            if self.security.voter_type_names().contains(&type_name) {
+                continue;
+            }
+            let built = (voter.build)(&self.registry).map_err(|missing_state| {
+                BuildError::MissingServiceState {
+                    role: "SecurityVoter",
+                    type_name,
+                    missing_state,
+                }
+            })?;
+            self.security.add_erased_voter(built, type_name);
+        }
+
+        let mut hooks: Vec<&'static DiscoveredHook> = inventory::iter::<DiscoveredHook>().collect();
+        hooks.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| (a.type_name)().cmp((b.type_name)()))
+        });
+        for hook in hooks {
+            let type_name = (hook.type_name)();
+            if self.hooks.hook_type_names().contains(&type_name) {
+                continue;
+            }
+            let built = (hook.build)(&self.registry).map_err(|missing_state| {
+                BuildError::MissingServiceState {
+                    role: "LifecycleHook",
+                    type_name,
+                    missing_state,
+                }
+            })?;
+            self.hooks.push_erased(built, type_name);
+        }
+
+        Ok(self)
     }
 
     fn build_runtime_config(&self, hydra_docs_path: &str) -> RuntimeConfig {
@@ -739,6 +968,15 @@ impl App {
             &self.resources,
             &self.dto_schemas,
         );
+        if let Some(health) = &self.health_route {
+            crate::openapi::register_health_endpoint(
+                &mut spec,
+                &health.path,
+                &health.service,
+                &health.version,
+                &health.tag,
+            );
+        }
         for customizer in std::mem::take(&mut self.openapi_customizers) {
             customizer(&mut spec);
         }
@@ -810,6 +1048,47 @@ pub struct DiscoveredResource {
 #[cfg(feature = "auto-discovery")]
 inventory::collect!(DiscoveredResource);
 
+/// Registration handle submitted via `inventory` by `#[veyrheim::authenticator(...)]`.
+#[cfg(feature = "auto-discovery")]
+#[derive(Debug, Clone, Copy)]
+pub struct DiscoveredAuthenticator {
+    /// Function returning the concrete Rust type name of the authenticator.
+    pub type_name: fn() -> &'static str,
+    /// Startup factory constructing the authenticator from [`StateRegistry`].
+    pub build: fn(&StateRegistry) -> Result<Arc<dyn ErasedAuthenticator>, &'static str>,
+}
+
+#[cfg(feature = "auto-discovery")]
+inventory::collect!(DiscoveredAuthenticator);
+
+/// Registration handle submitted via `inventory` by `#[veyrheim::voter(...)]`.
+#[cfg(feature = "auto-discovery")]
+#[derive(Debug, Clone, Copy)]
+pub struct DiscoveredVoter {
+    /// Function returning the concrete Rust type name of the security voter.
+    pub type_name: fn() -> &'static str,
+    /// Startup factory constructing the voter from [`StateRegistry`].
+    pub build: fn(&StateRegistry) -> Result<Arc<dyn ErasedSecurityVoter>, &'static str>,
+}
+
+#[cfg(feature = "auto-discovery")]
+inventory::collect!(DiscoveredVoter);
+
+/// Registration handle submitted via `inventory` by `#[veyrheim::hook(...)]`.
+#[cfg(feature = "auto-discovery")]
+#[derive(Debug, Clone, Copy)]
+pub struct DiscoveredHook {
+    /// Function returning the concrete Rust type name of the lifecycle hook.
+    pub type_name: fn() -> &'static str,
+    /// Execution priority (higher runs earlier; defaults to `0`).
+    pub priority: i32,
+    /// Startup factory constructing the hook from [`StateRegistry`].
+    pub build: fn(&StateRegistry) -> Result<Arc<dyn ErasedLifecycleHook>, &'static str>,
+}
+
+#[cfg(feature = "auto-discovery")]
+inventory::collect!(DiscoveredHook);
+
 /// Validated, ready-to-serve Veyrheim application.
 pub struct BuiltApp {
     pub(crate) router: Router,
@@ -820,12 +1099,43 @@ pub struct BuiltApp {
     #[cfg(feature = "cache")]
     pub(crate) cache_purger: Option<Arc<dyn crate::cache::ErasedCachePurger>>,
     pub(crate) introspection: AppIntrospection,
+    pub(crate) bind_addr: String,
 }
 
 impl BuiltApp {
     /// Consumes this [`BuiltApp`] and returns the configured [`axum::Router`].
     pub fn into_router(self) -> Router {
         self.router
+    }
+
+    /// Returns the configured TCP bind address (defaults to `"127.0.0.1:3000"`).
+    pub fn bind_addr(&self) -> &str {
+        &self.bind_addr
+    }
+
+    /// Runs `veyrheim-cli` introspection/purge hooks if requested, then binds [`Self::bind_addr`]
+    /// and serves HTTP traffic via Axum.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`std::io::Error`] if CLI hook handling, TCP binding, or serving fails.
+    pub async fn serve(self) -> std::io::Result<()> {
+        let addr = self.bind_addr.clone();
+        self.serve_on(&addr).await
+    }
+
+    /// Runs `veyrheim-cli` introspection/purge hooks if requested, then binds `addr` and serves
+    /// HTTP traffic via Axum.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`std::io::Error`] if CLI hook handling, TCP binding, or serving fails.
+    pub async fn serve_on(self, addr: &str) -> std::io::Result<()> {
+        if self.handle_cli_hook().await? {
+            return Ok(());
+        }
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+        axum::serve(listener, self.into_router()).await
     }
 
     /// Returns static metadata for all resources registered on this application.

@@ -87,8 +87,17 @@ impl HookRegistry {
 
     /// Registers a [`LifecycleHook`] (executed in registration order).
     pub fn push<H: LifecycleHook>(&mut self, hook: H) {
-        self.hooks.push(Arc::new(hook));
-        self.hook_type_names.push(std::any::type_name::<H>());
+        self.push_erased(Arc::new(hook), std::any::type_name::<H>());
+    }
+
+    /// Registers an already-erased [`ErasedLifecycleHook`] (used by startup auto-discovery).
+    pub fn push_erased(
+        &mut self,
+        hook: Arc<dyn ErasedLifecycleHook>,
+        hook_type_name: &'static str,
+    ) {
+        self.hooks.push(hook);
+        self.hook_type_names.push(hook_type_name);
     }
 
     /// Returns the Rust type names of all registered [`LifecycleHook`]s in registration order.

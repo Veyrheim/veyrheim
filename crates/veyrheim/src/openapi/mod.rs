@@ -13,7 +13,10 @@ pub use crate::schema::{
     build_hydra_error_json_schema_with_prefix, build_resource_json_schema,
     build_resource_json_schema_with_prefix,
 };
-pub use builder::{OpenApiInfo, build_openapi, build_openapi_with_schemas};
+pub use builder::{
+    OpenApiInfo, OpenApiLogo, OpenApiTagGroup, build_openapi, build_openapi_with_schemas,
+    register_health_endpoint,
+};
 pub use utoipa;
 
 /// Target OpenAPI specification version emitted by this module.

@@ -19,13 +19,15 @@ pub(crate) mod cli_hook;
 pub mod custom_handlers;
 pub mod decorate;
 pub(crate) mod docs;
+#[cfg(feature = "config")]
+mod from_config;
 pub mod handlers;
 pub mod negotiation;
 pub mod response;
 
+pub use app::{App, BuildError, BuiltApp, HealthRouteConfig};
 #[cfg(feature = "auto-discovery")]
-pub use app::DiscoveredResource;
-pub use app::{App, BuildError, BuiltApp};
+pub use app::{DiscoveredAuthenticator, DiscoveredHook, DiscoveredResource, DiscoveredVoter};
 pub use negotiation::{ExpectedContentType, NegotiationConfig};
 
 /// Internal re-exports used by macro-generated auto-discovery code.

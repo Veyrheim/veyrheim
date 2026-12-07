@@ -234,8 +234,17 @@ impl SecurityEvaluator {
 
     /// Registers an additional [`SecurityVoter`].
     pub fn add_voter<V: SecurityVoter>(&mut self, voter: V) {
-        self.voters.push(Arc::new(voter));
-        self.voter_type_names.push(type_name::<V>());
+        self.add_erased_voter(Arc::new(voter), type_name::<V>());
+    }
+
+    /// Registers an already-erased [`ErasedSecurityVoter`] (used by startup auto-discovery).
+    pub fn add_erased_voter(
+        &mut self,
+        voter: Arc<dyn ErasedSecurityVoter>,
+        voter_type_name: &'static str,
+    ) {
+        self.voters.push(voter);
+        self.voter_type_names.push(voter_type_name);
     }
 
     /// Returns the Rust type names of all registered [`SecurityVoter`]s in registration order.

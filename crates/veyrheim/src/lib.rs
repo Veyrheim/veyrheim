@@ -18,9 +18,13 @@ pub mod core;
 pub mod jsonld;
 pub mod schema;
 
-/// Procedural macros (`#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider]`, `#[processor]`).
+/// Procedural macros (`#[api_resource]`, `#[api_dto]`, `#[provider]`, `#[processor]`,
+/// `#[authenticator]`, `#[voter]`, `#[hook]`, `discover_modules!`, plus lower-level derives).
 #[cfg(feature = "macros")]
 pub use veyrheim_macros as macros;
+
+#[cfg(feature = "config")]
+pub mod config;
 
 #[cfg(feature = "http")]
 pub mod http;
@@ -56,10 +60,16 @@ pub use crate::core::{
 };
 
 #[cfg(feature = "macros")]
-pub use veyrheim_macros::{ApiDto, ApiResource, processor, provider};
+pub use veyrheim_macros::{
+    ApiDto, ApiResource, api_dto, api_resource, authenticator, discover_modules, hook, processor,
+    provider, voter,
+};
 
 #[cfg(feature = "http")]
-pub use crate::http::{App, BuildError, BuiltApp};
+pub use crate::http::{App, BuildError, BuiltApp, HealthRouteConfig};
+
+#[cfg(feature = "config")]
+pub use crate::config::{ConfigError, VeyrheimConfig};
 
 /// The crate version string from `Cargo.toml`.
 ///
@@ -92,4 +102,87 @@ macro_rules! __register_discovered_resource {
 #[macro_export]
 macro_rules! __register_discovered_resource {
     ($ty:ty) => {};
+}
+
+/// Internal macro invoked by `#[veyrheim::authenticator(...)]` to opt into compile-time service
+/// discovery when the `auto-discovery` feature is enabled.
+#[doc(hidden)]
+#[cfg(feature = "auto-discovery")]
+#[macro_export]
+macro_rules! __register_discovered_authenticator {
+    ($ty:ty) => {
+        $crate::http::__private::inventory::submit! {
+            $crate::http::DiscoveredAuthenticator {
+                type_name: ::core::any::type_name::<$ty>,
+                build: |registry| {
+                    let instance = <$ty>::from_registry(registry)?;
+                    ::core::result::Result::Ok(::std::sync::Arc::new(instance))
+                },
+            }
+        }
+    };
+}
+
+/// Internal no-op macro invoked by `#[veyrheim::authenticator(...)]` when `auto-discovery` is
+/// disabled.
+#[doc(hidden)]
+#[cfg(not(feature = "auto-discovery"))]
+#[macro_export]
+macro_rules! __register_discovered_authenticator {
+    ($ty:ty) => {};
+}
+
+/// Internal macro invoked by `#[veyrheim::voter(...)]` to opt into compile-time service discovery
+/// when the `auto-discovery` feature is enabled.
+#[doc(hidden)]
+#[cfg(feature = "auto-discovery")]
+#[macro_export]
+macro_rules! __register_discovered_voter {
+    ($ty:ty) => {
+        $crate::http::__private::inventory::submit! {
+            $crate::http::DiscoveredVoter {
+                type_name: ::core::any::type_name::<$ty>,
+                build: |registry| {
+                    let instance = <$ty>::from_registry(registry)?;
+                    ::core::result::Result::Ok(::std::sync::Arc::new(instance))
+                },
+            }
+        }
+    };
+}
+
+/// Internal no-op macro invoked by `#[veyrheim::voter(...)]` when `auto-discovery` is disabled.
+#[doc(hidden)]
+#[cfg(not(feature = "auto-discovery"))]
+#[macro_export]
+macro_rules! __register_discovered_voter {
+    ($ty:ty) => {};
+}
+
+/// Internal macro invoked by `#[veyrheim::hook(...)]` to opt into compile-time service discovery
+/// when the `auto-discovery` feature is enabled.
+#[doc(hidden)]
+#[cfg(feature = "auto-discovery")]
+#[macro_export]
+macro_rules! __register_discovered_hook {
+    ($ty:ty, $priority:expr) => {
+        $crate::http::__private::inventory::submit! {
+            $crate::http::DiscoveredHook {
+                type_name: ::core::any::type_name::<$ty>,
+                priority: $priority,
+                build: |registry| {
+                    let instance = <$ty>::from_registry(registry)?;
+                    ::core::result::Result::Ok(::std::sync::Arc::new(instance))
+                },
+            }
+        }
+    };
+}
+
+/// Internal no-op macro invoked by `#[veyrheim::hook(...)]` when `auto-discovery` is disabled.
+#[doc(hidden)]
+#[cfg(not(feature = "auto-discovery"))]
+#[macro_export]
+macro_rules! __register_discovered_hook {
+    ($ty:ty, $priority:expr) => {};
 }

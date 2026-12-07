@@ -29,6 +29,8 @@ http = { workspace = true, optional = true }
 inventory = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true, features = ["with-chrono", "with-rust_decimal", "with-uuid"] }
+tokio = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
 tower = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 utoipa = { workspace = true, optional = true }
@@ -54,11 +56,11 @@ harness = false
 required-features = ["macros", "http"]
 
 [features]
-default = ["macros", "http", "openapi"]
-# Enables procedural macros (`#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider]`, `#[processor]`).
+default = ["macros", "http", "openapi", "auto-discovery", "config"]
+# Enables procedural macros (`#[api_resource]`, `#[api_dto]`, `#[provider]`, `#[processor]`, `#[authenticator]`, `#[voter]`, `#[hook]`, `discover_modules!`).
 macros = ["dep:veyrheim-macros"]
-# Enables the HTTP transport layer and `App` builder.
-http = ["dep:axum", "dep:http"]
+# Enables the HTTP transport layer, `App` builder, and `BuiltApp::serve`.
+http = ["dep:axum", "dep:http", "dep:tokio"]
 # Enables OpenAPI 3.1 document generation and routes.
 openapi = ["dep:utoipa"]
 # Enables Swagger UI route mounting.
@@ -73,12 +75,14 @@ orm = ["dep:sea-orm"]
 cache = ["dep:tracing"]
 # Enables Varnish / Souin HTTP `BAN` reverse-proxy invalidation (`VarnishBanPurger`, powered by `reqwest`).
 varnish = ["cache", "dep:reqwest"]
-# Enables optional compile-time resource auto-discovery via `inventory`.
+# Enables compile-time resource and service auto-discovery via `inventory`.
 auto-discovery = ["http", "dep:inventory"]
+# Enables declarative TOML `config/` loading (`App::from_config`, `App::auto`).
+config = ["http", "dep:toml"]
 # Enables in-process `TestClient`, JSON-LD / Hydra / JSON Schema assertions, and in-memory fakes.
 test-utils = ["http", "dep:tower"]
 # Enables all framework features (excluding test utilities).
-full = ["macros", "http", "openapi", "swagger-ui", "redoc", "scalar", "orm", "cache", "varnish", "auto-discovery"]
+full = ["macros", "http", "openapi", "swagger-ui", "redoc", "scalar", "orm", "cache", "varnish", "auto-discovery", "config"]
 
 [package.metadata.docs.rs]
 all-features = true
