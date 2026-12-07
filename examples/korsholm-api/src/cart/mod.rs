@@ -6,26 +6,20 @@ pub mod summary;
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
-use veyrheim::orm::{OrmProcessor, OrmProvider};
-use veyrheim::{ApiResource, Iri};
+use veyrheim::{Iri, api_resource};
 
 use crate::user::User;
 
 use self::summary::{CartSummaryOutput, CurrentCartProcessor};
 
 /// An authenticated customer's shopping bag.
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "Cart",
+#[api_resource(
     path = "/api/carts",
     types = ["https://schema.org/Cart"],
     tag = "Shopping Cart",
-    provider = OrmProvider<Cart>,
-    processor = OrmProcessor<Cart>,
+    orm,
     pagination(items_per_page = 20, max_items_per_page = 100, client_items_per_page = true),
     order(updated_at = "desc"),
-    validate,
     operations(
         get(
             security = "is_granted('OWNERSHIP_ACCESS')",
@@ -63,7 +57,6 @@ use self::summary::{CartSummaryOutput, CurrentCartProcessor};
 )]
 pub struct Cart {
     /// Canonical UUID v7 cart identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Owning customer [`User`] IRI.

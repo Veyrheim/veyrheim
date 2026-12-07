@@ -9,7 +9,7 @@ use chrono::{Duration, Utc};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use veyrheim::{ApiError, AuthRequest, Authenticator, Principal};
+use veyrheim::{ApiError, AuthRequest, Authenticator, Principal, authenticator};
 
 /// Minimum length required for `JWT_SECRET` loaded from the environment (32 bytes for HS256).
 pub const MIN_JWT_SECRET_LEN: usize = 32;
@@ -111,25 +111,7 @@ pub struct AuthClaims {
 }
 
 /// Verifies `Authorization: Bearer <jwt>` headers using HS256 and attaches a [`Principal`].
-#[derive(Clone)]
-pub struct JwtAuthenticator {
-    secret: String,
-}
-
-impl JwtAuthenticator {
-    /// Creates a [`JwtAuthenticator`] using `secret`.
-    pub fn new(secret: impl Into<String>) -> Self {
-        Self {
-            secret: secret.into(),
-        }
-    }
-
-    /// Creates a [`JwtAuthenticator`] matching `config`.
-    pub fn from_config(config: &JwtConfig) -> Self {
-        Self::new(config.secret.clone())
-    }
-}
-
+#[authenticator(jwt: JwtConfig)]
 impl Authenticator for JwtAuthenticator {
     fn authenticate(
         &self,
@@ -137,7 +119,7 @@ impl Authenticator for JwtAuthenticator {
     ) -> impl Future<Output = Result<Option<Principal>, ApiError>> + Send {
         let result = match request.bearer_token() {
             None => Ok(None),
-            Some(token) => match DecodingKey::from_secret(self.secret.as_bytes()) {
+            Some(token) => match DecodingKey::from_secret(self.jwt.secret.as_bytes()) {
                 Ok(key) => {
                     let validation = Validation::new(Algorithm::HS256);
                     match decode::<AuthClaims>(token, &key, &validation) {

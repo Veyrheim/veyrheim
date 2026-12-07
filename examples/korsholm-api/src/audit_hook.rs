@@ -2,12 +2,10 @@
 
 use std::future::Future;
 
-use veyrheim::{ApiError, HookEvent, HookStage, LifecycleHook, Principal};
+use veyrheim::{ApiError, HookEvent, HookStage, LifecycleHook, Principal, hook};
 
 /// Emits structured `tracing` events for write and security-sensitive API operations.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct AuditHook;
-
+#[hook]
 impl LifecycleHook for AuditHook {
     fn on_event(&self, event: &HookEvent<'_>) -> impl Future<Output = Result<(), ApiError>> + Send {
         if matches!(event.stage, HookStage::PostProcess) {

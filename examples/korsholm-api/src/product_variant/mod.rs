@@ -6,27 +6,22 @@ pub mod mapper;
 
 use rust_decimal::Decimal;
 use uuid::Uuid;
-use veyrheim::orm::{OrmProcessor, OrmProvider};
-use veyrheim::{ApiResource, Iri};
+use veyrheim::orm::OrmProvider;
+use veyrheim::{Iri, api_resource};
 
 use crate::product::Product;
 
 use self::handlers::{AdjustStockInput, AdjustStockProcessor, ProductVariantsProvider};
 
 /// A concrete size and color SKU of a [`Product`] with live stock quantity and pricing.
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "ProductVariant",
+#[api_resource(
     path = "/api/variants",
     types = ["https://schema.org/Offer"],
     tag = "Inventory",
-    provider = OrmProvider<ProductVariant>,
-    processor = OrmProcessor<ProductVariant>,
+    orm,
     pagination(items_per_page = 30, max_items_per_page = 100, client_items_per_page = true),
     order(sku = "asc"),
     cache(max_age = 15, shared_max_age = 60, public = true, etag = true),
-    validate,
     operations(
         get(summary = "Retrieve a garment SKU variant"),
         get_collection(summary = "List garment SKU variants"),
@@ -74,7 +69,6 @@ use self::handlers::{AdjustStockInput, AdjustStockProcessor, ProductVariantsProv
 )]
 pub struct ProductVariant {
     /// Canonical UUID v7 variant identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Owning [`Product`] IRI.

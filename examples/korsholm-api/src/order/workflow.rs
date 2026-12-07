@@ -9,10 +9,9 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, ExprTrait, QueryFilter,
     TransactionTrait,
 };
-use serde::Deserialize;
 use uuid::Uuid;
 use veyrheim::orm::OrmResultExt;
-use veyrheim::{ApiDto, ApiError, ConstraintViolation, Iri, ProcessContext, Processor, processor};
+use veyrheim::{ApiError, ConstraintViolation, Iri, ProcessContext, Processor, api_dto, processor};
 
 use crate::address::Address;
 use crate::cart::summary::calculate_pricing;
@@ -24,8 +23,7 @@ use super::mapper::to_order;
 use super::{Order, entity};
 
 /// Request payload for `POST /api/carts/{id}/checkout`.
-#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]
-#[garde(allow_unvalidated)]
+#[api_dto(input)]
 pub struct CheckoutInput {
     /// Saved shipping [`Address`] IRI owned by the customer.
     #[api(example = "/api/addresses/019501a0-0000-7000-8000-000000000050")]
@@ -37,8 +35,8 @@ pub struct CheckoutInput {
 }
 
 /// Request payload for `POST /api/orders/{id}/cancel`.
-#[derive(Debug, Clone, Default, Deserialize, garde::Validate, ApiDto)]
-#[garde(allow_unvalidated)]
+#[derive(Default)]
+#[api_dto(input)]
 pub struct CancelOrderInput {
     /// Optional customer or staff reason for cancelling the order.
     #[api(example = "Ordered the wrong size; reordering in L.")]
@@ -46,8 +44,7 @@ pub struct CancelOrderInput {
 }
 
 /// Request payload for `POST /api/orders/{id}/status`.
-#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]
-#[garde(allow_unvalidated)]
+#[api_dto(input)]
 pub struct UpdateOrderStatusInput {
     /// Next fulfillment status (`paid`, `packed`, `shipped`, or `delivered`).
     #[api(example = "shipped")]

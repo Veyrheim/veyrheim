@@ -1,11 +1,9 @@
 //! Read-only JSON-LD lookup enum resources exposed under the `Reference` `OpenAPI` tag.
 
-use veyrheim::ApiResource;
+use veyrheim::api_resource;
 
 /// Canonical fulfillment states for a Korsholm Atelier customer order.
-#[derive(ApiResource, Debug, Clone, Copy, PartialEq, Eq)]
-#[api(
-    short_name = "OrderStatus",
+#[api_resource(
     path = "/api/order-statuses",
     types = ["https://schema.org/OrderStatus"],
     tag = "Reference",
@@ -27,9 +25,7 @@ pub enum OrderStatus {
 }
 
 /// Canonical ready-to-wear clothing sizes available across Korsholm Atelier SKUs.
-#[derive(ApiResource, Debug, Clone, Copy, PartialEq, Eq)]
-#[api(
-    short_name = "ClothingSize",
+#[api_resource(
     path = "/api/clothing-sizes",
     types = ["https://schema.org/SizeSpecification"],
     tag = "Reference",

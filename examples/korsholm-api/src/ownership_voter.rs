@@ -4,7 +4,7 @@ use std::any::Any;
 use std::future::Future;
 
 use uuid::Uuid;
-use veyrheim::{Principal, SecurityVoter, Vote};
+use veyrheim::{Principal, SecurityVoter, Vote, voter};
 
 use crate::address::Address;
 use crate::cart::Cart;
@@ -13,9 +13,7 @@ use crate::review::Review;
 
 /// Grants `OWNERSHIP_ACCESS` to administrators (`ROLE_ADMIN`) or to the authenticated customer
 /// who owns the loaded resource (`Address`, `Cart`, `Order`, or `Review`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct OwnershipVoter;
-
+#[voter]
 impl SecurityVoter for OwnershipVoter {
     fn supports(&self, attribute: &str, resource_type: &'static str) -> bool {
         attribute == "OWNERSHIP_ACCESS"

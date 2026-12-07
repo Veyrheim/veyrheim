@@ -5,23 +5,17 @@ pub mod mapper;
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
-use veyrheim::ApiResource;
-use veyrheim::orm::{OrmProcessor, OrmProvider};
+use veyrheim::api_resource;
 
 /// A seasonal apparel collection or capsule drop (for example Autumn/Winter 2026).
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "Collection",
+#[api_resource(
     path = "/api/collections",
     types = ["https://schema.org/Collection"],
     tag = "Catalog",
-    provider = OrmProvider<Collection>,
-    processor = OrmProcessor<Collection>,
+    orm,
     pagination(items_per_page = 20, max_items_per_page = 100, client_items_per_page = true),
     order(launched_at = "desc"),
     cache(max_age = 60, shared_max_age = 300, public = true, etag = true),
-    validate,
     operations(
         get(summary = "Retrieve a seasonal collection"),
         get_collection(summary = "List seasonal collections"),
@@ -49,7 +43,6 @@ use veyrheim::orm::{OrmProcessor, OrmProvider};
 )]
 pub struct Collection {
     /// Canonical UUID v7 collection identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Collection title.

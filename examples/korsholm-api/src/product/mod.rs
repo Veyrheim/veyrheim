@@ -8,8 +8,7 @@ pub mod provider;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use uuid::Uuid;
-use veyrheim::orm::{OrmProcessor, OrmProvider};
-use veyrheim::{ApiResource, Iri};
+use veyrheim::{Iri, api_resource};
 
 use crate::category::Category;
 use crate::collection::Collection;
@@ -17,15 +16,11 @@ use crate::collection::Collection;
 use self::provider::{CategoryProductsProvider, CollectionProductsProvider};
 
 /// A garment in the Korsholm Atelier clothing catalog.
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "Product",
+#[api_resource(
     path = "/api/products",
     types = ["https://schema.org/Product"],
     tag = "Catalog",
-    provider = OrmProvider<Product>,
-    processor = OrmProcessor<Product>,
+    orm,
     property_filter,
     pagination(
         items_per_page = 24,
@@ -43,7 +38,6 @@ use self::provider::{CategoryProductsProvider, CollectionProductsProvider};
         vary = ["Accept", "Authorization"],
         etag = true,
     ),
-    validate,
     operations(
         get(summary = "Retrieve a clothing product"),
         get_collection(summary = "Search and browse clothing products"),
@@ -85,7 +79,6 @@ use self::provider::{CategoryProductsProvider, CollectionProductsProvider};
 )]
 pub struct Product {
     /// Canonical UUID v7 product identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Product display name.

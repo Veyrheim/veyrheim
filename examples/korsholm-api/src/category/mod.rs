@@ -4,23 +4,17 @@ pub mod entity;
 pub mod mapper;
 
 use uuid::Uuid;
-use veyrheim::orm::{OrmProcessor, OrmProvider};
-use veyrheim::{ApiResource, Iri};
+use veyrheim::{Iri, api_resource};
 
 /// A ready-to-wear garment department in the Korsholm Atelier catalog.
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "Category",
+#[api_resource(
     path = "/api/categories",
     types = ["https://schema.org/CategoryCode"],
     tag = "Catalog",
-    provider = OrmProvider<Category>,
-    processor = OrmProcessor<Category>,
+    orm,
     pagination(items_per_page = 30, max_items_per_page = 100, client_items_per_page = true),
     order(sort_order = "asc", name = "asc"),
     cache(max_age = 60, shared_max_age = 300, public = true, etag = true),
-    validate,
     operations(
         get(summary = "Retrieve a clothing category"),
         get_collection(summary = "List clothing categories"),
@@ -48,7 +42,6 @@ use veyrheim::{ApiResource, Iri};
 )]
 pub struct Category {
     /// Canonical UUID v7 category identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Display name of the clothing category.

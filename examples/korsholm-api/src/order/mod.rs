@@ -8,8 +8,8 @@ pub mod workflow;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use uuid::Uuid;
-use veyrheim::orm::{OrmProcessor, OrmProvider};
-use veyrheim::{ApiResource, Iri};
+use veyrheim::orm::OrmProvider;
+use veyrheim::{Iri, api_resource};
 
 use crate::address::Address;
 use crate::user::User;
@@ -20,18 +20,13 @@ use self::workflow::{
 };
 
 /// A placed Korsholm Atelier customer order with immutable financial totals and staff-only notes.
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "Order",
+#[api_resource(
     path = "/api/orders",
     types = ["https://schema.org/Order"],
     tag = "Orders",
-    provider = OrmProvider<Order>,
-    processor = OrmProcessor<Order>,
+    orm,
     pagination(items_per_page = 20, max_items_per_page = 100, client_items_per_page = true),
     order(created_at = "desc"),
-    validate,
     operations(
         get(
             security = "is_granted('OWNERSHIP_ACCESS')",
@@ -91,7 +86,6 @@ use self::workflow::{
 )]
 pub struct Order {
     /// Canonical UUID v7 order identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Human-readable unique order reference (for example `KH-2026-A1B2C3D4`).

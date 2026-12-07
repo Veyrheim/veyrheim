@@ -6,8 +6,7 @@ pub mod provider;
 
 use rust_decimal::Decimal;
 use uuid::Uuid;
-use veyrheim::orm::OrmProvider;
-use veyrheim::{ApiResource, Iri};
+use veyrheim::{Iri, api_resource};
 
 use crate::order::Order;
 use crate::product_variant::ProductVariant;
@@ -15,16 +14,12 @@ use crate::product_variant::ProductVariant;
 use self::provider::{OrderItemItemProvider, OrderItemsProvider};
 
 /// An immutable snapshot of a purchased garment SKU captured at checkout time.
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "OrderItem",
+#[api_resource(
     path = "/api/order-items",
     types = ["https://schema.org/OrderItem"],
     tag = "Orders",
-    provider = OrmProvider<OrderItem>,
+    orm = "read",
     pagination(items_per_page = 50, max_items_per_page = 100, client_items_per_page = true),
-    validate,
     operations(
         get(
             provider = OrderItemItemProvider,
@@ -50,7 +45,6 @@ use self::provider::{OrderItemItemProvider, OrderItemsProvider};
 )]
 pub struct OrderItem {
     /// Canonical UUID v7 order item identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Owning [`Order`] IRI.

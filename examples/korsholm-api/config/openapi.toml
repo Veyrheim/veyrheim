@@ -1,0 +1,99 @@
+title = "Korsholm Atelier Commerce API"
+version = "0.7.0"
+description_file = "api_description.md"
+terms_of_service = "https://korsholm.studio/terms"
+entrypoint = true
+entrypoint_tag = "Discovery"
+
+[contact]
+name = "Korsholm Atelier API Engineering"
+url = "https://korsholm.studio/developers"
+email = "api@korsholm.studio"
+
+[license]
+name = "MIT"
+url = "https://opensource.org/licenses/MIT"
+
+[external_docs]
+url = "https://korsholm.studio/developers/guides"
+description = "Storefront integration guides, webhooks, and SDK documentation"
+
+[logo]
+url = "https://raw.githubusercontent.com/Veyrheim/brand/main/svg/veyrheim-logo-light.svg"
+alt_text = "Korsholm Atelier API"
+
+[[servers]]
+url = "http://127.0.0.1:3000"
+description = "Local development server"
+
+[[servers]]
+url = "https://staging-api.korsholm.studio"
+description = "Staging sandbox"
+
+[[servers]]
+url = "https://api.korsholm.studio"
+description = "Production"
+
+[[tags]]
+name = "Authentication"
+description = "Register customer accounts, sign in with email and password, and inspect the active JWT session."
+
+[[tags]]
+name = "Catalog"
+description = "Browse ready-to-wear garments, departments, and seasonal capsules. Publicly readable and HTTP-cached with strong ETags."
+
+[[tags]]
+name = "Inventory"
+description = "Inspect size/color SKUs and real-time stock quantities; staff can adjust stock levels atomically."
+
+[[tags]]
+name = "Promotions"
+description = "Validate promotional codes against cart subtotals and manage active campaigns."
+
+[[tags]]
+name = "Shopping Cart"
+description = "Manage the authenticated customer's shopping bag, line items, and transactional checkout."
+
+[[tags]]
+name = "Orders"
+description = "Track order history, line-item snapshots, customer cancellations with stock restoration, and staff fulfillment transitions."
+
+[[tags]]
+name = "Customer Account"
+description = "Manage shipping addresses and staff customer directory records."
+
+[[tags]]
+name = "Reviews"
+description = "Read and submit garment fit and quality reviews with automatic verified-purchase badges."
+
+[[tags]]
+name = "Reference"
+description = "Canonical read-only JSON-LD lookup tables for order statuses and clothing sizes."
+
+[[tags]]
+name = "Operations"
+description = "Service health and readiness probes."
+
+[[tags]]
+name = "Discovery"
+description = "Hydra API Entrypoint linking all top-level collections."
+
+[[tag_groups]]
+name = "Storefront"
+tags = ["Catalog", "Inventory", "Reviews", "Promotions"]
+
+[[tag_groups]]
+name = "Checkout & Orders"
+tags = ["Shopping Cart", "Orders"]
+
+[[tag_groups]]
+name = "Account & Auth"
+tags = ["Authentication", "Customer Account"]
+
+[[tag_groups]]
+name = "Reference & Operations"
+tags = ["Reference", "Discovery", "Operations"]
+
+[[security_schemes]]
+name = "bearerAuth"
+type = "bearer_jwt"

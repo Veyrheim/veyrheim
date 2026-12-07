@@ -6,8 +6,7 @@ pub mod mapper;
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
-use veyrheim::orm::{OrmProcessor, OrmProvider};
-use veyrheim::{ApiResource, Iri};
+use veyrheim::{Iri, api_resource};
 
 use crate::product::Product;
 use crate::user::User;
@@ -15,18 +14,13 @@ use crate::user::User;
 use self::handlers::{CreateReviewInput, CreateReviewProcessor, ProductReviewsProvider};
 
 /// A customer garment review including rating, fit guidance, and automatic verified-purchase badge.
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "Review",
+#[api_resource(
     path = "/api/reviews",
     types = ["https://schema.org/Review"],
     tag = "Reviews",
-    provider = OrmProvider<Review>,
-    processor = OrmProcessor<Review>,
+    orm,
     pagination(items_per_page = 20, max_items_per_page = 100, client_items_per_page = true),
     order(created_at = "desc"),
-    validate,
     operations(
         get(summary = "Retrieve a garment review"),
         get_collection(summary = "List garment reviews"),
@@ -59,7 +53,6 @@ use self::handlers::{CreateReviewInput, CreateReviewProcessor, ProductReviewsPro
 )]
 pub struct Review {
     /// Canonical UUID v7 review identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Reviewed [`Product`] IRI.

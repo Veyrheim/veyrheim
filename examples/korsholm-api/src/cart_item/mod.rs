@@ -6,8 +6,7 @@ pub mod mapper;
 
 use rust_decimal::Decimal;
 use uuid::Uuid;
-use veyrheim::orm::OrmProvider;
-use veyrheim::{ApiResource, Iri};
+use veyrheim::{Iri, api_resource};
 
 use crate::cart::Cart;
 use crate::product_variant::ProductVariant;
@@ -18,15 +17,11 @@ use self::handlers::{
 };
 
 /// A garment SKU line item inside an active shopping [`Cart`].
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "CartItem",
+#[api_resource(
     path = "/api/cart-items",
     tag = "Shopping Cart",
-    provider = OrmProvider<CartItem>,
+    orm = "read",
     pagination(items_per_page = 50, max_items_per_page = 100, client_items_per_page = true),
-    validate,
     operations(
         get(
             provider = CartItemItemProvider,
@@ -72,7 +67,6 @@ use self::handlers::{
 )]
 pub struct CartItem {
     /// Canonical UUID v7 cart item identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Owning shopping [`Cart`] IRI.

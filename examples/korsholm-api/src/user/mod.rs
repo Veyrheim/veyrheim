@@ -6,8 +6,7 @@ pub mod mapper;
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
-use veyrheim::ApiResource;
-use veyrheim::orm::OrmProvider;
+use veyrheim::api_resource;
 
 use self::auth::{
     AuthSession, CurrentUserProcessor, LoginInput, LoginProcessor, RegisterInput,
@@ -15,17 +14,13 @@ use self::auth::{
 };
 
 /// A registered Korsholm Atelier customer or staff member (never exposes `password_hash`).
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "User",
+#[api_resource(
     path = "/api/users",
     types = ["https://schema.org/Person"],
     tag = "Customer Account",
-    provider = OrmProvider<User>,
+    orm = "read",
     pagination(items_per_page = 30, max_items_per_page = 100, client_items_per_page = true),
     order(created_at = "desc"),
-    validate,
     operations(
         get(
             security = "is_granted('ROLE_ADMIN')",
@@ -82,7 +77,6 @@ use self::auth::{
 )]
 pub struct User {
     /// Canonical UUID v7 user identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Unique lowercase email address.

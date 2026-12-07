@@ -1,0 +1,27 @@
+[app]
+prefix = "/api"
+root_redirect = "/api/scalar"
+
+[server]
+bind = "${BIND_ADDR:-127.0.0.1:3000}"
+
+[docs]
+swagger = "/docs"
+redoc = "/redoc"
+scalar = "/scalar"
+
+[docs.scalar_config]
+theme = "saturn"
+layout = "modern"
+show_sidebar = true
+default_http_client_target = "js"
+default_http_client_key = "fetch"
+title_suffix = " — Interactive API Reference"
+
+[health]
+path = "/health"
+service = "korsholm-api"
+tag = "Operations"
+
+[cache]
+purger = "in_memory"

@@ -2,11 +2,10 @@
 
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
-use serde::Deserialize;
 use veyrheim::orm::{OrmQueryExt, OrmResultExt, paginate};
 use veyrheim::{
-    ApiDto, ApiError, CollectionContext, CollectionProvider, ConstraintViolation, Page,
-    ProcessContext, Processor, processor, provider,
+    ApiError, CollectionContext, CollectionProvider, ConstraintViolation, Page, ProcessContext,
+    Processor, api_dto, processor, provider,
 };
 
 use crate::product;
@@ -15,8 +14,7 @@ use super::mapper::{product_variant_column, to_product_variant};
 use super::{ProductVariant, ProductVariantProductVariantsUriVariables, entity};
 
 /// Payload for `POST /api/variants/{id}/adjust-stock`.
-#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]
-#[garde(allow_unvalidated)]
+#[api_dto(input)]
 pub struct AdjustStockInput {
     /// Signed quantity delta to apply (`+10` to restock, `-2` for inventory write-off).
     #[api(example = "10")]

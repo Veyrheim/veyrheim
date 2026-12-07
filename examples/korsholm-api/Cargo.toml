@@ -24,7 +24,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
-veyrheim = { workspace = true, features = ["macros", "http", "openapi", "swagger-ui", "redoc", "scalar", "orm", "cache"] }
+veyrheim = { workspace = true, features = ["macros", "http", "openapi", "swagger-ui", "redoc", "scalar", "orm", "cache", "auto-discovery", "config"] }
 
 [dev-dependencies]
 reqwest.workspace = true

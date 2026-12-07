@@ -2,6 +2,8 @@
 
 Production JSON-LD / Hydra e-commerce REST API for **Korsholm Atelier**, a Copenhagen ready-to-wear clothing brand, built end-to-end with **Veyrheim** and `veyrheim-cli`.
 
+OpenAPI metadata, documentation UIs, health checks, root redirect, and cache purger settings are configured declaratively in `config/` (`config/veyrheim.toml`, `config/openapi.toml`, and `config/api_description.md`). Resources, custom DTOs, authenticators, voters, and lifecycle hooks use `#[api_resource]`, `#[api_dto]`, `#[authenticator]`, `#[voter]`, `#[hook]`, and `veyrheim::discover_modules!()` with `App::auto()`.
+
 > **Database backend note:** `Cargo.toml`, `migrations/`, and `seeds/` are configured for file-backed SQLite (`sqlite://korsholm_api.sqlite?mode=rwc`, using `sqlx-sqlite` binary UUID hex literals and `INSERT OR IGNORE`). Switching to PostgreSQL or MySQL requires enabling the matching `sea-orm` driver feature and dialect SQL migrations/seeds.
 >
 > **Production secrets:** `JWT_SECRET` is required at startup (`>= 32` characters, non-placeholder); the server refuses to boot if it is unset, short, or left as the `.env.example` placeholder. Replace `.env` and do not load `seeds/` into production.

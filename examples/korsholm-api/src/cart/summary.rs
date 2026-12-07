@@ -6,10 +6,9 @@ use sea_orm::ActiveValue::Set;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
 };
-use serde::Serialize;
 use uuid::Uuid;
 use veyrheim::orm::OrmResultExt;
-use veyrheim::{ApiDto, ApiError, ApiResource, ProcessContext, Processor, processor};
+use veyrheim::{ApiError, ApiResource, ProcessContext, Processor, api_dto, processor};
 
 use crate::cart_item;
 use crate::jwt_authenticator::require_user_id;
@@ -63,7 +62,7 @@ pub fn calculate_pricing(subtotal: Decimal, discount_amount: Decimal) -> Pricing
 }
 
 /// Live shopping bag summary returned by `GET /api/cart`.
-#[derive(Debug, Clone, Serialize, ApiDto)]
+#[api_dto(output)]
 pub struct CartSummaryOutput {
     /// Canonical JSON-LD IRI of the active cart (pass its UUID to `POST /api/carts/{id}/checkout`).
     #[api(example = "/api/carts/019501a0-0000-7000-8000-000000000099")]

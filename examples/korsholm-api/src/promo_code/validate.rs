@@ -3,15 +3,13 @@
 use chrono::Utc;
 use rust_decimal::Decimal;
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter};
-use serde::{Deserialize, Serialize};
 use veyrheim::orm::OrmResultExt;
-use veyrheim::{ApiDto, ApiError, ProcessContext, Processor, processor};
+use veyrheim::{ApiError, ProcessContext, Processor, api_dto, processor};
 
 use super::{PromoCode, entity};
 
 /// Request payload for `POST /api/promo-codes/validate`.
-#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]
-#[garde(allow_unvalidated)]
+#[api_dto(input)]
 pub struct ValidatePromoInput {
     /// Promotional code entered by the customer (case-insensitive).
     #[api(example = "WELCOME15")]
@@ -25,7 +23,7 @@ pub struct ValidatePromoInput {
 }
 
 /// Validation result returned by `POST /api/promo-codes/validate`.
-#[derive(Debug, Clone, Serialize, ApiDto)]
+#[api_dto(output)]
 pub struct PromoValidationOutput {
     /// Normalized uppercase promo code.
     #[api(example = "WELCOME15")]

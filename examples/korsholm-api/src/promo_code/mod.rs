@@ -7,24 +7,18 @@ pub mod validate;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use uuid::Uuid;
-use veyrheim::ApiResource;
-use veyrheim::orm::{OrmProcessor, OrmProvider};
+use veyrheim::api_resource;
 
 use self::validate::{PromoValidationOutput, ValidatePromoInput, ValidatePromoProcessor};
 
 /// A promotional discount code supporting percentage or fixed-amount cart savings.
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "PromoCode",
+#[api_resource(
     path = "/api/promo-codes",
     types = ["https://schema.org/Offer"],
     tag = "Promotions",
-    provider = OrmProvider<PromoCode>,
-    processor = OrmProcessor<PromoCode>,
+    orm,
     pagination(items_per_page = 25, max_items_per_page = 100, client_items_per_page = true),
     order(code = "asc"),
-    validate,
     operations(
         get(
             security = "is_granted('ROLE_ADMIN')",
@@ -71,7 +65,6 @@ use self::validate::{PromoValidationOutput, ValidatePromoInput, ValidatePromoPro
 )]
 pub struct PromoCode {
     /// Canonical UUID v7 promo code identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Case-insensitive uppercase promotional code string.

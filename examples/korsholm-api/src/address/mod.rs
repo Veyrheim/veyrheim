@@ -5,26 +5,20 @@ pub mod mapper;
 pub mod processor;
 
 use uuid::Uuid;
-use veyrheim::orm::{OrmProcessor, OrmProvider};
-use veyrheim::{ApiResource, Iri};
+use veyrheim::{Iri, api_resource};
 
 use crate::user::User;
 
 use self::processor::CreateAddressProcessor;
 
 /// A customer shipping or billing address. Customers only see and modify their own addresses.
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "Address",
+#[api_resource(
     path = "/api/addresses",
     types = ["https://schema.org/PostalAddress"],
     tag = "Customer Account",
-    provider = OrmProvider<Address>,
-    processor = OrmProcessor<Address>,
+    orm,
     pagination(items_per_page = 20, max_items_per_page = 100, client_items_per_page = true),
     order(is_default = "desc", label = "asc"),
-    validate,
     operations(
         get(
             security = "is_granted('OWNERSHIP_ACCESS')",
@@ -61,7 +55,6 @@ use self::processor::CreateAddressProcessor;
 )]
 pub struct Address {
     /// Canonical UUID v7 address identifier.
-    #[api(read, identifier)]
     pub id: Uuid,
 
     /// Owning customer [`User`] IRI (automatically assigned to the authenticated caller on creation).

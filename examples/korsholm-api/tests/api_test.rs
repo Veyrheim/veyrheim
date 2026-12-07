@@ -656,7 +656,7 @@ async fn cross_customer_ownership_isolation_and_verified_reviews() {
 #[tokio::test]
 async fn customized_openapi_docs_uis_hydra_and_health_over_real_tcp_http() {
     let (_guard, app) = boot_seeded_env().await;
-    let router = korsholm_api::into_http_router(app);
+    let router = app.into_router();
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind tcp");
     let addr = listener.local_addr().expect("local addr");

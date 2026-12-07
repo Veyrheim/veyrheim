@@ -3,12 +3,11 @@
 use chrono::Utc;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
-use serde::Deserialize;
 use uuid::Uuid;
 use veyrheim::orm::{OrmQueryExt, OrmResultExt, ensure_iri_exists, paginate};
 use veyrheim::{
-    ApiDto, ApiError, CollectionContext, CollectionProvider, ConstraintViolation, Iri, ItemContext,
-    ItemProvider, Page, ProcessContext, Processor, processor, provider,
+    ApiError, CollectionContext, CollectionProvider, ConstraintViolation, Iri, ItemContext,
+    ItemProvider, Page, ProcessContext, Processor, api_dto, processor, provider,
 };
 
 use crate::cart::Cart;
@@ -21,8 +20,7 @@ use super::mapper::{cart_item_column, to_cart_item};
 use super::{CartItem, CartItemCartItemsUriVariables, entity};
 
 /// Request payload for `POST /api/cart-items`.
-#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]
-#[garde(allow_unvalidated)]
+#[api_dto(input)]
 pub struct AddCartItemInput {
     /// Optional target [`Cart`] IRI (defaults to the caller's active open cart).
     #[api(example = "/api/carts/019501a0-0000-7000-8000-000000000099")]

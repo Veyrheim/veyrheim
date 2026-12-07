@@ -3,12 +3,11 @@
 use chrono::Utc;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
-use serde::Deserialize;
 use uuid::Uuid;
 use veyrheim::orm::{OrmQueryExt, OrmResultExt, ensure_iri_exists, paginate};
 use veyrheim::{
-    ApiDto, ApiError, CollectionContext, CollectionProvider, ConstraintViolation, Iri, Page,
-    ProcessContext, Processor, processor, provider,
+    ApiError, CollectionContext, CollectionProvider, ConstraintViolation, Iri, Page,
+    ProcessContext, Processor, api_dto, processor, provider,
 };
 
 use crate::jwt_authenticator::require_user_id;
@@ -19,8 +18,7 @@ use super::mapper::{review_column, to_review};
 use super::{Review, ReviewProductReviewsUriVariables, entity};
 
 /// Request payload for `POST /api/reviews`.
-#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]
-#[garde(allow_unvalidated)]
+#[api_dto(input)]
 pub struct CreateReviewInput {
     /// IRI of the garment being reviewed.
     #[api(example = "/api/products/019501a0-0000-7000-8000-000000000010")]

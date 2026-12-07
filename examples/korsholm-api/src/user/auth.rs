@@ -3,10 +3,9 @@
 use chrono::Utc;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use veyrheim::orm::OrmResultExt;
-use veyrheim::{ApiDto, ApiError, ApiResource, ProcessContext, Processor, processor};
+use veyrheim::{ApiError, ApiResource, ProcessContext, Processor, api_dto, processor};
 
 use crate::jwt_authenticator::{JwtConfig, hash_password, require_user_id, verify_password};
 
@@ -14,8 +13,7 @@ use super::mapper::to_user;
 use super::{User, entity};
 
 /// Request payload for `POST /api/auth/register`.
-#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]
-#[garde(allow_unvalidated)]
+#[api_dto(input)]
 pub struct RegisterInput {
     /// Customer email address (normalized to lowercase).
     #[api(example = "soren.holm@example.com")]
@@ -34,8 +32,7 @@ pub struct RegisterInput {
 }
 
 /// Request payload for `POST /api/auth/login`.
-#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]
-#[garde(allow_unvalidated)]
+#[api_dto(input)]
 pub struct LoginInput {
     /// Registered email address.
     #[api(example = "claire.lindqvist@example.com")]
@@ -49,7 +46,7 @@ pub struct LoginInput {
 }
 
 /// Authenticated bearer session returned by `/api/auth/register` and `/api/auth/login`.
-#[derive(Debug, Clone, Serialize, ApiDto)]
+#[api_dto(output)]
 pub struct AuthSession {
     /// Signed HS256 JWT bearer token.
     #[api(example = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...")]
