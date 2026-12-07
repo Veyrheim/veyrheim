@@ -8,6 +8,11 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### CLI
+- Upgraded `veyrheim new` to target `veyrheim 0.8` and scaffold a batteries-included DX starter by default (opt out with `--minimal`): `build.rs`, declarative `config/{veyrheim.toml,openapi.toml,api_description.md}` with `/api` prefix, root redirect to `/api/scalar`, Scalar + Swagger UI enabled by default, `/health`, `x-logo`, `x-tagGroups`, and `bearerAuth`; auto-discovered `src/audit_hook.rs`, `src/authenticator.rs`, `src/access_voter.rs`, and `src/status.rs`; a starter CRUD resource slice (`Item` or `--resource <Name>`) with a protected custom `#[api_dto]` action (`POST /api/.../{id}/rename`), SQL migration, and an end-to-end `tests/api_test.rs` suite covering CRUD, 422 validation, auth/voters, enum ETag `304`, `/health`, and OpenAPI 3.1.
+- Updated `make:resource` to detect `[app].prefix` from `config/veyrheim.toml` when `--path` is omitted, and updated `make:resource`, `make:dto`, `make:authenticator`, `make:voter`, and `make:hook` templates to emit `#[api_resource]`, `#[api_dto]`, `#[authenticator]`, `#[voter]`, and `#[hook]`.
+- Updated static AST scanners (`project_index`, `inspect`, `makers/updater`) to recognize `#[api_resource]` alongside `#[derive(ApiResource)]` and updated `wiring` to skip redundant `src/lib.rs` edits when `discover_modules!()` or `App::auto()` is in use.
+
 ## [v0.8.0] - 2026-12-07
 
 ### Framework

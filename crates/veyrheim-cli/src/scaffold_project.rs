@@ -455,8 +455,8 @@ fn render_cargo_toml(
         )
     } else {
         (
-            format!("veyrheim = {{ version = \"0.7\", features = [{features_list}] }}"),
-            "veyrheim = { version = \"0.7\", features = [\"test-utils\"] }".to_owned(),
+            format!("veyrheim = {{ version = \"0.8\", features = [{features_list}] }}"),
+            "veyrheim = { version = \"0.8\", features = [\"test-utils\"] }".to_owned(),
         )
     };
     format!(

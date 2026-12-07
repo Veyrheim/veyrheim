@@ -1,5 +1,5 @@
 title = "Korsholm Atelier Commerce API"
-version = "0.7.0"
+version = "0.8.0"
 description_file = "api_description.md"
 terms_of_service = "https://korsholm.studio/terms"
 entrypoint = true
