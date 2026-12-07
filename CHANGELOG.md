@@ -8,6 +8,14 @@ Framework crates are released under `vX.Y.Z` tags. The `veyrheim` CLI binary is 
 
 ## [Unreleased]
 
+### Framework
+- Added `#[api_resource(...)]` and `#[api_dto(...)]` attribute macros that automatically derive `Debug`, `Clone`, `Default` (or `Copy`, `PartialEq`, `Eq` on enums), Serde traits on DTOs, and `garde::Validate` + `#[garde(allow_unvalidated)]` when `#[garde(...)]` rules are present, while supporting `orm` / `orm = "read"` shorthands, automatic `id` identifier inference, and default kebab-case plural paths (ADR 0010).
+- Added interface-tagged service macros `#[authenticator(...)]`, `#[voter(...)]`, and `#[hook(...)]` (with optional `priority = <i32>`) with automatic `App::state(...)` dependency injection and `inventory`-based discovery, enabled `auto-discovery` by default, and added `App::discover()` with fail-fast `BuildError::MissingServiceState` and `BuildError::MultipleAuthenticators` diagnostics.
+- Added `veyrheim::discover_modules!()` to scan `src/` at compile time and emit sorted `pub mod` declarations (paired with a 3-line `build.rs` `cargo:rerun-if-changed=src` watcher).
+- Added the default-on `config` feature (`VeyrheimConfig`, `App::from_config`, `App::with_config`, `App::auto`) loading Symfony-style TOML files from `config/` (`veyrheim.toml`, split section files such as `openapi.toml`, environment overrides, and `veyrheim.local.toml`) with `${ENV}` / `${ENV:-default}` interpolation and `openapi.description_file` support.
+- Added `OpenApiInfo::with_logo`, `OpenApiInfo::with_tag_group`, `App::health`, `App::root_redirect`, `App::bind_addr`, and `BuiltApp::serve` / `BuiltApp::serve_on` (running CLI hooks before serving Axum traffic).
+- Refactored `examples/korsholm-api` to use `config/`, `discover_modules!()`, `App::auto()`, `#[api_resource]`, `#[api_dto]`, `#[authenticator]`, `#[voter]`, and `#[hook]`, deleting `src/openapi.rs` (237 lines).
+
 ## [cli-v0.7.0] - 2026-12-06
 
 ### CLI

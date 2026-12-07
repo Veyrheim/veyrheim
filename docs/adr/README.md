@@ -15,3 +15,4 @@ Every non-obvious architectural decision in **Veyrheim** is recorded here.
 | [0007](0007-cli-console-and-migrations.md) | CLI console, `AppManifest` introspection, SQL migrations, and interactive makers | Accepted |
 | [0008](0008-apidto-openapi-and-orm-handlers.md) | `ApiDto`, Customer-Ready OpenAPI 3.1 Customization, Generic ORM Handlers, and 3-File Resource Slices | Accepted |
 | [0009](0009-workspace-crate-consolidation.md) | Workspace Crate Consolidation, Feature Isolation, and Cache Split | Accepted |
+| [0010](0010-dx-autowiring-and-toml-config.md) | Ergonomic Attribute Macros, Interface-Tagged Autowiring, Module Discovery, and Declarative TOML `config/` | Accepted |

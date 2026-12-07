@@ -18,7 +18,7 @@
   <a href="LICENSE.md"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg" /></a>
 </p>
 
-Declare API resources with `#[derive(ApiResource)]` and pair each operation with an explicit state **provider** or **processor**. Veyrheim generates static metadata, typed DTOs per serialization group, exhaustive `{Resource}Filterable` enums, HTTP request pipelines, Hydra hypermedia responses, OpenAPI 3.1 and JSON Schema Draft 2020-12 documentation, and HTTP caching with zero runtime reflection and zero ORM coupling on your resources.
+Declare API resources with `#[api_resource(...)]`, configure OpenAPI and runtime routes declaratively in `config/`, and let Veyrheim autowire resources, authenticators, security voters, lifecycle hooks, and state dependencies at compile time. Veyrheim generates static metadata, typed DTOs per serialization group, exhaustive `{Resource}Filterable` enums, HTTP request pipelines, Hydra hypermedia responses, OpenAPI 3.1 and JSON Schema Draft 2020-12 documentation, and HTTP caching with zero runtime reflection and zero ORM coupling on your resources.
 
 ## Fixed design pillars
 
@@ -30,26 +30,23 @@ Declare API resources with `#[derive(ApiResource)]` and pair each operation with
 ## Developer experience
 
 ```rust,ignore
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[api(
-    short_name = "Book",
-    path = "/books",
+#[api_resource(
+    path = "/api/books",
     types = ["https://schema.org/Book"],
+    orm,
     pagination(items_per_page = 30, client_items_per_page = true),
     order(title = "asc"),
     cache(etag, max_age = 60, shared_max_age = 300),
-    validate,
     operations(
-        get(provider = BookItemProvider),
-        get_collection(provider = BookCollectionProvider),
-        post(processor = CreateBookProcessor, security = "is_granted('ROLE_EDITOR')"),
-        put(provider = BookItemProvider, processor = UpdateBookProcessor),
-        patch(provider = BookItemProvider, processor = UpdateBookProcessor),
-        delete(provider = BookItemProvider, processor = DeleteBookProcessor),
+        get,
+        get_collection,
+        post(security = "is_granted('ROLE_EDITOR')"),
+        put,
+        patch,
+        delete,
     ),
 )]
 pub struct Book {
-    #[api(read, identifier)]
     pub id: Uuid,
     #[api(read, write, filter(search = "partial"), sortable, iri = "https://schema.org/name")]
     #[garde(length(min = 1, max = 200))]
@@ -63,7 +60,7 @@ pub struct Book {
 }
 ```
 
-Write providers and processors without struct boilerplate using `#[veyrheim::provider(...)]`, `#[veyrheim::processor(...)]`, and `App::state(...)`:
+Write custom providers, processors, authenticators, voters, and hooks with zero struct boilerplate and automatic state injection:
 
 ```rust,ignore
 #[veyrheim::provider(db: DatabaseConnection)]
@@ -74,6 +71,16 @@ impl CollectionProvider<Book> for BookCollectionProvider {
             .apply_order(ctx.order(), book_column);
         paginate(query, ctx.pagination(), &self.db, to_book).await
     }
+}
+```
+
+Wire the entire application in `src/lib.rs` with `config/` and compile-time discovery:
+
+```rust,ignore
+veyrheim::discover_modules!();
+
+pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, Box<dyn std::error::Error>> {
+    Ok(App::auto()?.state(db).build()?)
 }
 ```
 
@@ -137,14 +144,14 @@ Measured with `make bench` (`crates/veyrheim/benches/http_overhead.rs`, in-memor
 ```text
 veyrheim/
 ├── crates/
-│   ├── veyrheim/           # Main library crate: always-on core, jsonld, and schema; feature-gated macros, http, openapi, orm, cache, varnish, auto-discovery, and test-utils; Criterion benchmarks
-│   ├── veyrheim-macros/    # Proc macros (#[derive(ApiResource)], #[derive(ApiDto)], #[provider], #[processor])
+│   ├── veyrheim/           # Main library crate: always-on core, jsonld, and schema; feature-gated macros, http, openapi, config, auto-discovery, orm, cache, varnish, and test-utils; Criterion benchmarks
+│   ├── veyrheim-macros/    # Proc macros (#[api_resource], #[api_dto], #[provider], #[processor], #[authenticator], #[voter], #[hook], discover_modules!)
 │   └── veyrheim-cli/       # 41-command CLI console (publish = false, distributed as prebuilt binaries)
 ├── examples/
-│   └── korsholm-api/       # End-to-end clothing e-commerce API (14 resources, Argon2id + JWT auth, transactional checkout, promo codes, HTTP caching, customized OpenAPI 3.1)
+│   └── korsholm-api/       # End-to-end clothing e-commerce API (14 resources, TOML config/, autowiring, Argon2id + JWT auth, transactional checkout, promo codes, HTTP caching, OpenAPI 3.1)
 ├── compose.yaml            # Local PostgreSQL 17 and MySQL 8.4 containers for multi-database tests
 └── docs/
-    └── adr/                # Architecture Decision Records (ADRs 0001 to 0009)
+    └── adr/                # Architecture Decision Records (ADRs 0001 to 0010)
 ```
 
 ## Documentation and ADRs
@@ -160,11 +167,12 @@ veyrheim/
   - [ADR 0007: CLI console, `AppManifest` introspection, SQL migrations, and interactive makers](docs/adr/0007-cli-console-and-migrations.md)
   - [ADR 0008: `ApiDto`, OpenAPI 3.1 Customization, Generic ORM Handlers, and 3-File Resource Slices](docs/adr/0008-apidto-openapi-and-orm-handlers.md)
   - [ADR 0009: Workspace Crate Consolidation, Feature Isolation, and Cache Split](docs/adr/0009-workspace-crate-consolidation.md)
+  - [ADR 0010: Ergonomic Attribute Macros, Interface-Tagged Autowiring, Module Discovery, and Declarative TOML `config/`](docs/adr/0010-dx-autowiring-and-toml-config.md)
 - [Brand and design system (`Veyrheim/brand`)](https://github.com/Veyrheim/brand)
 
 ## Capabilities
 
-- **Contracts and code generation.** `#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider]`, and `#[processor]` macros with fail-fast `App::build()` dependency validation, typed read/write/patch DTOs, named serialization groups, name converters (`camelCase` and `snake_case`), zero-config enum resources, custom operations with validated typed `input` and `output` DTOs, doc-comment descriptions, property `example` attributes, and opt-in resource auto-discovery.
+- **Contracts, autowiring, and configuration.** `#[api_resource]`, `#[api_dto]`, `#[provider]`, `#[processor]`, `#[authenticator]`, `#[voter]`, `#[hook]`, and `discover_modules!` macros with implied derives and `garde` validation, declarative TOML `config/` (`App::auto()`, `App::from_config(...)`) with `${ENV}` interpolation, built-in `/health` and root redirect, `BuiltApp::serve()`, fail-fast `App::build()` validation, typed DTOs, named serialization groups, and zero-config enum resources.
 - **Data layer and querying.** Exhaustive `{Resource}Filterable` enums, generic `OrmProvider<R>` and `OrmProcessor<R>` handlers backed by `OrmResource`/`OrmMutableResource`, `veyrheim::orm::connect()`, typed `DbErr::sql_err()` HTTP `409`/`422` mapping, `veyrheim::orm` query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`), numbered/partial/cursor pagination, `Iri<T>` and `Embedded<T>` relations with `max_depth`, typed subresources, `PUT` and RFC 7396 `PATCH`, and per-operation validation groups.
 - **Hypermedia and API docs.** Strict `application/ld+json` negotiation, Hydra Entrypoint (`/`), standalone `/contexts/*` documents, `hydra:ApiDocumentation` (`/docs.jsonld`), RFC 8288 Hydra `Link` headers, `hydra:view` and `hydra:search`, operation overrides (`status`, `deprecated`, `sunset`, `tag`), customer-ready OpenAPI 3.1 (`servers`, `tags`, `contact`, `license`, auto security requirements, opt-in `OpenApiInfo::with_entrypoint()`, `App::customize_openapi`), zero-`utoipa` JSON Schema Draft 2020-12 (`/schemas/{ShortName}.json`), and built-in Swagger UI, ReDoc, and customizable Scalar routes (`App::scalar_html`).
 - **Security and extensibility.** Compile-time `SecurityExpr` rules, typed guards (`security_fn`, `security_post_denormalize_fn`), property-level field redaction, `SecurityVoter`, pluggable `Authenticator`, `LifecycleHook` stages (`PreRead` to `PostProcess`), `App::decorate_*` provider and processor decoration, and async `messenger` dispatch (`202 Accepted`).
